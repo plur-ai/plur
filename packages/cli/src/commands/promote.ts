@@ -1,19 +1,24 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, exit } from '../output.js'
+import { parseFlags } from '../lib/parse-flags.js'
+import { FLAG_SPEC } from './rescope.js'
+export { FLAG_SPEC, FLAGS, FLAGS_WITH_VALUES } from './rescope.js'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+  const parsed = parseFlags(args, FLAG_SPEC)
   // `plur promote <id> --to <scope>` is a scope MOVE, not candidate activation —
   // delegate to the rescope command so both spellings work. Without `--to`,
   // promote activates a candidate engram.
-  if (args.includes('--to')) {
+  if (parsed.values.to !== undefined || parsed.errorFlag === '--to') {
     const { run: rescopeRun } = await import('./rescope.js')
     await rescopeRun(args, flags)
     return
   }
+  if (parsed.error) exit(1, parsed.error)
 
   const plur = createPlur(flags)
 
-  const id = args[0]
+  const id = parsed.positionals[0]
   if (!id) {
     exit(1, 'Usage: plur promote <engram-id>              (activate a candidate)\n' +
             '       plur promote <engram-id> --to <scope>  (move to another scope — alias of plur rescope)')

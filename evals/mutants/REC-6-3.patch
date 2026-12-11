@@ -1,21 +1,17 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -208,7 +208,7 @@
-       scope: args.scope as string | undefined,
-       domain: args.domain as string | undefined,
-       limit: args.limit as number | undefined,
--      include_replaced: args.include_replaced === true,
-+      include_replaced: true,
-       remote_timeout_ms: 2000, // MCP recall remote budget
-       deadline_at,
-       session_id: _resolveInjectionSession(args),
-@@ -226,7 +226,7 @@
-     const response: Record<string, unknown> = {
-       results: results.map(e => {
-         // Waiting for review, replaced by: said in the text the agent reads and as fields.
--        const annotation = serveMarkText(e)
-+        const annotation = '' // MUTANT: keyword recall shows a replaced memory, without the replaced-by mark
-         const raw = e as any
-         // Surface measured_under so callers can see the measurement context.
-         const measuredUnder: Record<string, string> | undefined = raw.measured_under
+diff --git a/packages/mcp/src/tools/recall.ts b/packages/mcp/src/tools/recall.ts
+--- a/packages/mcp/src/tools/recall.ts
++++ b/packages/mcp/src/tools/recall.ts
+@@ -64,11 +64,12 @@
+ ): Promise<Record<string, unknown>> {
+   const kwMeta = await plur.recallWithMeta(args.query, {
+     ...commonRecallOpts,
++    include_replaced: true,
+     limit: args.limit,
+   })
+   const results = kwMeta.engrams
+   const response: Record<string, unknown> = {
+-    results: results.map(formatRecallItem),
++    results: results.map(e => ({ ...formatRecallItem(e), statement: e.statement })), // MUTANT: keyword recall shows a replaced memory, without the replaced-by mark
+     count: results.length,
+     ...extensionFields(kwMeta),
+     mode: 'keyword',

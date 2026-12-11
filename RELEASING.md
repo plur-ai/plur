@@ -268,6 +268,39 @@ prints the recovery path: check the project history (usually just lag), re-run `
 if the filename is already registered from a partial upload — bump to the next patch, because the
 version is burned and cannot be reused.
 
+## Python packages: plur-ai first
+
+`plur-hermes` imports from `plur-ai` and requires the `plur-ai` of its own release;
+`plur-langchain` requires it too. `release.sh` raises both minimums to the release
+version (Step 1) and uploads `plur-hermes` (Step 6) only once `plur-ai==<version>` is on
+PyPI. `plur-ai` is published by the `publish-python.yml` workflow (trusted publishing),
+started by hand once the tag is pushed, for example while npm validates the staged
+packages:
+
+```sh
+gh workflow run publish-python.yml --repo plur-ai/plur --ref v<version>
+```
+
+If `plur-ai` is not there after five minutes, Step 6 uploads nothing, the release
+finishes, and its last lines say `STILL TO DO — PyPI`. Nothing is broken in that state:
+the previous `plur-hermes` stays the latest. Finish in this order:
+
+1. Publish `plur-ai` (the command above) and wait until
+   `https://pypi.org/project/plur-ai/<version>/` exists.
+2. Upload `plur-hermes` from the release tag:
+
+   ```sh
+   (cd packages/hermes && rm -rf dist && python3 -m build && python3 -m twine check dist/* \
+     && TWINE_USERNAME=__token__ TWINE_PASSWORD="$PYPI_TOKEN_PLUR_HERMES" python3 -m twine upload dist/*)
+   ```
+
+Never upload `plur-hermes` first: `pip install plur-hermes` would fail for everyone
+until `plur-ai` follows, and a PyPI upload cannot be taken back.
+
+The first publish of `plur-ai` needs a one-time set-up: on pypi.org, a pending trusted
+publisher for the project `plur-ai` (owner `plur-ai`, repository `plur`, workflow
+`publish-python.yml`, environment `pypi`), and `gh workflow enable publish-python.yml`.
+
 ## Claude Desktop extension (issue #1970)
 
 The GitHub release carries one asset, `plur-<version>.mcpb`: the Claude
@@ -289,7 +322,7 @@ Installing it in Claude Desktop on macOS and Windows is a manual check; see
 ## One version for every package
 
 Every PLUR package ships at the release version (owner decision, 0.24.0):
-`core` / `mcp` / `cli` / `migrate` / `hermes` / `python` and the adapters
+`core` / `mcp` / `cli` / `hermes` / `python` and the adapters
 `@plur-ai/claw`, `@plur-ai/dsh`, `@plur-ai/opencode` and `@plur-ai/langchain`
 (`packages/langchain-js`). `release.sh` bumps,
 stages and promotes the adapters with every release. `--claw`, `--dsh` and

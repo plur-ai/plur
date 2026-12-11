@@ -50,10 +50,18 @@ def _read_skill_version() -> str:
 
 
 def _read_npx_pin() -> str:
-    text = (ROOT / "plur_hermes" / "bridge.py").read_text()
-    m = re.search(r'_NPX_CLI_VERSION\s*=\s*"([^"]+)"', text)
+    # Single canonical pin lives in packages/python/plur_ai/bridge.py and is
+    # imported by plur_hermes/bridge.py (no duplicated literal).
+    hermes_text = (ROOT / "plur_hermes" / "bridge.py").read_text()
+    dup = re.search(r'^_NPX_CLI_VERSION\s*=\s*"([^"]+)"', hermes_text, re.M)
+    if dup:
+        raise RuntimeError(
+            "plur_hermes/bridge.py duplicates _NPX_CLI_VERSION; import it from plur_ai.bridge instead"
+        )
+    py_bridge = (ROOT.parent / "python" / "plur_ai" / "bridge.py").read_text()
+    m = re.search(r'^_NPX_CLI_VERSION\s*=\s*"([^"]+)"', py_bridge, re.M)
     if not m:
-        raise RuntimeError("bridge.py missing _NPX_CLI_VERSION")
+        raise RuntimeError("packages/python/plur_ai/bridge.py missing _NPX_CLI_VERSION")
     return m.group(1)
 
 

@@ -20,6 +20,7 @@ import {
 import { isPlurOpencodePluginEntry, opencodeConfigDir, unambiguousJsonc } from '../opencode-config.js'
 import { bundledSkillsDir, CURSOR_GITIGNORE_LINES } from './init.js'
 import { CURSOR_RULES_IGNORE } from '../lib/cursor-hook-io.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /**
  * plur uninstall — take back what `plur init` wrote in every client it sets
@@ -28,7 +29,12 @@ import { CURSOR_RULES_IGNORE } from '../lib/cursor-hook-io.js'
  * What the user changed inside something PLUR wrote is reported, not deleted.
  * Memories stay unless the owner confirms `--purge-data`.
  */
-export const FLAGS = ['--dry-run', '--purge-data']
+export const FLAG_SPEC = {
+  dryRun: { flag: '--dry-run', kind: 'boolean' },
+  purgeData: { flag: '--purge-data', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** One file or folder to change. `next` is its new text; null deletes it. */
 interface Step { path: string; what: string[]; next: string | null; before?: string; confineTo?: string }
@@ -339,11 +345,12 @@ function purge(p: Purge, root: string): void {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const dryRun = args.includes('--dry-run')
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const dryRun = parsed.values.dryRun
   const json = shouldOutputJson(flags) && flags.json === true
   const root = plurRoot(flags)
   const plan = buildPlan(root)
-  const data = args.includes('--purge-data') ? planPurge(root) : null
+  const data = parsed.values.purgeData ? planPurge(root) : null
   const say = (line: string) => { if (!json) outputText(line) }
 
   if (data) {

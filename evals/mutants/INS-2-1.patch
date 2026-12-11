@@ -1,13 +1,12 @@
-diff --git a/packages/cli/src/commands/init.ts b/packages/cli/src/commands/init.ts
-index b15b372a..2e72d8d9 100644
---- a/packages/cli/src/commands/init.ts
-+++ b/packages/cli/src/commands/init.ts
-@@ -734,7 +734,7 @@ function mergeHooks(settings: Settings, hooksMap: Record<string, HookEntry[]>):
- 
-   for (const [event, newEntries] of Object.entries(hooksMap)) {
-     const existing = hooks[event] ?? []
--    hooks[event] = [...existing, ...newEntries]
-+    hooks[event] = newEntries // MUTANT: hooks already on this event are replaced, not kept
+diff --git a/packages/cli/src/lib/hook-config-io.ts b/packages/cli/src/lib/hook-config-io.ts
+--- a/packages/cli/src/lib/hook-config-io.ts
++++ b/packages/cli/src/lib/hook-config-io.ts
+@@ -109,7 +109,7 @@
+ ): Record<string, E[]> {
+   const hooks = stripPlurNestedHooks(hooksMap, isOwnSpec)
+   for (const [event, entries] of Object.entries(additions)) {
+-    hooks[event] = [...(hooks[event] ?? []), ...entries]
++    hooks[event] = entries // MUTANT: hooks already on this event are replaced, not kept
    }
- 
-   return { ...clean, hooks }
+   return hooks
+ }

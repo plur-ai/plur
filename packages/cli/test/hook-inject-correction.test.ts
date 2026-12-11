@@ -130,16 +130,4 @@ describe('hook-inject folds in correction detection (#1312)', () => {
     expect(ctx).toContain('automatic injection skipped')
     expect(ctx).not.toContain(SIGNAL)
   }, 60_000)
-
-  it('the standalone hook-correction-detect command keeps working', () => {
-    const r = runCli('node', [CLI, 'hook-correction-detect'], {
-      input: JSON.stringify({ prompt: 'No, that is wrong' }), encoding: 'utf-8', timeout: 30_000, env, cwd: dir,
-    })
-    expect(r.status).toBe(0)
-    expect(context(r.stdout ?? '')).toContain(SIGNAL)
-    const quiet = runCli('node', [CLI, 'hook-correction-detect'], {
-      input: JSON.stringify({ prompt: 'thanks' }), encoding: 'utf-8', timeout: 30_000, env, cwd: dir,
-    })
-    expect(quiet.stdout).toBe('')
-  }, 60_000)
 })

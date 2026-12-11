@@ -29,134 +29,51 @@ import type {
 } from '../types.js'
 
 export interface RemoteResultsMethods {
-  /**
-   * Strict scope-relevance dialing, per (url, token) endpoint group:
-   *   (a) shared scopes sharing the ORG segment with the session's project scope;
-   *   (b) the host's personal-family scopes ONLY when an org context implicates it;
-   *   (c) a caller-passed or session-registered `user:` scope adds its ONE matching entry.
-   * `options.scopes` bounds everything (`[]` → nothing). No implicating context
-   * → ZERO remote calls; one org's host is never dialed from another org's work.
-   * Overrides: `dial: never|always`; a `.plur.yaml` remote project is its host's org context.
-   */
-  /** @internal */
-  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
+  /** @internal Scope-relevant remote recall hosts; never widens a matched host to unrelated scopes. */
+  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
 
-  /**
-   * Start the remote recall leg — called BEFORE the local pipeline so the
-   * effective added latency is max(0, remote − local). Returns null (zero
-   * fetches, zero new latency) when: the caller opted out (`remote: false` —
-   * learn-dedup, forget-by-search, self-eval), the `PLUR_REMOTE_RECALL`
-   * kill-switch is set, the query is empty, or no host is implicated by the
-   * current project/work. The returned promise NEVER rejects.
-   */
-  /** @internal */
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
+  /** @internal Start remote recall leg (returns null when opted out or no host implicated; never rejects). */
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
 
-  /**
-   * Apply the SAME read-side filters to server rows that every local read
-   * path applies: `options.scopes` authorization (exact membership),
-   * `options.scope` visibility (with grants — server rows sit in granted
-   * scopes by construction after the scope guard's global admission +
-   * narrowing), domain, and the residual temporal/strength filters.
-   */
   /** @internal */
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
 
-  /**
-   * Wait for the remote leg until the recall's deadline. The leg
-   * itself stops at the deadline — it aborts what is still in flight and
-   * keeps what answered — so this normally gets its per-host
-   * outcomes. The fallback, for a leg that still has not settled a moment
-   * after the deadline, reports every dialed host as cut by the deadline.
-   */
   /** @internal */
   _awaitRemote(remotePromise: (Promise<RemoteRecallResult> & { hostUrls?: string[]; skipped?: RecallRemoteSkip }) | null, deadlineAt: number): Promise<{ result?: RemoteRecallResult; report: RecallRemoteReport }>
 
-  /**
-   * In a long-lived process that opted in ({@link allowBackgroundModelLoad}),
-   * fill the store's embedding cache in the background — once per instance,
-   * never awaited by a recall, never retried. Each
-   * cut-off recall also keeps its own progress; this finishes the job without
-   * waiting for more recalls.
-   */
-  /** @internal */
+  /** @internal Best-effort background embedding cache fill; never awaited by recall. */
   _maybeFillEmbeddingCache(): void
 
-  /** The recall's absolute deadline: `deadline_at` when the caller took it,
-   *  else now + `deadline_ms` (env and default as {@link resolveRecallDeadlineMs}). */
   /** @internal */
   _recallDeadlineAt(options?: { deadline_ms?: number; deadline_at?: number }): number
 
-  /** `rows` without the server rows whose id a memory of the primary store has. */
   /** @internal */
   _withoutPrimaryShadows(rows: Engram[]): Promise<Engram[]>
 
-  /**
-   * Merge the remote leg into a local result set via RRF. Server rows go
-   * FIRST so the server copy wins object identity for ids present in both
-   * sets (the local set can hold a stale peek-cache copy of the same remote
-   * row); RRF scoring itself is order-independent, so this affects identity
-   * only, not ranking.
-   */
   /** @internal */
   _mergeRemoteRecall(local: Engram[], remotePromise: (Promise<RemoteRecallResult> & { hostUrls?: string[]; skipped?: RecallRemoteSkip }) | null, options: (RecallOptions & { include_expired?: boolean }) | undefined, limit: number, deadlineAt?: number): Promise<{ engrams: Engram[]; remote: RecallRemoteReport }>
 
-  /**
-   * Server rows for the injection path: filtered for authorization +
-   * visibility BEFORE boosts are assigned — the boost channel resurrects
-   * scope-zeroed rows otherwise (`scoreEngram` returns 0 for both
-   * no-keyword-hits and scope-excluded, and `raw = embBoost*2` revives
-   * anything > 0.5). Boost = 0.55 + 0.45·score, so every server-ranked row
-   * clears the 0.5 semantic threshold and the server's top row maps to 1.0.
-   */
   /** @internal */
   _remoteInjectCandidates(remote: RemoteRecallResult | undefined, options?: InjectOptions): { engrams: Engram[]; boosts: Map<string, number> } | undefined
 
-  /**
-   * Per-host remote recall degradation status, from the last outcomes this
-   * process observed (not driver caches or fresh probes); only DIALED hosts
-   * update it. Every entry carries `observed_at` and `age_ms`. Present-tense
-   * callers ("serving local only") must pass `freshOnly`; historical callers
-   * (doctor's "last live recall") read everything and render the age.
-   */
+  /** Per-host remote recall degradation status from this process's observed calls (`freshOnly` for present-tense notices). */
   remoteStoreStatus(opts?: { freshOnly?: boolean; now?: number }): RemoteStoreStatusEntry[]
 
-  /**
-   * A direct write to `url` just succeeded: the host is reachable, so the
-   * read leg's breaker cooldown ends, as an outbox flush success does.
-   * Otherwise saves reach the server while reads stay paused for the full
-   * cooldown. Best-effort: health bookkeeping never fails a write.
-   */
-  /** @internal */
+  /** @internal End breaker cooldown on direct write success (best-effort; never fails a write). */
   _noteRemoteWriteSucceeded(url: string): void
 
-  /**
-   * Record that a non-recall interaction with `url` just SUCCEEDED, clearing a
-   * cached network-class failure so `plur_doctor` does not contradict its own
-   * live probe. Only {@link PROBE_CLEARABLE_STATES} are cleared; authorization
-   * and endpoint-support failures must survive a probe.
-   */
+  /** Record a successful non-recall probe for `url`, clearing transient network failures (keeps auth/endpoint failures). */
   noteRemoteHostReachable(url: string): void
 
-  /**
-   * Endpoints configured with more than one distinct token. The
-   * (url, token) fan-out dials once per token, so this is a misconfiguration
-   * worth a doctor warning — same user, same instance should mean one token.
-   */
+  /** Endpoints configured with more than one distinct token (for `plur doctor` misconfiguration warnings). */
   remoteEndpointTokenConflicts(): Array<{ url: string; tokens: number }>
 
-  /**
-   * Engrams a primary-store pushdown cannot see: `config.stores` secondary
-   * stores and installed packs. Without this, the Postgres tier's `recall()`
-   * would silently drop team-store results. Scope and domain are applied here to
-   * mirror the SQL side; residual filters are applied by the caller.
-   */
   /** @internal */
   _engramsOutsidePrimaryStore(options?: RecallOptions): Promise<Engram[]>
 }
 
 export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
-  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote_project?: RemoteProjectConfig }): RemoteRecallHost[] {
+  _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[] {
     // Pick up out-of-process config edits before reading tokens: a rotated
     // credential must reach the very next dial, not the next restart, even
     // when the store count is unchanged.
@@ -204,7 +121,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // `dial` or a project remote says. The user's own stores for exactly that
     // `user:` scope are asked: personalExact, and others marked for every call.
     const personalCall = options?.scope !== undefined && !isSharedScope(options.scope)
-    const dialScope = options?.scope ?? this._sessionScopes.get(options?.session) ?? undefined
+    const dialScope = options?.scope ?? this._sessionScopes.get(options?.session, options?.defaultScope) ?? undefined
     const contextOrgs = new Set((options?.scope !== undefined ? [options.scope] : options?.context_scopes ?? [dialScope]).map(scopeOrg).filter(Boolean))
     // A personal `user:` scope names its own store: a recall scoped to
     // `user:acme:me` dials the ONE store entry whose scope matches it (case
@@ -214,7 +131,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     // session inherits: that default is another caller's choice. Without this,
     // `recall` with a personal scope would never read back what `learn` wrote
     // to the personal remote store.
-    const personalScope = options?.scope ?? this._sessionScopes.own(options?.session) ?? undefined
+    const personalScope = options?.scope ?? this._sessionScopes.own(options?.session, options?.defaultScope) ?? undefined
     // Selected over EVERY configured store, exactly as a write selects
     // (`_canonicalPersonalScope`); a selected path-backed or `dial: never`
     // store means no personal dial — never a fall-through to a case twin.
@@ -287,11 +204,11 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return hosts
   },
 
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
     if (options?.remote === false) return null
     // An origin-derived local/unknown default is a privacy boundary even for
     // always-dial stores. Explicit call/session scopes remain deliberate choices.
-    if (!this._remoteOnly && options?.scope == null && !options?.context_scopes?.length && this._sessionScopes.get(options?.session) == null) {
+    if (!this._remoteOnly && options?.scope == null && !options?.context_scopes?.length && this._sessionScopes.get(options?.session, options?.defaultScope) == null) {
       const scope = this._gitFolderScope()
       if (scope === 'local') return null
       if (scope) options = { ...options, scope }
@@ -362,18 +279,18 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   _maybeFillEmbeddingCache(): void {
-    if (!backgroundModelLoadAllowed() || this._embeddingFillStarts > 0 || this._embeddingFillChecking) return
+    if (this._embeddingsDisabled || !backgroundModelLoadAllowed() || this._embeddingFillStarts > 0 || this._embeddingFillChecking) return
     this._embeddingFillChecking = true
     void (async () => {
       // Not for a remote embedder: it has no cold start,
       // and a fill would keep a host that exits on its own busy embedding the
       // whole store through a paid API. A cut-off recall still keeps what it
       // computed.
-      if (await activeEmbedderIsRemote()) return
+      if (this._embeddingsDisabled || await activeEmbedderIsRemote()) return
       if (this._embeddingFillStarts > 0) return
       this._embeddingFillStarts++
       const engrams = (await this._loadAllEngrams()).filter(e => e.status === 'active')
-      await fillEmbeddingCache(engrams, this.paths.root)
+      await fillEmbeddingCache(engrams, this.paths.root, { disabled: this._embeddingsDisabled })
     })().catch(err => logger.debug(`[plur] background embedding fill stopped: ${(err as Error).message}`))
       .finally(() => { this._embeddingFillChecking = false })
   },

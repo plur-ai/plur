@@ -11,12 +11,10 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { checkOwnerTerminal, issueFolderNonce, setFolderEntry, findPlurMarker, safeSessionKey as coreSafeSessionKey } from '@plur-ai/core'
-import { isPlurConfigured } from '../src/lib/plur-configured.js'
+import { checkOwnerTerminal, issueFolderNonce, setFolderEntry, findPlurMarker } from '@plur-ai/core'
 import { ownerShellEnv } from './owner-shell-env.js'
 import { spawnSync, spawn } from 'child_process'
 import yaml from 'js-yaml'
-import { safeSessionKey } from '../src/lib/session-key.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const hasPythonPty = process.platform !== 'win32' &&
@@ -63,6 +61,21 @@ describe('plur folders (#1347)', () => {
     expect(run(['folders', 'list']).out.folders).toEqual([{ path: target, plur: 'ask' }])
     expect(run(['folders', 'rm', target, '--nonce', nonceFor(target, { remove: true })]).out).toEqual({ success: true, removed: true })
     expect(run(['folders', 'list']).out.count).toBe(0)
+  }, 60_000)
+
+  it('an empty value is a missing value: nothing is written (an unset shell variable)', () => {
+    // 0.25.0 refused these before anything else. An empty scope written to folders.yaml
+    // pauses memory in every folder until the file is fixed by hand.
+    for (const [args, message] of [
+      [['--scope', ''], '--scope needs a scope'],
+      [['--on', '--nonce', ''], '--nonce needs a value'],
+      [['--on', '--session', ''], '--session needs a value'],
+    ] as const) {
+      const r = run(['folders', 'set', target, ...args])
+      expect(r.status).toBe(1)
+      expect(r.stderr + JSON.stringify(r.out ?? '')).toContain(message)
+    }
+    expect(existsSync(join(plurHome, 'folders.yaml'))).toBe(false)
   }, 60_000)
 
   it('outside a terminal, set and rm without --nonce are refused', () => {
@@ -116,13 +129,13 @@ describe('plur folders (#1347)', () => {
     expect(saved).toBe(ok)
   }, 120_000)
 
-  it('8 parallel plur trust: every grant lands in both files', async () => {
+  it('8 parallel plur trust: every grant lands in folders.yaml', async () => {
     const dirs = Array.from({ length: 8 }, (_, i) => { const d = join(dir, `tpar-${i}`); mkdirSync(d); return d })
     const results = await Promise.all(dirs.map(d => runAsync(['trust', d, '--nonce', nonceFor(d, { trusted: true })])))
     expect(results.every(r => r.code === 0)).toBe(true)
     expect(run(['trust', '--list']).out.count).toBe(8)
-    const legacy = yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8')) as { trusted: string[] }
-    expect(legacy.trusted.sort()).toEqual([...dirs].sort())
+    expect(run(['trust', '--list']).out.trusted.sort()).toEqual([...dirs].sort())
+    expect(existsSync(join(plurHome, 'trust.yaml'))).toBe(false)
   }, 120_000)
 
   it.skipIf(!hasPythonPty)('the empty list (text mode, in a terminal) does not promise an ask that no hook makes yet', () => {
@@ -236,15 +249,14 @@ describe('plur folders (#1347)', () => {
     expect(t.status).toBe(0)
     expect(t.out).toEqual({ success: true, trusted: target })
     expect(run(['trust', '--list']).out.trusted).toEqual([target])
-    expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [target] })
+    expect(existsSync(join(plurHome, 'trust.yaml'))).toBe(false)
 
     // #1477 review: a revocation only removes trust, so a script revokes with
-    // no nonce and no terminal, in folders.yaml and in trust.yaml (dual-write).
+    // no nonce and no terminal, in folders.yaml (and cleans legacy trust.yaml if present).
     const u = run(['untrust', target])
     expect(u.status, u.stderr).toBe(0)
     expect(u.out).toEqual({ success: true, removed: true, still_trusted: false })
     expect(readFileSync(join(plurHome, 'folders.yaml'), 'utf8')).not.toContain('trusted: true')
-    expect(yaml.load(readFileSync(join(plurHome, 'trust.yaml'), 'utf8'))).toEqual({ version: 1, trusted: [] })
     // Listing stays open: it writes nothing.
     expect(run(['trust', '--list']).out).toEqual({ trusted: [], count: 0 })
 
@@ -330,32 +342,25 @@ describe('the owner check for a folder decision (#1347)', () => {
   })
 })
 
-describe('core copies agree with the CLI originals (#1347)', () => {
-  it('safeSessionKey', () => {
-    for (const id of ['abc-123_X', '../../PWNED', '', 'a:b|c\u0000d', '550e8400-e29b-41d4-a716-446655440000']) {
-      expect(coreSafeSessionKey(id)).toBe(safeSessionKey(id))
-    }
-  })
-
-  it('findPlurMarker is non-null exactly when isPlurConfigured is true', () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-marker-parity-')))
+describe('findPlurMarker project boundary rules (#247, #1347, #1588)', () => {
+  it('detects project markers while ignoring global ~/.claude/settings.json and parent markers above .git', () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-marker-boundary-')))
     try {
       const home = join(base, 'home')
-      const cases: string[] = []
-      const mk = (p: string) => { mkdirSync(p, { recursive: true }); cases.push(p); return p }
+      const mk = (p: string) => { mkdirSync(p, { recursive: true }); return p }
       mk(home)
       const plain = mk(join(home, 'plain', 'deep'))
       const yamlDir = mk(join(home, 'y'))
       writeFileSync(join(yamlDir, '.plur.yaml'), 'scope: project:y\n')
-      mk(join(yamlDir, 'nested'))
+      const yamlNested = mk(join(yamlDir, 'nested'))
       const mcp = mk(join(home, 'm'))
       writeFileSync(join(mcp, '.mcp.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       const other = mk(join(home, 'o'))
       writeFileSync(join(other, '.mcp.json'), JSON.stringify({ mcpServers: { other: {} } }))
       const cl = mk(join(home, 'c', '.claude'))
       writeFileSync(join(cl, 'settings.local.json'), JSON.stringify({ mcpServers: { plur: {} } }))
-      mk(join(home, 'c', 'x'))
-      // Home's own settings only count when the walk starts at home.
+      const clNested = mk(join(home, 'c', 'x'))
+      // Home's own settings only count when the walk starts at home (#247).
       mkdirSync(join(home, '.claude'), { recursive: true })
       writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       // A marker above a repository does not reach into it (#1588).
@@ -363,17 +368,20 @@ describe('core copies agree with the CLI originals (#1347)', () => {
       writeFileSync(join(ws, '.mcp.json'), JSON.stringify({ mcpServers: { plur: {} } }))
       const repo = mk(join(ws, 'repo'))
       mkdirSync(join(repo, '.git'))
-      mk(join(repo, 'src'))
+      const repoSrc = mk(join(repo, 'src'))
       const inRepo = mk(join(ws, 'own'))
       mkdirSync(join(inRepo, '.git'))
       writeFileSync(join(inRepo, '.plur.yaml'), 'domain: own\n')
-      mk(join(inRepo, 'lib'))
-      expect(isPlurConfigured(join(repo, 'src'), home)).toBe(false)
-      expect(isPlurConfigured(join(inRepo, 'lib'), home)).toBe(true)
-      void plain
-      for (const c of cases) {
-        expect(findPlurMarker(c, home) !== null, c).toBe(isPlurConfigured(c, home))
-      }
+      const inRepoLib = mk(join(inRepo, 'lib'))
+
+      expect(findPlurMarker(home, home)).toBe('mcp-config')
+      expect(findPlurMarker(plain, home)).toBeNull()
+      expect(findPlurMarker(yamlNested, home)).toBe('plur-yaml')
+      expect(findPlurMarker(mcp, home)).toBe('mcp-config')
+      expect(findPlurMarker(other, home)).toBeNull()
+      expect(findPlurMarker(clNested, home)).toBe('mcp-config')
+      expect(findPlurMarker(repoSrc, home)).toBeNull()
+      expect(findPlurMarker(inRepoLib, home)).toBe('plur-yaml')
     } finally {
       rmSync(base, { recursive: true, force: true })
     }

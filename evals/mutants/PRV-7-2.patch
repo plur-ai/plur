@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
---- a/packages/core/src/plur/forget-rescope.ts
-+++ b/packages/core/src/plur/forget-rescope.ts
-@@ -612,7 +612,7 @@
-     // hit: no silent demote.
-     const ctx = this._engramContextFields(source)
-     const scanText = ctx ? `${source.statement}\n${JSON.stringify(ctx)}` : source.statement
--    const offending = this._offendingHitsForScope(scanText, target)
-+    const offending = this._offendingHitsForScope(scanText, source.scope)
-     if (offending.length > 0) {
-       const patterns = [...new Set(offending.map(h => h.pattern))].join(', ')
-       return {
+diff --git a/packages/core/src/rescope/move.ts b/packages/core/src/rescope/move.ts
+--- a/packages/core/src/rescope/move.ts
++++ b/packages/core/src/rescope/move.ts
+@@ -285,7 +285,7 @@
+ 
+   const ctx = plur._engramContextFields(source)
+   const scanText = ctx ? `${source.statement}\n${JSON.stringify(ctx)}` : source.statement
+-  const offending = plur._offendingHitsForScope(scanText, target)
++  const offending = plur._offendingHitsForScope(scanText, source.scope)
+   if (offending.length > 0) {
+     const patterns = [...new Set(offending.map(h => h.pattern))].join(', ')
+     return {

@@ -16,13 +16,21 @@ import { existsSync } from 'fs'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { emitCheckpoint, signWithActorKey, keysDirFor } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  session: { flag: '--session', kind: 'string' },
+  acceptUnchained: { flag: '--accept-unchained', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 export async function run(args: string[], flags: GlobalFlags & { signatures?: boolean }): Promise<void> {
-  const si = args.indexOf('--session')
-  const sessionId = si >= 0 && args[si + 1] && !args[si + 1].startsWith('--') ? args[si + 1] : undefined
+  const parsed = parseFlags(args, FLAG_SPEC)
   // `--session` with no value is a mistake, not a request for a session-less
   // checkpoint.
-  if (si >= 0 && !sessionId) exit(1, 'plur checkpoint: --session needs a session id (plur checkpoint --session <id>).')
+  if (parsed.errorFlag === '--session' || parsed.values.session === '') exit(1, 'plur checkpoint: --session needs a session id (plur checkpoint --session <id>).')
+  if (parsed.error) exit(1, parsed.error)
+  const sessionId = parsed.values.session
+  const acceptUnchained = parsed.values.acceptUnchained
   // Write engine needed: emitCheckpoint calls appendHistory (a write).
   const plur = createPlur(flags)
   const status = await plur.status()
@@ -59,7 +67,7 @@ export async function run(args: string[], flags: GlobalFlags & { signatures?: bo
   let data
   try {
     data = emitCheckpoint(plurRoot, engramsPath, 'cli', undefined, signingOptions, sessionId,
-      args.includes('--accept-unchained') ? { acceptUnchained: true } : undefined)
+      acceptUnchained ? { acceptUnchained: true } : undefined)
   } catch (err) {
     outputText('Cannot checkpoint: the store could not be read as a store.')
     outputText(`  ${engramsPath}`)

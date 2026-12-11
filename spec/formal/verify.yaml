@@ -47,6 +47,15 @@ models:
       - packages/core/src/unsent-content.ts
       - packages/core/src/remote-failure.ts
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
   - model: PlurSpec/PrivateEgress.lean
     tier: enforced
     required_theorems:
@@ -57,6 +66,7 @@ models:
       - packages/core/src/readers.ts
       - packages/core/src/may-leave.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
       - packages/core/src/packs/privacy.ts
       - packages/core/src/sync.ts
   - model: PlurSpec/SyncMerge.lean
@@ -86,19 +96,26 @@ models:
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -108,6 +125,7 @@ models:
   - model: PlurSpec/LegacyProjectCleanup.lean
     covers:
       - packages/cli/src/lib/legacy-plur-yaml.ts
+      - packages/cli/src/lib/hook-recall.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-codex-session-start.ts
       - packages/cli/src/commands/hook-cursor-session-start.ts
@@ -115,23 +133,31 @@ models:
     covers:
       - packages/cli/src/lib/folder-gate.ts
       - packages/core/src/folders.ts
+      - packages/core/src/folder-map-io.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -140,6 +166,10 @@ models:
       - packages/mcp/src/folder-gate.ts
       - packages/mcp/src/server.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/recall.ts
       - packages/gateway/src/llm.ts
   - model: PlurSpec/ServerDiagnostics.lean
     covers:
@@ -147,28 +177,49 @@ models:
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/core/src/store/remote-store.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/cli/src/commands/init.ts
+      - packages/cli/src/commands/init/templates.ts
+      - packages/cli/src/commands/init/shims.ts
+      - packages/cli/src/commands/init/harnesses.ts
+      - packages/cli/src/commands/init/prompts.ts
+      - packages/cli/src/commands/init/run.ts
       - packages/cli/src/lib/hook-runs.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/doctor.ts
+      - packages/mcp/src/tools/diagnostics.ts
+      - packages/mcp/src/tools/session-start.ts
       - packages/gateway/src/claude-hooks.ts
       - packages/gateway/src/hook-command.ts
       - packages/gateway/src/llm.ts
@@ -180,6 +231,15 @@ models:
       - PlurSpec.WritePath.claimed_at_most_once_across_processes
     covers:
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
       - packages/core/src/store-resolver.ts
       - packages/core/src/session-scopes.ts
       - packages/core/src/write-gate.ts
@@ -190,6 +250,15 @@ models:
       - PlurSpec.Outbox.dequeued_only_when_stored
     covers:
       - packages/core/src/plur/outbox.ts
+      - packages/core/src/outbox-claims.ts
+      - packages/core/src/outbox-push.ts
+      - packages/core/src/outbox-flush.ts
+      - packages/core/src/outbox/types.ts
+      - packages/core/src/outbox/inspect.ts
+      - packages/core/src/outbox/select.ts
+      - packages/core/src/outbox/retire-pass.ts
+      - packages/core/src/outbox/push-pass.ts
+      - packages/core/src/outbox/merge-back.ts
       - packages/core/src/outbox-health.ts
       - packages/core/src/outbox-order.ts
   - model: PlurSpec/ScopeInject.lean
@@ -225,10 +294,27 @@ models:
       - packages/cli/src/commands/learn.ts
       - packages/cli/src/commands/scopes.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/cli/src/plur.ts
       - packages/dsh/src/workspace-scope.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/session-end.ts
+      - packages/mcp/src/tools/learn.ts
       - packages/cli/src/commands/init.ts
+      - packages/cli/src/commands/init/templates.ts
+      - packages/cli/src/commands/init/shims.ts
+      - packages/cli/src/commands/init/harnesses.ts
+      - packages/cli/src/commands/init/prompts.ts
+      - packages/cli/src/commands/init/run.ts
+      - packages/cli/src/lib/hook-recall.ts
+      - packages/cli/src/lib/hook-guard.ts
       - packages/cli/src/commands/feedback.ts
       - packages/cli/src/commands/forget.ts
       - packages/cli/src/commands/init-remote.ts
@@ -248,30 +334,45 @@ models:
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/core/src/provenance.ts
+      - packages/core/src/provenance-summary.ts
+      - packages/core/src/provenance-licenses.ts
+      - packages/core/src/internal-meta.ts
       - packages/core/src/importers/engine.ts
       - packages/core/src/server-discovery.ts
   - model: PlurSpec/R2CoreB.lean
     covers:
       - packages/core/src/remote-recall.ts
+      - packages/core/src/remote-recall-dial.ts
+      - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
+      - packages/core/src/store/remote-me.ts
+      - packages/core/src/store/remote-pagination.ts
       - packages/core/src/tensions.ts
       - packages/core/src/git-origin.ts
       - packages/core/src/plur/store-io.ts
@@ -280,10 +381,9 @@ models:
       - packages/core/src/telemetry-counters.ts
       - packages/core/src/telemetry-flush.ts
       - packages/core/src/intent/rewrite.ts
-      - packages/core/src/search-orchestrator.ts
-      - packages/core/src/query-expansion.ts
       - packages/core/src/capsule.ts
       - packages/core/src/embeddings.ts
+      - packages/core/src/embedding-cache.ts
       - packages/core/src/hybrid-search.ts
       - packages/core/src/importers/engine.ts
   - model: PlurSpec/R2Persist.lean
@@ -296,64 +396,96 @@ models:
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
       - packages/core/src/engrams.ts
+      - packages/core/src/engram-ids.ts
+      - packages/core/src/sync-held.ts
       - packages/core/src/backup.ts
   - model: PlurSpec/R2CLI.lean
     covers:
       - packages/cli/src/lib/codex-hook-io.ts
       - packages/cli/src/lib/cursor-hook-io.ts
       - packages/cli/src/lib/agy-hook-io.ts
+      - packages/cli/src/lib/hook-runtime.ts
+      - packages/cli/src/lib/hook-session-store.ts
+      - packages/cli/src/lib/hook-guard.ts
+      - packages/cli/src/lib/hook-lock.ts
+      - packages/cli/src/lib/deferred-wrapup.ts
+      - packages/cli/src/lib/embedding-warmup.ts
+      - packages/cli/src/lib/hook-event-plan.ts
+      - packages/cli/src/lib/hook-remote-log.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-learn-check.ts
       - packages/cli/src/commands/hook-session-end.ts
       - packages/cli/src/commands/hook-session-guard.ts
       - packages/cli/src/commands/hook-agy-pre-invocation.ts
       - packages/cli/src/commands/doctor.ts
+      - packages/cli/src/commands/doctor/types.ts
+      - packages/cli/src/commands/doctor/checks-install.ts
+      - packages/cli/src/commands/doctor/checks-store.ts
+      - packages/cli/src/commands/doctor/probes.ts
+      - packages/cli/src/commands/doctor/format.ts
+      - packages/cli/src/commands/doctor/report.ts
       - packages/core/src/deadline.ts
       - packages/cli/src/lib/session-task.ts
       - packages/cli/src/lib/store-lock-exit.ts
   - model: PlurSpec/R2Integrations.lean
     covers:
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/admin.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/recall.ts
+      - packages/mcp/src/tools/mutate.ts
+      - packages/mcp/src/tools/episodes-meta.ts
+      - packages/mcp/src/tools/sync-stores.ts
       - packages/hermes/plur_hermes/bridge.py
-      - packages/migrate/src/scan.ts
       - packages/claw/src/setup.ts
       - packages/claw/src/context-engine.ts
       - packages/opencode/src/index.ts
-      - packages/opencode/src/turn.ts
       - packages/ui/src/server.ts
       - packages/gateway/src/llm.ts
       - packages/core/src/deadline.ts
   - model: PlurSpec/PacksV2.lean
     covers:
       - packages/core/src/packs.ts
+      - packages/core/src/packs/collision.ts
       - packages/core/src/packs/download.ts
       - packages/core/src/packs/export.ts
+      - packages/core/src/packs/install.ts
       - packages/core/src/packs/integrity.ts
+      - packages/core/src/packs/list.ts
+      - packages/core/src/packs/load.ts
       - packages/core/src/packs/privacy.ts
+      - packages/core/src/packs/provenance.ts
       - packages/core/src/packs/registry.ts
+      - packages/core/src/packs/scan.ts
       - packages/core/src/packs/staging.ts
   - model: PlurSpec/StoreEntry.lean
     covers:
       - packages/core/src/store-expand.ts
-      - packages/core/src/sensitivity-writeback.ts
       - packages/core/src/config.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -368,19 +500,26 @@ models:
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -393,23 +532,32 @@ models:
   - model: PlurSpec/GitFolder.lean
     covers:
       - packages/core/src/folders.ts
+      - packages/core/src/folder-map-io.ts
+      - packages/core/src/folder-match.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
@@ -429,39 +577,53 @@ models:
     covers:
       - packages/cli/src/lib/hook-runs.ts
       - packages/cli/src/lib/server-session.ts
+      - packages/cli/src/lib/hook-recall.ts
       - packages/cli/src/commands/hook-inject.ts
       - packages/cli/src/commands/hook-codex-session-start.ts
       - packages/cli/src/commands/hook-cursor-session-start.ts
       - packages/mcp/src/server.ts
       - packages/core/src/save-destination.ts
-      - packages/core/src/enterprise.ts
       - packages/core/src/index.ts
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/cli/src/commands/learn.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/learn.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-start.ts
+      - packages/mcp/src/tools/session-end.ts
       - packages/gateway/src/llm.ts
   - model: PlurSpec/Provenance.lean
     covers:
       - packages/core/src/history.ts
+      - packages/core/src/history-attest.ts
+      - packages/core/src/history-read.ts
+      - packages/core/src/history-analytics.ts
       - packages/core/src/verify-chain.ts
       - packages/core/src/session-manifest.ts
       - packages/cli/src/commands/verify-manifest.ts
@@ -470,24 +632,34 @@ models:
       - packages/core/src/plur/config-stores.ts
       - packages/core/src/plur/discovery.ts
       - packages/core/src/plur/feedback-pin.ts
+      - packages/core/src/plur/update-engram.ts
       - packages/core/src/plur/folders-policy.ts
       - packages/core/src/plur/forget-rescope.ts
+      - packages/core/src/rescope/move.ts
       - packages/core/src/plur/helpers.ts
       - packages/core/src/plur/injection.ts
+      - packages/core/src/injection/pool.ts
+      - packages/core/src/injection/format.ts
       - packages/core/src/plur/learn-dedup.ts
       - packages/core/src/plur/learn.ts
+      - packages/core/src/plur/learn-delivery.ts
       - packages/core/src/plur/maintenance.ts
       - packages/core/src/plur/outbox.ts
       - packages/core/src/plur/provenance-identity.ts
       - packages/core/src/plur/recall.ts
+      - packages/core/src/plur/recall-local.ts
       - packages/core/src/plur/remote-results.ts
       - packages/core/src/plur/routing.ts
       - packages/core/src/plur/scope-guards.ts
+      - packages/core/src/plur/session-scope-methods.ts
       - packages/core/src/plur/status-report.ts
       - packages/core/src/plur/store-io.ts
       - packages/core/src/plur/tensions.ts
       - packages/core/src/plur/types.ts
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/diagnostics.ts
+      - packages/mcp/src/tools/session-end.ts
+      - packages/mcp/src/tools/packs.ts
       - packages/core/src/sync.ts
       - packages/core/src/file-lock.ts
       - packages/core/src/atomic-write.ts
@@ -497,6 +669,7 @@ models:
     covers:
       - packages/core/src/storage-pglite.ts
       - packages/core/src/storage-postgres.ts
+      - packages/core/src/storage-pg-shared.ts
       - packages/core/src/storage-indexed.ts
       - packages/core/src/store/remote-only-store-guard.ts
       - packages/core/src/scope-util.ts
@@ -507,6 +680,9 @@ models:
       - packages/core/src/folder-ask.ts
       - packages/core/src/folder-map-text.ts
       - packages/core/src/folders.ts
+      - packages/core/src/folder-map-io.ts
+      - packages/core/src/folder-match.ts
+      - packages/core/src/folder-nonces.ts
       - packages/mcp/src/folder-gate.ts
       - packages/core/src/plur/folders-policy.ts
   - model: PlurSpec/HookCounters.lean
@@ -514,6 +690,9 @@ models:
       - packages/cli/src/lib/codex-hook-io.ts
       - packages/cli/src/lib/cursor-hook-io.ts
       - packages/cli/src/lib/agy-hook-io.ts
+      - packages/cli/src/lib/hook-runtime.ts
+      - packages/cli/src/lib/hook-session-store.ts
+      - packages/cli/src/lib/hook-guard.ts
       - packages/cli/src/lib/auto-rate.ts
       - packages/cli/src/commands/hook-auto-rate.ts
       - packages/cli/src/commands/hook-learn-check.ts
@@ -526,10 +705,18 @@ models:
   - model: PlurSpec/RemoteHealth.lean
     covers:
       - packages/core/src/remote-recall.ts
+      - packages/core/src/remote-recall-dial.ts
+      - packages/core/src/remote-health.ts
       - packages/core/src/store/remote-store.ts
+      - packages/core/src/store/remote-errors.ts
+      - packages/core/src/store/remote-me.ts
+      - packages/core/src/store/remote-pagination.ts
       - packages/core/src/seen-on-server.ts
       - packages/core/src/plur/remote-results.ts
   - model: PlurSpec/McpTools.lean
     covers:
       - packages/mcp/src/tools.ts
+      - packages/mcp/src/tools/session-state.ts
+      - packages/mcp/src/tools/session-scope.ts
+      - packages/mcp/src/tools/episodes-meta.ts
       - packages/mcp/src/server.ts

@@ -1,5 +1,103 @@
 # Changelog
 
+## 0.25.1
+
+Less code, the same memory.
+
+- About 8,000 fewer lines of code
+- Largest files split up
+- Gone: migrate, the OpenCode 1.x adapter
+- Hermes plugin builds on plur-ai
+
+This release restructures PLUR's code (130,741 lines of product source became 122,609).
+What you can notice is listed below.
+
+### When you upgrade
+
+- **Hermes:** `plur-hermes` now depends on `plur-ai` (it had no dependencies before).
+  `pip install -U plur-hermes` brings it in.
+- **OpenCode 1.x:** stay on `@plur-ai/opencode@0.25.0`; see "Removed".
+
+### Changes
+
+- **Rating or pinning a team memory through a named store is checked like forgetting it**
+  (#2033). With `store` or `scope` given, PLUR now checks that the memory belongs to that
+  store and that the store is not read-only. A rating that 0.25.0 applied to another
+  store's memory on the same server is refused ("not found in store ..."), and a pin
+  returns "not pinned" without sending anything.
+- **Old PLUR hooks inside a project are no longer taken as your answer for that folder**
+  (#2033). `plur init` still moves them to your user settings, so that no hook runs twice,
+  but it no longer writes the folder into the folder map as on. A project that keeps its own
+  PLUR server entry stays on through it; any other folder gets the folder question, as a
+  folder you have not decided on does.
+- **Comments in a hand-edited `folders.yaml` can be lost in one case** (#2033). If you wrote an
+  entry by hand so that it begins with `trusted:`, then `plur untrust` or
+  `plur folders set <folder> --no-trusted` rewrites the file without its comments; 0.25.0
+  kept most of them. No setting is lost, and a file PLUR wrote itself is not affected.
+  Keeping them again is planned for 0.26.
+- **A wrong MCP tool call gets a shorter answer** (#2033): the validation library's own
+  wording and one hint to send the call again. `received_fields`, `missing_fields` and the
+  other structured fields are unchanged.
+- **Embeddings off in `config.yaml` applies to that store** (#2033). The switch is kept per
+  store, not per process. `plur.embedderStatus()` reports it; the module-level
+  `embedderStatus()` and `embed()` of `@plur-ai/core` follow only `PLUR_DISABLE_EMBEDDINGS`
+  and `setEmbeddingsEnabled()`.
+- **`plur-mcp packs` runs `plur packs`** (#2033). Its output is now that of `plur packs`
+  (JSON when piped), and `plur-mcp packs` without a subcommand lists the packs.
+- **After `--`, a value that begins with `-` is taken as text** by most commands (#2033);
+  before, it was refused. `plur trust` and `plur untrust` still refuse it.
+- **Trusted folders are no longer copied to the old `trust.yaml`** (#2033). If you go back
+  to a version before 0.22, PLUR asks for trust again.
+- **A waiting save from an old version, stored without an error number, shows as waiting**
+  until the next attempt records one (#2033).
+- **On a store that searches by itself (PGlite or Postgres as the main store), ratings
+  weigh against the real search scores during injection** (#2033), as they already did in
+  recall. The default file store is unchanged.
+- **`@plur-ai/core` for programs** (#2033): errors share a base class `PlurError` with a
+  `code`; `RemoteHttpError.code` is always set (`remote_http` when the server sent none)
+  and the server's own code is in `serverCode`; `saveFolderMap(root, map, source?)` lost its
+  `edit` parameter; `SHIPPED_PLUR_SECTIONS`, `SHIPPED_CURSOR_RULES` and
+  `SHIPPED_CLAW_SECTIONS` hold digests, not texts. New: `Plur.forFolder()`,
+  `Plur.forFolderPolicy()` and a `defaultScope` option on recall, inject and learn.
+- **`plur-ai` (Python)** gains `recall_raw`, `list`, `forget`, `feedback` and `stores_list`,
+  and `scope` and `domain` on `recall` (#2033).
+
+### Fixes
+
+- `plur-langchain` no longer saves PLUR's own memory footer lines as memories (#2033).
+- The memory server no longer keeps one made-up session per folder scope for as long as
+  it runs (#2033).
+- A pack whose name is empty or holds control characters is refused, and installing packs
+  from two processes at once no longer races on the pack folder (#2033).
+- At session end, the check for waiting saves reads the memory file in small pieces
+  instead of loading all of it (#2033).
+
+### Removed
+
+- **`@plur-ai/migrate` is retired** (#2033). It found PLUR calls left un-awaited by the 0.16
+  async migration. It is no longer built or published with PLUR. Version 0.25.0 stays on npm
+  and still works: `npx @plur-ai/migrate@0.25.0`.
+- **The OpenCode 1.x adapter is gone** (#2033). `@plur-ai/opencode` 0.25.1 needs OpenCode 2
+  (tested with 2.0.23; earlier 2.x releases are not verified). It does not work on
+  OpenCode 1.x: there is no recall and no learning there. To stay on OpenCode 1.x, keep
+  `@plur-ai/opencode@0.25.0` in the `plugin` list of your OpenCode config and run `plur init`
+  with `--keep-opencode-plugin`, so that it does not move the pin. The MCP tools work on both.
+- **Unused search functions left `@plur-ai/core`** (#2033): `Plur.recallAsync`,
+  `Plur.recallExpanded`, `Plur.recallAutoSearch`, the export `recallAuto` and the types
+  `AutoSearchResult` and `SearchStrategy`. Nothing in PLUR called them. `recall`,
+  `recallHybrid` and `inject` are unchanged.
+- **The reranker fit check is gone** (#2033): `Plur.checkRerankerFit`, the export
+  `checkRerankerFit` and the types `FitCheckResult` and `FitCheckEngram`. With `PLUR_RERANKER`
+  set, `plur_doctor` no longer prints the "reranker domain fit" line. The measured check
+  stays: `plur_doctor` with `rerank_eval: true` compares reranked and plain order on your own
+  store ("reranker per-store eval"), and a plain `plur_doctor` shows its last result, or says
+  that it has not been run yet.
+- **`plur_packs_discover` is removed** (#2033). It never listed a pack ("Pack discovery coming
+  soon"). A call now gets an error that names `plur_packs_install`.
+- **`plur hook-revert-detect` and `plur hook-correction-detect`** (#2033), two internal hook
+  commands that no installer ever wrote into an editor's settings. The correction reminder
+  itself is part of `plur hook-inject`, as before.
+
 ## 0.25.0
 
 Memory that fits the way you work.

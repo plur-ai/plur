@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -731,7 +731,7 @@
-     // invalid target fails the whole batch early. ---
-     const { route, remoteDriver } = this._rescopeRoute(target)
+@@ -544,7 +544,7 @@
+     }
  
+     const { route, remoteDriver } = this._rescopeRoute(target)
 -    const opts = { dryRun: options?.dry_run === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
 +    const opts = { dryRun: (options as any)?.dryRun === true, keepLocal: options?.keep_local === true, includePrivate: options?.include_private === true, ownerConfirmed: options?.ownerConfirmed === true }
-     // First everything that leaves the machine, one engram at a time; then one
-     // locked write for every local change (each write rewrites the whole store).
-     // Before that, the keys of what is about to be sent are recorded (move-record.ts).
+     const results: Array<RescopeResult | RescopeStep> = []
+     const moved: MovedInBatch[] = []
+     const sends = route === 'remote' && !opts.dryRun ? await this._recordMoves(ids, target, remoteDriver!.endpointUrl, opts) : new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()

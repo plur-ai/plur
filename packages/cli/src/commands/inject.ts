@@ -5,6 +5,7 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
 import { resultHasPins } from '../lib/pin-marker.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 // Note: the supersedes rule assumes the consumer has PLUR MCP tools available
 // (plur_learn). Consumers without MCP tooling can opt out via
@@ -24,38 +25,34 @@ Skip the block only when truly nothing new was discovered.`
  * flag inject cannot honour (`--domain`: MCP `plur_inject` takes no domain
  * either) is refused rather than silently ignored.
  */
-export const FLAGS_WITH_VALUES = ['--as', '--roles', '--budget', '--scope', '--hint']
+export const FLAG_SPEC = {
+  as: { flag: '--as', kind: 'string' },
+  roles: { flag: '--roles', kind: 'string' },
+  budget: { flag: '--budget', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  hint: { flag: '--hint', kind: 'strings' },
+  noWithDefaultProtocol: { flag: '--no-with-default-protocol', kind: 'boolean' },
+  noPins: { flag: '--no-pins', kind: 'boolean' },
+} as const satisfies FlagSpec
 
-export const FLAGS = ['--budget', '--scope', '--hint', '--no-with-default-protocol', '--no-pins', '--as', '--roles']
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  const v = parsed.values
 
-  let task = ''
+  const task = parsed.positionals[0] ?? ''
   // Unset: core uses config.yaml `injection_budget` (default 4,000).
-  let budget: number | undefined
-  let scope: string | undefined
+  const budget = v.budget !== undefined ? parseInt(v.budget, 10) : undefined
+  const scope = v.scope
   const hints: Record<string, unknown> = {}
-  let withProtocol = true
+  for (const h of v.hint) takeHint(h, hints)
+  const withProtocol = !v.noWithDefaultProtocol
   // --no-pins: leave the pinned engrams out, for an adapter whose context
   // already holds them (Hermes, once per context — #2001).
-  let includePinned = true
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--budget' && i + 1 < args.length) { budget = parseInt(args[++i], 10); i++ }
-    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
-    else if (arg === '--no-with-default-protocol') { withProtocol = false; i++ }
-    else if (arg === '--no-pins') { includePinned = false; i++ }
-    // `--` ends flag parsing: the next token is the task, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!task && i + 1 < args.length) task = args[i + 1]; break }
-    else if (!task) { task = arg; i++ }
-    else { i++ }
-  }
+  const includePinned = !v.noPins
 
   if (!task) {
     exit(1, 'Usage: plur inject <task> [--budget <n>] [--scope <scope>] [--no-pins] [--hint key=value] [--no-with-default-protocol]')

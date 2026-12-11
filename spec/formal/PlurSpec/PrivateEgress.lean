@@ -11,8 +11,35 @@ path does not compile until somebody says where it goes, what it decides on and 
 and the proof then demands that this is strong enough.
 **Result:** `private_never_leaves`. §3 opens one path at a time and shows the leak.
 
-Covers `visibility.ts`, `store/remote-store.ts` (the last check before a POST), `sync.ts`
+Covers `visibility.ts`, `store/remote-errors.ts` (`assertMaySend`, the last check before a POST),
+`store/remote-store.ts` (which calls it first in `appendAndGetServerId` and `patch`), `sync.ts`
 (`pushKeep`), `packs/privacy.ts`, and the senders listed at `Path`.
+
+Corrected 2026-12-10 (0.25.1 release audit): the slim-down moved `assertMaySend`, with
+`isFileStoreRow` and the three "not sent" error classes, from `store/remote-store.ts` to
+`store/remote-errors.ts`; its body is unchanged. That file was not on this model's watch list
+in `verify.yaml`, so an edit to the last check raised no drift. It is on the list now.
+
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `store/remote-store.ts`
+extracted error classes/endpoint helpers into `store/remote-errors.ts` and `/me` parsing
+into `store/remote-me.ts`, while `sync.ts` updated its `isPlainObject` import to
+`canonical-json.ts`; every `staysHere` / visibility check before POST/PATCH and `pushKeep`
+is unchanged.
+
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `sync.ts` changed
+only `SyncStoreUnreadableError` to extend `PlurError`; `pushKeep` and every egress
+visibility check are unchanged.
+
+Checked against 0.25.1 structural slim-down (wave 2a-2): still holds. `store/remote-store.ts`
+moved capability caching from module globals into `RemoteCapabilityCache` (runtime-scoped
+when constructed via `EngineRuntime`, with a standalone fallback); `assertMaySend`, `staysHere`,
+and every visibility check before POST/PATCH are unchanged.
+
+Checked against 0.25.1 structural slim-down (wave 2a-3): still holds. `store/remote-store.ts`
+extracted read-only response reading, schema-drift row salvage/reshaping, and page loading
+into `store/remote-pagination.ts` and replaced `any` casts in `buildWireBody`/`appendAndGetServerId`/`patch`
+with typed accessors; `assertMaySend`, `staysHere`, and every visibility check before POST/PATCH
+are unchanged.
 
 How the model reads the code:
 * visibility is stored only when stated. `none` goes to the team server of its scope, and counts

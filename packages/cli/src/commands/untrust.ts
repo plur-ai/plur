@@ -1,7 +1,12 @@
 import { plurCommand } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
-import { parseTrustArgs } from './trust.js'
+import type { FlagSpec } from '../lib/parse-flags.js'
+import { FLAG_SPEC as TRUST_FLAG_SPEC, parseTrustArgs } from './trust.js'
+
+export const FLAG_SPEC = {
+  nonce: TRUST_FLAG_SPEC.nonce,
+} as const satisfies FlagSpec
 
 /**
  * `plur untrust [dir]` — revoke a directory trust grant made by `plur trust`.

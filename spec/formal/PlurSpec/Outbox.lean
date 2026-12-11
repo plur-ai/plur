@@ -5,6 +5,21 @@ Checked against #1631 (config.yaml owner-only, 2026-10-18): still holds. index.t
 change swaps the config.yaml writes for `writeConfigFile` (same content, same lock); no
 outbox, claim or breaker code changed.
 
+Checked against 0.25.1 structural slim-down (wave 2): still holds. Outbox logic moved from
+`plur/outbox.ts` into `outbox-claims.ts`, `outbox-push.ts`, and `outbox-flush.ts`, and
+per-host breaker state moved from `remote-recall.ts` into `remote-health.ts` (re-exported
+unchanged); every idempotency-key, claim-ownership, conflict-hold, and breaker transition
+is preserved identically.
+
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.ts`
+re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
+`outbox-push.ts` (replacing forwarding wrappers on `Plur`); no outbox transition changed.
+
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `outbox-flush.ts`
+was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-back}.ts`
+with explicit typed state; every idempotency-key, claim-ownership, conflict-hold,
+merge-back, and breaker transition is preserved identically.
+
 Models the outbox as merged on main by #1277 and carried into #1228 under
 owner decision C3 (2026-09-29): `flushOutbox` / `_flushOutboxClaimed`,
 learn()'s immediate push, the per-entry claims (`_claimOutboxEntry`,
@@ -95,6 +110,11 @@ Checked against integration/0.25.0 (2026-12-06): §7 updated, §1–§6 and §8 
 * §8: needs_action now also covers other 4xx answers and five failures in a row on one write, and
   such a write backs off. Both feed the same `skip` input of `flushEntry`.
 * A queued row stored private is held before the route is chosen, as in §8b (`PrivateEgress.lean`).
+
+Checked against refactor/0.25.1 Step 1 (2026-12-08): still holds. `outbox-health.ts` dropped legacy
+error-text status/refusal parsing (`REFUSAL_TEXT` and `statusFromErrorText` body) so entries with
+no recorded `last_status`/`last_failure` stay `retrying` until the next attempt records a status.
+No modelled branch or theorem changed.
 -/
 
 namespace PlurSpec.Outbox

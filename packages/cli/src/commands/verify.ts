@@ -12,12 +12,24 @@ import { join } from 'path'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText } from '../output.js'
 import { verifyChain, hashStoreFile } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { runManifest } from './verify-manifest.js'
 
+export const FLAG_SPEC = {
+  signatures: { flag: '--signatures', kind: 'boolean' },
+  // --manifest without a file is answered by the command, with its exit code 2.
+  manifest: { flag: '--manifest', kind: 'boolean' },
+  allowMissing: { flag: '--allow-missing', kind: 'boolean' },
+  notary: { flag: '--notary', kind: 'string' },
+  gateway: { flag: '--gateway', kind: 'string' },
+  trustGatewayNotary: { flag: '--trust-gateway-notary', kind: 'boolean' },
+  all: { flag: '--all', kind: 'boolean' },
+} as const satisfies FlagSpec
+
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const mi = args.indexOf('--manifest')
-  if (mi >= 0) return runManifest(args[mi + 1], args, flags)
-  const verifySignatures = args.includes('--signatures')
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.values.manifest) return runManifest(parsed.positionals[0], args, flags)
+  const verifySignatures = parsed.values.signatures
 
   // Read-only, like `plur ui`. Verification must not be able to write to the
   // artefact it is examining — and a write-capable handle can, through a lazy

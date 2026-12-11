@@ -15,6 +15,14 @@ from __future__ import annotations
 
 from .bridge import PlurError, PlurMemoryOffError, PlurNotInstalledError
 from .client import Plur
+from .learner import extract_learning_patterns
 
 __version__ = "0.10.0"
-__all__ = ["Plur", "PlurError", "PlurMemoryOffError", "PlurNotInstalledError", "__version__"]
+__all__ = [
+    "Plur",
+    "PlurError",
+    "PlurMemoryOffError",
+    "PlurNotInstalledError",
+    "extract_learning_patterns",
+    "__version__",
+]

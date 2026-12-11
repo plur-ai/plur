@@ -16,6 +16,16 @@ import { shouldOutputJson, outputJson, outputText } from '../output.js'
 import type { SessionManifest } from '@plur-ai/core'
 import { ProvenanceGateway, DEFAULT_GATEWAY_URL, EXPERIMENTAL_NOTE, expectedNotaryFor } from '@plur-ai/gateway'
 import { checkNotarySignature, type NotaryCheck } from '../lib/notary.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+const MANIFEST_FLAG_SPEC = {
+  manifest: { flag: '--manifest', kind: 'boolean' },
+  allowMissing: { flag: '--allow-missing', kind: 'boolean' },
+  notary: { flag: '--notary', kind: 'string' },
+  gateway: { flag: '--gateway', kind: 'string' },
+  trustGatewayNotary: { flag: '--trust-gateway-notary', kind: 'boolean' },
+  all: { flag: '--all', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 function cannot(flags: GlobalFlags, reason: string): void {
   if (shouldOutputJson(flags)) outputJson({ status: 'cannot_verify', reason, experimental: EXPERIMENTAL_NOTE })
@@ -30,10 +40,12 @@ function cannot(flags: GlobalFlags, reason: string): void {
 
 export async function runManifest(target: string | undefined, args: string[], flags: GlobalFlags): Promise<void> {
   if (!target || target.startsWith('--')) return cannot(flags, 'usage: plur verify --manifest <file|swarm reference> [--notary <address>] [--gateway <url>] [--trust-gateway-notary]')
-  const ni = args.indexOf('--notary')
-  const pinnedNotary = ni >= 0 ? args[ni + 1] : undefined
-  const gi = args.indexOf('--gateway')
-  const trustGatewayNotary = args.includes('--trust-gateway-notary')
+  const parsed = parseFlags(args, MANIFEST_FLAG_SPEC)
+  const pinnedNotary = parsed.values.notary
+  const gatewayFlag = parsed.values.gateway
+  const trustGatewayNotary = parsed.values.trustGatewayNotary
+  const allowMissing = parsed.values.allowMissing
+  const showAll = parsed.values.all
 
   const plur = createPlur(flags, { readonly: true })
   let bytes: Buffer
@@ -43,7 +55,7 @@ export async function runManifest(target: string | undefined, args: string[], fl
   if (existsSync(target)) {
     bytes = readFileSync(target)
   } else if (/^[0-9a-fA-F]{64}$/.test(target)) {
-    const gateway = (gi >= 0 ? args[gi + 1] : undefined) ?? plur.receiptsConfig().gateway_url ?? DEFAULT_GATEWAY_URL
+    const gateway = gatewayFlag ?? plur.receiptsConfig().gateway_url ?? DEFAULT_GATEWAY_URL
     const store = new ProvenanceGateway(gateway)
     source = { kind: 'swarm', reference: target }
     try {
@@ -80,7 +92,7 @@ export async function runManifest(target: string | undefined, args: string[], fl
   let manifest: SessionManifest
   try { manifest = JSON.parse(bytes.toString('utf8')) } catch { return cannot(flags, 'the manifest is not valid JSON') }
   let v
-  try { v = await plur.verifyManifest(manifest, { allowMissing: args.includes('--allow-missing') }) } catch (err) { return cannot(flags, (err as Error).message) }
+  try { v = await plur.verifyManifest(manifest, { allowMissing }) } catch (err) { return cannot(flags, (err as Error).message) }
 
   const integrityOk = integrity === null || (integrity.content_hash_ok && integrity.notary !== null && integrity.notary.signature_ok)
   // Listed engrams of which none matched and none changed: nothing was checked,
@@ -109,7 +121,7 @@ export async function runManifest(target: string | undefined, args: string[], fl
     outputText(`  engrams : ${v.counts.MATCH} match, ${v.counts.CHANGED} changed, ${v.counts['NOT AVAILABLE']} not available here`)
     if (v.missing > 0) outputText(`  missing : ${v.missing} of ${v.results.length} not in this store (deleted, or held elsewhere)${ok ? '' : '; --allow-missing accepts that'}`)
     for (const r of v.results) {
-      if (r.status === 'MATCH' && !args.includes('--all')) continue
+      if (r.status === 'MATCH' && !showAll) continue
       outputText(`    ${r.status.padEnd(13)} ${r.id} (${r.role})${r.detail ? ` — ${r.detail}` : ''}`)
     }
     outputText('')

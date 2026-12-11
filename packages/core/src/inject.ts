@@ -1,4 +1,5 @@
 import type { Engram, Association } from './schemas/engram.js'
+import { asHydrated } from './internal-meta.js'
 import { feedbackShare } from './feedback-order.js'
 import { givenRatings } from './feedback.js'
 import type { PackManifest } from './schemas/pack.js'
@@ -515,6 +516,7 @@ export function isInjectVisible(
   return makeVisibilityPredicate(scopeFilter, grantedScopes)(engramScope)
 }
 
+/** @deprecated Removed in 0.26 — use unified injection mode. */
 export function scoreEngram(
   engram: Engram,
   promptLower: string,
@@ -577,7 +579,7 @@ export function scoreEngram(
   // injection on every session, regardless of keyword overlap. Use the
   // pinned flag sparingly — meta-rules, safety conventions, core operating
   // principles. Per-pack/per-domain caps in fillTokenBudget still apply.
-  const isPinned = (engram as any).pinned === true
+  const isPinned = engram.pinned === true
   if (termHits === 0 && !isPinned) return 0
   if (termHits === 0 && isPinned) {
     // Synthetic minimal hit so downstream scoring math works
@@ -588,14 +590,14 @@ export function scoreEngram(
   // Pack engrams use raw RS (read-only, can't track usage)
   // A locked engram does not fade with disuse either: it ranks at its stored
   // strength, the same exemption confidenceDecay gives it below.
-  const isLocked = (engram as any).commitment === 'locked'
+  const isLocked = engram.commitment === 'locked'
   let rs = isPack || isLocked
     ? engram.activation.retrieval_strength
     : decayedStrength(engram.activation.retrieval_strength, daysSince(engram.activation.last_accessed, now))
   // Additional confidence decay for engrams without recent feedback
   if (!isPack) {
     const lastPositive = givenRatings(engram.feedback_signals).positive > 0 ? engram.activation.last_accessed : null
-    rs = confidenceDecay(rs, lastPositive, (engram as any).commitment, undefined, now)
+    rs = confidenceDecay(rs, lastPositive, engram.commitment, undefined, now)
   }
   let score = termHits * rs
 
@@ -658,10 +660,10 @@ export function hardPinnedReserve(scored: Array<ScoredEngram>, hardCap: number):
  * @param all - omissions from every pass, in pass order.
  * @param selected - the engrams that made the final set.
  */
-function dedupeOmitted(all: OmittedPinned[], selected: ScoredEngram[] = []): OmittedPinned[] {
-  return all
-    .filter((o, i, list) => list.findIndex(x => x.id === o.id) === i)
-    .filter(o => !selected.some(d => d.id === o.id))
+export function dedupeOmitted(all: OmittedPinned[], selected: ScoredEngram[] = []): OmittedPinned[] {
+  const chosen = new Set(selected.map(e => e.id))
+  const seen = new Set<string>()
+  return all.filter(o => !chosen.has(o.id) && !seen.has(o.id) && (seen.add(o.id), true))
 }
 
 export function fillTokenBudget(
@@ -711,12 +713,12 @@ export function fillTokenBudget(
   // budget pressure never admits a pack pin ahead of the user's own; within an
   // origin, hard tier, then soft by `pinned_priority`, then score. Origin stays
   // the outer key so tiers cannot reopen the trust boundary.
-  const pinned = scored.filter(e => (e as any).pinned === true).sort((a, b) =>
+  const pinned = scored.filter(e => e.pinned === true).sort((a, b) =>
     pinnedOriginRank(a as never) - pinnedOriginRank(b as never)
     || (isHardPinned(a as never) ? 0 : 1) - (isHardPinned(b as never) ? 0 : 1)
     || (isHardPinned(a as never) ? 0 : effectivePinnedPriority(b as never) - effectivePinnedPriority(a as never))
     || b.score - a.score)
-  const unpinned = scored.filter(e => (e as any).pinned !== true)
+  const unpinned = scored.filter(e => e.pinned !== true)
   // Pinned memories come first, up to their share of the budget:
   // `injection.pinned_ratio`, default half. A
   // large pinned set cannot take the whole budget; the memories matching the
@@ -808,13 +810,13 @@ export function splitWireSections(wireAll: WireEngram[]): { directives: WireEngr
   for (const wire of wireAll) {
     const polarity = wire.polarity ?? classifyPolarity(wire.statement)
     // Idea 6: Apply commitment multiplier to confidence score
-    const commitment = (wire as any).commitment as string | undefined
+    const commitment = wire.commitment
     if (commitment) {
       const mult: Record<string, number> = { locked: 1.0, decided: 0.9, leaning: 0.7, exploring: 0.5 }
       wire.confidence_score *= mult[commitment] ?? 1.0
     }
     // Idea 5: Cognitive level bucket routing
-    const cogLevel = (wire as any).knowledge_type?.cognitive_level as string | undefined
+    const cogLevel = wire.knowledge_type?.cognitive_level
     if (cogLevel === 'remember' || cogLevel === 'understand') {
       demoted.push(wire)
     } else if (polarity === 'dont') {
@@ -830,6 +832,7 @@ export function splitWireSections(wireAll: WireEngram[]): { directives: WireEngr
 
 // --- Main injection function ---
 
+/** @deprecated Removed in 0.26 — use unified injection mode. */
 export function selectAndSpread(
   ctx: InjectionContext,
   personalEngrams: Engram[],
@@ -924,7 +927,7 @@ export function selectAndSpread(
     // Fresh tail boost: recently created engrams get a retrieval strength boost
     if (raw > 0) {
       const createdAt = engram.temporal?.learned_at ?? engram.activation.last_accessed
-      const ftBoost = freshTailBoost(createdAt, (engram as any).commitment, now)
+      const ftBoost = freshTailBoost(createdAt, engram.commitment, now)
       if (ftBoost > 0) raw += ftBoost
     }
     // Pinned engrams enter the pool even at raw 0. "Always-load" is the whole
@@ -965,8 +968,8 @@ export function selectAndSpread(
         // WireEngram — the telemetry loop in _inject reads `_pack` to bucket
         // pack_counts. The corpus path does not carry these rows, so the stamp
         // must come from the pack loop.
-        const scored_entry = { ...engram, keyword_match: raw, raw_score: raw, score: raw } as any
-        scored_entry._pack = pack.manifest.name
+        const scored_entry: ScoredEngram = { ...engram, keyword_match: raw, raw_score: raw, score: raw }
+        asHydrated(scored_entry)._pack = pack.manifest.name
         scored.push(scored_entry)
       }
     }
@@ -1017,7 +1020,7 @@ export function selectAndSpread(
   // not a candidate at all — not in directives, constraints or consider.
   const isCurrent = currentGate(nowMs, expiryMode, graceDays, deliverable, personalEngrams, config?.load)
   const current = scored.filter(s =>
-    ((s as any).pinned === true || s.score >= minRelevance)
+    (s.pinned === true || s.score >= minRelevance)
     && isCurrent(s).serve)
   // Nearby-variant suppression. The floor above is a share of a score
   // normalised to the best match and padded by recency and anchor bonuses, so
@@ -1031,7 +1034,7 @@ export function selectAndSpread(
   // cannot rank a rule above its variant, so that path skips this step.
   let filtered = current
   if (embeddingBoosts && embeddingBoosts.size > 0) {
-    const judged = (e: ScoredEngram) => (e as any).pinned !== true && embeddingBoosts.has(e.id)
+    const judged = (e: ScoredEngram) => e.pinned !== true && embeddingBoosts.has(e.id)
     const rel = (e: ScoredEngram) => relevance.get(e.id) ?? 0
     const byRelevance = current.filter(judged).sort((a, b) => rel(b) - rel(a))
     const anchors: Array<{ rel: number; words: Set<string> }> = []
@@ -1079,7 +1082,7 @@ export function selectAndSpread(
     hardReserve: hardPinnedReserve(filtered, pinnedHardCap(maxTokens, hardRatio, pinnedRatio)),
   }
   const pinnedPass = fillTokenBudget(
-    filtered.filter(e => (e as any).pinned === true), maxTokens, maxTokens, pinnedLedger, hardRatio, pinnedRatio)
+    filtered.filter(e => e.pinned === true), maxTokens, maxTokens, pinnedLedger, hardRatio, pinnedRatio)
   const pinnedConstraints = pinnedPass.selected.filter(isConstraintCandidate)
   const pinnedDirectives = pinnedPass.selected.filter(e => !isConstraintCandidate(e))
   const pinnedConstraintTokens = pinnedConstraints.reduce((a, e) => a + estimateTokens(e), 0)
@@ -1090,7 +1093,7 @@ export function selectAndSpread(
   // or spreading below: that would give it past its share, after the task's
   // memories.
   const omittedPinIds = new Set(pinnedPass.omitted_pinned.map(o => o.id))
-  const unpinned = filtered.filter(e => (e as any).pinned !== true)
+  const unpinned = filtered.filter(e => e.pinned !== true)
   const constraintCandidates = unpinned.filter(isConstraintCandidate)
   const otherCandidates = unpinned.filter(e => !isConstraintCandidate(e))
 
@@ -1268,7 +1271,7 @@ export function selectAndSpread(
  * come from something checkable, and marking everything would be noise.
  */
 function inferredMark(engram: WireEngram): string {
-  return (engram as any).claim_class === 'inferred' ? '(inferred) ' : ''
+  return engram.claim_class === 'inferred' ? '(inferred) ' : ''
 }
 
 /**
@@ -1379,12 +1382,12 @@ export function formatLayer3(engram: WireEngram, at?: RenderAt): string {
   // and confidence (epistemic certainty, a float) are ORTHOGONAL. Show both as
   // distinct fields; never overwrite one with the other, or a shaky fact marked
   // `locked` would read as maximally certain.
-  const commitment = (engram as any).commitment as string | undefined
+  const commitment = engram.commitment
   if (commitment) meta.push(`Commitment: ${commitment}`)
   // What KIND of claim this is, at the moment it is put in front of a model.
   // Without it an inferred guess and a stated fact render identically in the
   // DIRECTIVES block, and the agent treats both as equally authoritative.
-  const claimClass = (engram as any).claim_class as string | undefined
+  const claimClass = engram.claim_class
   if (claimClass) meta.push(`Kind: ${claimClass}`)
   if (engram.confidence_score != null) meta.push(`Confidence: ${engram.confidence_score.toFixed(2)}`)
   // "Last active", NOT "Last verified". This renders activation.last_accessed,

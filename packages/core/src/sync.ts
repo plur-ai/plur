@@ -25,9 +25,10 @@ import { BACKUP_DIR, recordLastWritten } from './backup.js'
 import { engramStoreEntries, parseEngramEntry, recordIdRenames, SYNC_HELD_RENAME_REASON } from './engrams.js'
 import { knownExtensionNames, withoutExtensionSlots } from './extensions/slots.js'
 import { recordStoreSync, storeRecordMap } from './history.js'
-import { isPlainObject } from './plain-object.js'
+import { isPlainObject } from './canonical-json.js'
 import { hasRestrictedReaders } from './readers.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
+import { PlurError } from './errors.js'
 import { isSharedScope } from './scope-util.js'
 import { assertLocksHeld, LockLostError } from './store/async-lock.js'
 import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
@@ -223,9 +224,10 @@ export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tension
  * parse failure disabled the strip, the verbatim blob — conflict markers,
  * private engrams and all — would be committed and pushed.
  */
-export class SyncStoreUnreadableError extends Error {
+export class SyncStoreUnreadableError extends PlurError {
   constructor(readonly filePath: string) {
     super(
+      'sync_store_unreadable',
       `[plur] refusing to sync: cannot parse ${filePath}.\n` +
       `The scope filter that keeps private and scope:local engrams off the remote is derived from this ` +
       `file. With it unreadable, PLUR cannot tell which engrams must NOT be pushed, so continuing would ` +

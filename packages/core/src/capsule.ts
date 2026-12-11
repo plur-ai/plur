@@ -25,6 +25,7 @@ import {
 //     carried and length-checked, never verified. The payload SHA-256 in the
 //     header covers the payload only — not the header, not the signature.)
 
+/** @deprecated Removed in 0.26. */
 export interface WriteCapsuleOptions {
   payload: Buffer
   manifestSummary: ManifestSummary
@@ -37,12 +38,14 @@ export interface WriteCapsuleOptions {
   signature?: Buffer
 }
 
+/** @deprecated Removed in 0.26. */
 export interface ReadCapsuleResult {
   header: CapsuleHeader
   payload: Buffer
   signature: Buffer | null
 }
 
+/** @deprecated Removed in 0.26. */
 export function writeCapsule(opts: WriteCapsuleOptions): Buffer {
   const compression = opts.compression ?? 'gzip'
   const productType = opts.productType ?? 'engram-pack'
@@ -98,6 +101,7 @@ export function writeCapsule(opts: WriteCapsuleOptions): Buffer {
   return Buffer.concat(parts, totalLen)
 }
 
+/** @deprecated Removed in 0.26. */
 export function readCapsule(buf: Buffer): ReadCapsuleResult {
   if (buf.length > CAPSULE_SIZE_LIMITS.HARD_BYTES) {
     throw new Error(`readCapsule: capsule size ${buf.length} exceeds hard limit`)
@@ -168,6 +172,7 @@ export function readCapsule(buf: Buffer): ReadCapsuleResult {
  * match. It does NOT verify the signature (any 64-byte trailer passes) and
  * nothing covers the header bytes. So it detects accidental corruption or
  * truncation only; it is NOT an authenticity or tamper-evidence check.
+ * @deprecated Removed in 0.26.
  */
 export function verifyCapsuleIntegrity(buf: Buffer): boolean {
   try {

@@ -1,12 +1,22 @@
 import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { takeRequester } from '../lib/requester.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
-import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
+import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /** Flags this command accepts; the argv check refuses any other. */
-export const FLAGS_WITH_VALUES = ['--as', '--roles', '--scope', '--domain', '--type', '--limit']
+export const FLAG_SPEC = {
+  as: { flag: '--as', kind: 'string' },
+  roles: { flag: '--roles', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+  type: { flag: '--type', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  meta: { flag: '--meta', kind: 'boolean' },
+  includeReplaced: { flag: '--include-replaced', kind: 'boolean' },
+} as const satisfies FlagSpec
 
-export const FLAGS = ['--scope', '--domain', '--type', '--limit', '--meta', '--include-replaced', '--as', '--roles']
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** Text whose last letter is Hebrew, Arabic or another right-to-left script. */
 const RTL = /[\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}][^\p{L}]*$/u
@@ -47,26 +57,16 @@ export function clipToWidth(text: string, maxWidth: number): string {
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // Pure query — a read-only engine guarantees no lazy write side-effects.
   const plur = createPlur(flags, { readonly: true })
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  const v = parsed.values
 
-  let domain: string | undefined
-  let type: string | undefined
-  let scope: string | undefined
-  let limit: number | undefined
-  let meta = false
-  let include_replaced = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else if (arg === '--type' && i + 1 < args.length) { type = args[++i]; i++ }
-    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
-    else if (arg === '--include-replaced') { include_replaced = true; i++ }
-    else if (arg === '--meta') { meta = true; i++ }
-    else { i++ }
-  }
+  const domain = v.domain
+  const type = v.type
+  const scope = v.scope
+  const limit = v.limit !== undefined ? parseInt(v.limit, 10) : undefined
+  const meta = v.meta
+  const include_replaced = v.includeReplaced
 
   let engrams = await plur.list({ scope, domain, include_replaced, requester: takeRequester(args) })
 

@@ -1,6 +1,16 @@
 import { flushAfterFailedSync, RemoteOnlyWriteError, SyncJoinNeededError, type IndexSyncError } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  full: { flag: '--full', kind: 'boolean' },
+  // --reembed: doctor and older messages name it beside --full, which does the work.
+  reembed: { flag: '--reembed', kind: 'boolean' },
+  join: { flag: '--join', kind: 'boolean' },
+  freshHistory: { flag: '--fresh-history', kind: 'boolean' },
+  removeNotes: { flag: '--remove-notes', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 /**
  * `plur sync [remote] [--full] [--join]` — git pull/push, then an incremental
@@ -20,23 +30,9 @@ import { shouldOutputJson, outputJson, outputText, outputInfo } from '../output.
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
-
-  let remote: string | undefined
-  let full = false
-  let join = false
-  let freshHistory = false
-  let removeNotes = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--full') { full = true; i++ }
-    else if (arg === '--join') { join = true; i++ }
-    else if (arg === '--fresh-history') { freshHistory = true; i++ }
-    else if (arg === '--remove-notes') { removeNotes = true; i++ }
-    else if (!remote && !arg.startsWith('--')) { remote = arg; i++ }
-    else { i++ }
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const remote = parsed.positionals[0]
+  const { full, join, freshHistory, removeNotes } = parsed.values
 
   let result: Awaited<ReturnType<typeof plur.sync>>
   try {

@@ -7,6 +7,13 @@
 import { confirmOwner, summarizeOutbox, describeNeedsAction, describeHeld, type OwnerTerminalIO, type Plur } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  flush: { flag: '--flush', kind: 'boolean' },
+  includePrivate: { flag: '--include-private', kind: 'boolean' },
+  dismiss: { flag: '--dismiss', kind: 'string' },
+} as const satisfies FlagSpec
 
 function usage(): never {
   exit(1, [
@@ -30,15 +37,15 @@ function usage(): never {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  if (args.includes('--help') || args.includes('-h')) usage()
-  const at = args.indexOf('--dismiss')
-  if (at !== -1) {
-    const id = args[at + 1]
-    if (!id || id.startsWith('-') || args.includes('--flush')) exit(1, 'Usage: plur outbox --dismiss <id>')
-    return dismissRemoval(createPlur(flags), id, flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.includes('--help') || parsed.unknown.includes('-h')) usage()
+  if (parsed.errorFlag === '--dismiss') exit(1, 'Usage: plur outbox --dismiss <id>')
+  if (parsed.error) exit(1, parsed.error)
+  const { flush, includePrivate, dismiss } = parsed.values
+  if (dismiss !== undefined) {
+    if (!dismiss || dismiss.startsWith('-') || flush) exit(1, 'Usage: plur outbox --dismiss <id>')
+    return dismissRemoval(createPlur(flags), dismiss, flags)
   }
-  const flush = args.includes('--flush')
-  const includePrivate = args.includes('--include-private')
   if (includePrivate && !flush) exit(1, '--include-private only applies to `plur outbox --flush`')
 
   // Read-only unless flushing — a command people run to LOOK at a queue must

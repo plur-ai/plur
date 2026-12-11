@@ -10,11 +10,6 @@ anchors:
     kind: guarantee
     rule: A pack name that would escape its output directory or is not a legal identifier is refused, never rewritten.
     none: no test exports a pack with an unsafe name
-  packages/core/src/packs/export.ts#c:
-    kind: guarantee
-    rule: An exported pack never carries a pinned flag or a locked commitment.
-    tests:
-    - packages/core/test/packs.test.ts::export strips pinned + unlocks commitment
   packages/core/src/packs/export.ts#exportEngrams:
     kind: guarantee
     rule: An exported pack carries no identifier only this store can resolve, such as session or episode ids.
@@ -38,6 +33,11 @@ anchors:
     rule: Pack provenance records only engrams that passed the privacy scan.
     tests:
     - packages/core/test/provenance-pack.test.ts::never ships a record for an engram the privacy scan refused
+  packages/core/src/packs/export.ts#sanitizedExportEngrams:
+    kind: guarantee
+    rule: An exported pack never carries a pinned flag or a locked commitment.
+    tests:
+    - packages/core/test/packs.test.ts::export strips pinned + unlocks commitment
   packages/core/src/packs/export.ts#shipsProvenance:
     kind: note
     why: Explains that the provenance flag sits inside the integrity hash while the records do not.
@@ -71,6 +71,14 @@ anchors:
     rule: An integrity value in any format other than v1 or v2 never matches.
     tests:
     - packages/core/test/pack-integrity-v2.test.ts::packIntegrityMatches reads both formats and refuses anything else
+  packages/core/src/packs/load.ts#isTransientPackDir:
+    kind: guarantee
+    rule: A staging or displaced copy left behind by a pack install is never treated as a pack.
+    tests:
+      - >-
+        packages/core/test/pack-integrity-v2.test.ts::staging and displaced copies left by an install are not treated as
+        packs
+      - packages/core/test/pack-registry-dir.test.ts::a leftover staging copy does not make the legacy row ambiguous
   packages/core/src/packs/privacy.ts#out:
     kind: guarantee
     rule: Installing a pack strips the pinned tier and priority along with pinned, so a pack can never claim the hard pinned
@@ -111,6 +119,43 @@ anchors:
     kind: note
     why: Explains which fields the personal-data and infrastructure scan skips and why (export strips them); the rule
       that credentials are reported there all the same is on privacyIssueFor.
+  packages/core/src/packs/provenance.ts#PackProvenanceView:
+    kind: guarantee
+    rule: >-
+      A pack's provenance is never presented as verified; unreadable records and records about memories the pack does
+      not ship are counted and reported, and a licence source outside the known set is never shown as a typed fact.
+    tests:
+      - >-
+        packages/core/test/pack-provenance-preview.test.ts::never claims anything was verified, because nothing is
+        signed
+      - >-
+        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
+        counted, not opened
+      - >-
+        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
+        typed view
+  packages/core/src/packs/provenance.ts#readJson:
+    kind: note
+    why: Explains that links are refused earlier, at the pack boundary.
+  packages/core/src/packs/provenance.ts#readPackProvenance:
+    kind: guarantee
+    rule: One bad provenance record does not stop the others being read.
+    tests:
+      - packages/core/test/pack-provenance-preview.test.ts::survives a pack whose provenance files are corrupt or forged
+  packages/core/src/packs/provenance.ts#shipped:
+    kind: guarantee
+    rule: A provenance record about a memory the pack does not ship is counted by name and never opened.
+    tests:
+      - >-
+        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
+        counted, not opened
+  packages/core/src/packs/provenance.ts#source:
+    kind: guarantee
+    rule: A licence source outside the known set is never passed through as a typed value.
+    tests:
+      - >-
+        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
+        typed view
   packages/core/src/packs/registry.ts#findRegistryRowIndex:
     kind: guarantee
     rule: Packs from different directories never share a registry row, even with the same manifest name.
@@ -154,6 +199,26 @@ anchors:
     kind: guarantee
     rule: Concurrent installers never lose each other's registry rows.
     none: no test runs two installers concurrently against one registry
+  packages/core/src/packs/scan.ts#refuseSymlinks:
+    kind: guarantee
+    rule: A pack containing a symbolic link is refused before anything reads it, and the refusal names the link.
+    tests:
+      - >-
+        packages/core/test/pack-file-scan.test.ts::is refused when SKILL.md is a link to a deep file carrying a key and
+        an injection
+      - packages/core/test/pack-file-scan.test.ts::names the links, so they can be fixed
+  packages/core/src/packs/scan.ts#scanPackFiles:
+    kind: guarantee
+    rule: Any pack file the scan could not read is reported and blocks the install; nothing is skipped silently.
+    tests:
+      - packages/core/test/pack-file-scan.test.ts::flags a file too large to scan, and install refuses it
+  packages/core/src/packs/scan.ts#walkPack:
+    kind: guarantee
+    rule: >-
+      Walking a pack never follows links, and a pack too large to walk is reported rather than partly scanned in
+      silence.
+    tests:
+      - packages/core/test/pack-file-scan.test.ts::is refused when a directory is a link
   packages/core/src/packs/staging.ts#fsyncTree:
     kind: guarantee
     rule: A filesystem that cannot fsync a directory never fails an otherwise good install.

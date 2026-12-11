@@ -80,7 +80,7 @@ describe('install into a scratch CODEX_HOME', () => {
  */
 describe('trust notice', () => {
   it('is present in the init source and names /hooks', async () => {
-    const src = readFileSync(new URL('../src/commands/init.ts', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../src/commands/init/harnesses.ts', import.meta.url), 'utf8')
     expect(src).toContain('/hooks')
     expect(src).toMatch(/trust/i)
     expect(src).toMatch(/SILENTLY|silently/)

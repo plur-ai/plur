@@ -1,24 +1,20 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  agent: { flag: '--agent', kind: 'string' },
+  session: { flag: '--session', kind: 'string' },
+} as const satisfies FlagSpec
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
 
-  let summary = ''
-  let agent = 'cli'
-  let session_id: string | undefined
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--agent' && i + 1 < args.length) { agent = args[++i]; i++ }
-    else if (arg === '--session' && i + 1 < args.length) { session_id = args[++i]; i++ }
-    // `--` ends flag parsing: the next token is the summary, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!summary && i + 1 < args.length) summary = args[i + 1]; break }
-    else if (!summary) { summary = arg; i++ }
-    else { i++ }
-  }
+  let summary = parsed.positionals[0] ?? ''
+  const agent = parsed.values.agent ?? 'cli'
+  const session_id = parsed.values.session
 
   if (!summary && !process.stdin.isTTY) {
     const chunks: Buffer[] = []

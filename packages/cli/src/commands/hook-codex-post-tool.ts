@@ -11,47 +11,34 @@ import {
   counterPath,
   emitContext,
 } from '../lib/codex-hook-io.js'
+import { runPostToolNudge } from '../lib/hook-guard.js'
 
 /**
  * plur hook-codex-post-tool — Codex `PostToolUse` hook.
- * 1. SENTINEL: when the agent calls `plur_session_start`, mark the session started so
- *    `hook-codex-guard` stops denying (matters when SessionStart never ran).
- * 2. LEARN NUDGE every Nth tool: Codex `Stop` cannot emit additionalContext and its
- *    `block` forces an extra turn, so the nudge rides here. Whether Codex delivers
- *    PostToolUse additionalContext to the model is not verified.
- * Input:  JSON on stdin — { session_id, tool_name, tool_input, tool_response, ... }
- * Output: JSON on stdout — an additionalContext nudge, or nothing.
+ * 1. SENTINEL: when the agent calls `plur_session_start`, mark the session started.
+ * 2. LEARN NUDGE every Nth tool via PostToolUse `additionalContext`.
  */
 
 const TOOLS_BETWEEN_NUDGES = 12
 
 export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-  await runCodexHook('codex post-tool', async () => {
-    const input = readStdinJson()
-    // Silent unless the folder map says on.
-    if (!hookFolderOn(payloadDir(input), flags)) return
-    const sessionId = codexSessionId(input)
-    if (!sessionId) return
-
-    const toolName = String(input.tool_name ?? '')
-
-    if (isPlurSessionStartTool(toolName)) {
-      markSessionStarted(sessionId)
-      return
-    }
-
-    // Don't nudge before the session has actually started — the guard is
-    // already saying something more specific at that point.
-    if (!isSessionStarted(sessionId)) return
-
-    const n = incrementCounter(counterPath(sessionId, 'tool-count'))
-    if (n % TOOLS_BETWEEN_NUDGES !== 0) return
-
-    emitContext(
-      'PostToolUse',
-      '[PLUR Memory] If anything in this session is worth remembering — a correction, a ' +
-      'preference, a convention you discovered — call plur_learn now with an explicit domain ' +
-      'and scope. Call plur_session_end before you finish.',
-    )
-  })
+  await runPostToolNudge({
+    failOpenName: 'codex post-tool',
+    readInput: readStdinJson,
+    runWrapper: runCodexHook,
+    resolveContext: (input, f) => (hookFolderOn(payloadDir(input), f) ? true : null),
+    sessionId: codexSessionId,
+    isSessionStartTool: isPlurSessionStartTool,
+    markStarted: markSessionStarted,
+    isStarted: isSessionStarted,
+    isNudgeDue: sid => incrementCounter(counterPath(sid, 'tool-count')) % TOOLS_BETWEEN_NUDGES === 0,
+    emitNudge: () => {
+      emitContext(
+        'PostToolUse',
+        '[PLUR Memory] If anything in this session is worth remembering — a correction, a ' +
+        'preference, a convention you discovered — call plur_learn now with an explicit domain ' +
+        'and scope. Call plur_session_end before you finish.',
+      )
+    },
+  }, flags)
 }

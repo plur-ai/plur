@@ -659,6 +659,28 @@ describe('pack management', () => {
     expect((exported[0] as any).pinned).toBeUndefined()
     expect((exported[0] as any).commitment).not.toBe('locked')
   })
+
+  it('the provenance record of an exported memory says what its row says: a lock does not travel in either', () => {
+    const engram = EngramSchema.parse({
+      id: 'ENG-2026-0319-003',
+      statement: 'An operating principle the owner fixed',
+      type: 'behavioral',
+      scope: 'global',
+      status: 'active',
+      visibility: 'public',
+      commitment: 'locked',
+      locked_at: '2026-08-01T00:00:00Z',
+      locked_reason: 'owner said so',
+    })
+    const outputDir = join(dir, 'exported-provenance-follows-row')
+    exportPack([engram], outputDir, { name: 'provenance-follows-row', version: '1.0.0', creator: 'local:test', license: 'cc0-1.0' })
+
+    const row = loadEngrams(join(outputDir, 'engrams.yaml'))[0] as any
+    const record = readFileSync(join(outputDir, 'provenance', 'ENG-2026-0319-003.jsonld'), 'utf8')
+    expect(row.commitment).toBe('decided')
+    expect([...record.matchAll(/"engram:commitment":\s*"([^"]+)"/g)].map(m => m[1])).toEqual(['decided'])
+    expect(record).not.toContain('locked')
+  })
 })
 
 describe('pack names are constrained to the packs directory (#811)', () => {

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'fs'
+import { existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { homedir, hostname, release } from 'os'
 import {
@@ -7,6 +7,8 @@ import {
   type RemoteHealth, type DeviceSignInResult,
   describeHeldClaims,
 } from '@plur-ai/core'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+import { readConfig } from '../mcp-config.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputText, outputInfo, outputError, outputJson, shouldOutputJson } from '../output.js'
 import { deviceName, isHeadless, isWslRelease } from '../enterprise/device-name.js'
@@ -87,13 +89,7 @@ export function plurConfigPath(baseDir?: string): string {
 }
 
 export function readPlurConfig(baseDir?: string): PlurConfig {
-  const path = plurConfigPath(baseDir)
-  if (!existsSync(path)) return {}
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return {}
-  }
+  return readConfig(plurConfigPath(baseDir)) as PlurConfig
 }
 
 // ── Reload signal ─────────────────────────────────────────────────────────────
@@ -332,6 +328,16 @@ async function runStatus(flags: GlobalFlags): Promise<never> {
 
 // ── Args parser ───────────────────────────────────────────────────────────────
 
+export const FLAG_SPEC = {
+  help: { flag: '--help', aliases: ['-h'], kind: 'boolean' },
+  noOpen: { flag: '--no-open', kind: 'boolean' },
+  status: { flag: '--status', kind: 'boolean' },
+  removeStale: { flag: '--remove-stale', kind: 'boolean' },
+  timeout: { flag: '--timeout', kind: 'string' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
+
 interface ParsedArgs {
   host?: string
   noOpen?: boolean
@@ -343,32 +349,22 @@ interface ParsedArgs {
 }
 
 function parseArgs(args: string[]): ParsedArgs {
-  const out: ParsedArgs = {}
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--help' || a === '-h') { out.help = true; continue }
-    if (a === '--no-open')            { out.noOpen = true; continue }
-    if (a === '--status')             { out.status = true; continue }
-    if (a === '--remove-stale')       { out.removeStale = true; continue }
-    if (a === '--timeout') {
-      const next = args[i + 1]
-      if (!next || next.startsWith('--')) {
-        return { error: '--timeout requires a value (number of seconds)' }
-      }
-      const n = parseInt(next, 10)
-      if (Number.isNaN(n) || n <= 0) {
-        return { error: `--timeout must be a positive integer, got: ${next}` }
-      }
-      out.timeoutSecs = n
-      i++
-      continue
-    }
-    if (!a.startsWith('--')) {
-      if (out.host) return { error: `unexpected positional argument: ${a}` }
-      out.host = a
-      continue
-    }
-    return { error: `unknown flag: ${a}` }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.length > 0) return { error: `unknown flag: ${parsed.unknown[0]}` }
+  if (parsed.errorFlag === '--timeout') return { error: '--timeout requires a value (number of seconds)' }
+  if (parsed.error) return { error: parsed.error }
+  if (parsed.positionals.length > 1) return { error: `unexpected positional argument: ${parsed.positionals[1]}` }
+  const out: ParsedArgs = {
+    ...(parsed.values.help ? { help: true } : {}),
+    ...(parsed.values.noOpen ? { noOpen: true } : {}),
+    ...(parsed.values.status ? { status: true } : {}),
+    ...(parsed.values.removeStale ? { removeStale: true } : {}),
+    ...(parsed.positionals[0] ? { host: parsed.positionals[0] } : {}),
+  }
+  if (parsed.values.timeout !== undefined) {
+    const n = parseInt(parsed.values.timeout, 10)
+    if (Number.isNaN(n) || n <= 0) return { error: `--timeout must be a positive integer, got: ${parsed.values.timeout}` }
+    out.timeoutSecs = n
   }
   return out
 }

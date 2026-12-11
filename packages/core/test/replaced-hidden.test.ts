@@ -25,7 +25,6 @@ function open(opts: { index?: boolean; mode?: 'unified' | 'legacy'; now?: () => 
 const READS: Array<[string, (p: Plur, q: string, o?: RecallOptions) => Promise<Engram[]>]> = [
   ['recall', (p, q, o) => p.recall(q, o)],
   ['recallHybrid', (p, q, o) => p.recallHybrid(q, o)],
-  ['recallAutoSearch', async (p, q, o) => (await p.recallAutoSearch(q, o)).results],
   ['list', (p, _q, o) => p.list({ include_replaced: false, ...o })],
 ]
 const ids = (rows: Engram[]) => rows.map(e => e.id)

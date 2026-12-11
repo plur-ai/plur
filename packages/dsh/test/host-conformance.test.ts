@@ -26,7 +26,7 @@
  *
  * @module
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -44,7 +44,7 @@ import { withToolExecutor } from './helpers/host.js'
 const settle = (ms = 400) => new Promise(r => setTimeout(r, ms))
 
 /** A bare agent for registry calls that only need identity. */
-const agentOf = (id: string, cwd = '/tmp/hc') => fakeAgent(id, cwd)
+const agentOf = (id: string, cwd = wsHc) => fakeAgent(id, cwd)
 
 /**
  * Resolve a command through the real registry and invoke its real handler.
@@ -78,14 +78,21 @@ async function run(ctx: Context & Record<string, any>, name: string) {
  * path: real core, real scope resolution, real recall, real assembly.
  */
 let storePath: string
+let wsAlpha: string
+let wsBeta: string
+let wsHc: string
 let scopeAlpha: string
 let scopeBeta: string
 
 beforeAll(async () => {
-  storePath = mkdtempSync(join(tmpdir(), 'plur-hc-'))
+  storePath = realpathSync(mkdtempSync(join(tmpdir(), 'plur-hc-')))
+  wsAlpha = join(storePath, 'alpha')
+  wsBeta = join(storePath, 'beta')
+  wsHc = join(storePath, 'hc')
+  for (const dir of [wsAlpha, wsBeta, wsHc]) mkdirSync(dir, { recursive: true })
   // The folder policy: an undecided folder stays off, so the test workspaces are decided on.
   writeFileSync(join(storePath, 'folders.yaml'), ['version: 1', 'folders:',
-    ...['/tmp/alpha', '/tmp/beta', '/tmp/hc'].flatMap(p => [`  - path: ${p}`, '    plur: on']), ''].join('\n'))
+    ...[wsAlpha, wsBeta, wsHc].flatMap(p => [`  - path: ${p}`, '    plur: on']), ''].join('\n'))
   const { Plur } = await import('@plur-ai/core') as { Plur: new (o: { path: string }) => {
     learn: (s: string, c: { scope: string }) => Promise<unknown>
   } }
@@ -96,8 +103,8 @@ beforeAll(async () => {
   const { createScopeResolver } = await import('../src/scope.js')
   const { readWorkspaceScope } = await import('../src/workspace-scope.js')
   const resolver = createScopeResolver(cfg({ path: storePath }), readWorkspaceScope)
-  scopeAlpha = await resolver.resolve('seed-a', '/tmp/alpha')
-  scopeBeta = await resolver.resolve('seed-b', '/tmp/beta')
+  scopeAlpha = await resolver.resolve('seed-a', wsAlpha)
+  scopeBeta = await resolver.resolve('seed-b', wsBeta)
   await seed.learn('SECRETFORALPHA: alpha deploys with pnpm', { scope: scopeAlpha })
   await seed.learn('SECRETFORBETA: beta deploys with yarn', { scope: scopeBeta })
 }, 60_000)
@@ -186,7 +193,7 @@ describe('the real prompt registry, with more than one agent', () => {
     // A diagnostic assembly must not hand out whichever agent happened to be
     // cached. dsh-plan-mode guards this the same way.
     const ctx = await host()
-    await firePreStep(ctx, 'a', '/tmp/alpha')
+    await firePreStep(ctx, 'a', wsAlpha)
     await settle(600)
     expect(await assembleAnonymously(ctx)).not.toContain('SECRETFORALPHA')
   })
@@ -204,8 +211,8 @@ describe('the real prompt registry, with more than one agent', () => {
     // is worse than no test.
     const ctx = await host()
 
-    const agentA = await firePreStep(ctx, 'a', '/tmp/alpha')
-    const agentB = await firePreStep(ctx, 'b', '/tmp/beta')
+    const agentA = await firePreStep(ctx, 'a', wsAlpha)
+    const agentB = await firePreStep(ctx, 'b', wsBeta)
 
     // Poll rather than sleep: recall is deliberately off the turn path, so the
     // block lands whenever the store finishes. A fixed sleep is a flake under
@@ -232,7 +239,7 @@ describe('the real agent lifecycle events', () => {
     const before = await countEpisodes()
 
     await (ctx.parallel as (...a: unknown[]) => Promise<void>)('agent/turn-stopping', {
-      agent: fakeAgent('cap', '/tmp/alpha', [{
+      agent: fakeAgent('cap', wsAlpha, [{
         type: 'assistant/message',
         time: 1,
         data: { message: { content: [{ type: 'text', text: 'The deploy uses pnpm.' }] } },
@@ -249,7 +256,7 @@ describe('the real agent lifecycle events', () => {
     // Same class: the payload is `{ agent }`, and reading `.id` off it always
     // produced undefined, so nothing was ever released.
     const ctx = await host()
-    const agent = await firePreStep(ctx, 'dis', '/tmp/alpha')
+    const agent = await firePreStep(ctx, 'dis', wsAlpha)
     const cached = await waitForBlock(ctx, agent)
     expect(cached, 'nothing was cached, so disposal would prove nothing').toContain('SECRETFOR')
 

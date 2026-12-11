@@ -652,20 +652,22 @@ echo "--- Step 1: Version bump ---"
 OLD_CORE=$(node -e "console.log(require('./packages/core/package.json').version)")
 echo "Current version: $OLD_CORE → $VERSION"
 
-# package.json files for core/mcp/cli/plur/migrate (claw is handled separately below).
+# Rewrite the top-level `"version"` field of a JSON file in place (2-space indented).
+bump_json_version() {
+  node -e '
+    const fs = require("fs");
+    const [p, v] = process.argv.slice(1);
+    const data = JSON.parse(fs.readFileSync(p, "utf8"));
+    data.version = v;
+    fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
+  ' "$1" "$2"
+}
+
+# package.json files for core/mcp/cli/plur (claw is handled separately below).
 # Users install `plur`; scripts/assemble-packages.mjs builds it, and the two
 # packages that forward to it, from cli and mcp, and refuses versions that differ.
-# `migrate` ships with the release it migrates TO: the CHANGELOG tells users to
-# run `npx @plur-ai/migrate`, so a release that does not publish it advertises a
-# command that 404s.
-for pkg in core mcp cli plur migrate; do
-  node -e "
-    const fs = require('fs');
-    const path = './packages/$pkg/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+for pkg in core mcp cli plur; do
+  bump_json_version "./packages/$pkg/package.json" "$VERSION"
   echo "  ✓ packages/$pkg/package.json"
 done
 
@@ -735,13 +737,7 @@ set_plugin_core_floor() {
 # Claw: at the release version unless --claw overrides it (always set above)
 if [ -n "$CLAW_VERSION" ]; then
   echo "  --- claw bumps ($CLAW_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/claw/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$CLAW_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/claw/package.json" "$CLAW_VERSION"
   echo "  ✓ packages/claw/package.json"
 
   # index.ts and context-engine.ts import CLAW_VERSION from here;
@@ -749,13 +745,7 @@ if [ -n "$CLAW_VERSION" ]; then
   sed -i '' "s/export const CLAW_VERSION = '.*'/export const CLAW_VERSION = '$CLAW_VERSION'/" packages/claw/src/version.ts
   echo "  ✓ packages/claw/src/version.ts"
 
-  node -e "
-    const fs = require('fs');
-    const path = './packages/claw/openclaw.plugin.json';
-    const data = JSON.parse(fs.readFileSync(path, 'utf8'));
-    data.version = '$CLAW_VERSION';
-    fs.writeFileSync(path, JSON.stringify(data, null, 2) + '\n');
-  "
+  bump_json_version "./packages/claw/openclaw.plugin.json" "$CLAW_VERSION"
   echo "  ✓ packages/claw/openclaw.plugin.json"
 
   sed -i '' "s/toBe('[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*')/toBe('$CLAW_VERSION')/g" packages/claw/test/hello.test.ts
@@ -769,13 +759,7 @@ fi
 # dsh: at the release version unless --dsh overrides it (always set above).
 if [ -n "$DSH_VERSION" ]; then
   echo "  --- dsh bumps ($DSH_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/dsh/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$DSH_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/dsh/package.json" "$DSH_VERSION"
   echo "  ✓ packages/dsh/package.json"
 
   sed -i '' "s/export const VERSION = '.*'/export const VERSION = '$DSH_VERSION'/" packages/dsh/src/index.ts
@@ -789,13 +773,7 @@ fi
 # opencode: at the release version unless --opencode overrides it (always set above).
 if [ -n "$OPENCODE_VERSION" ]; then
   echo "  --- opencode bumps ($OPENCODE_VERSION) ---"
-  node -e "
-    const fs = require('fs');
-    const path = './packages/opencode/package.json';
-    const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-    pkg.version = '$OPENCODE_VERSION';
-    fs.writeFileSync(path, JSON.stringify(pkg, null, 2) + '\n');
-  "
+  bump_json_version "./packages/opencode/package.json" "$OPENCODE_VERSION"
   echo "  ✓ packages/opencode/package.json"
 
   # index.ts imports OPENCODE_PLUGIN_VERSION from here;
@@ -858,13 +836,7 @@ echo "  ✓ plugins/plur (Claude directory plugin version and npx pins)"
 
 # Claude Desktop extension: the bundle runs the server of this release, so its
 # manifest carries the same version (desktop-extension.test.ts guards it).
-node -e "
-  const fs = require('fs');
-  const path = './extensions/claude-desktop/manifest.json';
-  const m = JSON.parse(fs.readFileSync(path, 'utf8'));
-  m.version = '$VERSION';
-  fs.writeFileSync(path, JSON.stringify(m, null, 2) + '\n');
-"
+bump_json_version "./extensions/claude-desktop/manifest.json" "$VERSION"
 echo "  ✓ extensions/claude-desktop/manifest.json (Claude Desktop extension version)"
 
 # Hermes pyproject.toml
@@ -889,16 +861,23 @@ echo "  ✓ skills/plur-memory/SKILL.md"
 sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-create-engrams/SKILL.md
 echo "  ✓ skills/plur-create-engrams/SKILL.md"
 
-# Hermes npx-fallback CLI pin (#1) — the npx-fallback write path runs
-# @plur-ai/cli@$_NPX_CLI_VERSION; if it lags the release it runs a PRE-FIX CLI
-# that bypasses every scope/leak-guard fix. Bump it to $VERSION so the fallback
-# installs the current CLI. check_version_sync.py enforces pin >= published cli.
-sed -i '' "s/^_NPX_CLI_VERSION = \".*\"/_NPX_CLI_VERSION = \"$VERSION\"/" packages/hermes/plur_hermes/bridge.py
-echo "  ✓ packages/hermes/plur_hermes/bridge.py (_NPX_CLI_VERSION)"
+# plur-hermes imports the CLI bridge from plur-ai, and plur-langchain calls its newer
+# client methods. Both must require the plur-ai of THIS release: with an older minimum,
+# pip pairs them with a plur-ai that lacks the code, and the import fails. Refuse to go
+# on when the line is not there to raise (a silent miss here ships a broken plugin).
+for pyproject in packages/hermes/pyproject.toml packages/langchain/pyproject.toml; do
+  sed -i '' "s/\"plur-ai>=[^\"]*\"/\"plur-ai>=$VERSION\"/" "$pyproject"
+  if ! grep -q "\"plur-ai>=$VERSION\"" "$pyproject"; then
+    echo "✗ $pyproject has no \"plur-ai>=...\" dependency to raise to $VERSION."
+    exit 1
+  fi
+  echo "  ✓ $pyproject (needs plur-ai >= $VERSION)"
+done
 
-# Python SDK (packages/python) — same npx-fallback pin, same staleness hazard.
-# release.sh previously did NOT touch packages/python, so this pin silently
-# drifted to a pre-fix CLI. Bump the pin AND the pyproject version in lockstep.
+# Python SDK (packages/python) — the npx-fallback CLI pin (#1). The fallback write path
+# runs @plur-ai/cli@$_NPX_CLI_VERSION; if it lags the release it runs a PRE-FIX CLI that
+# bypasses every scope/leak-guard fix. plur-hermes imports this one pin (it has no copy
+# of its own any more). Bump the pin AND the pyproject version in lockstep.
 sed -i '' "s/^_NPX_CLI_VERSION = \".*\"/_NPX_CLI_VERSION = \"$VERSION\"/" packages/python/plur_ai/bridge.py
 echo "  ✓ packages/python/plur_ai/bridge.py (_NPX_CLI_VERSION)"
 sed -i '' "s/^version = \".*\"/version = \"$VERSION\"/" packages/python/pyproject.toml
@@ -1240,7 +1219,7 @@ preflight_check() {
   return 0
 }
 PREFLIGHT_OK=true
-for pkg in core plur cli mcp migrate; do
+for pkg in core plur cli mcp; do
   preflight_check "$pkg" "$VERSION" || PREFLIGHT_OK=false
 done
 if [ -n "$CLAW_VERSION" ]; then
@@ -1465,6 +1444,32 @@ SMOKE_OK=true
 # should be resumed from the promote step. v0.17.2 printed the former for the
 # latter, which would have burned a version for no reason.
 SMOKE_ONLY_PROPAGATION=true
+# Retry a command up to 6 times ONLY on transient npm propagation lag (ETARGET).
+# Sets RETRY_OUT and RETRY_EXIT; clears SMOKE_ONLY_PROPAGATION on any real failure.
+# Returns 0 when exit=0 and (when $1 is non-empty) output contains $1.
+retry_npm_propagation() {
+  local expect_match="$1"
+  shift
+  RETRY_OUT=""
+  RETRY_EXIT=0
+  local attempt
+  for attempt in 1 2 3 4 5 6; do
+    RETRY_OUT=$("$@" 2>&1) && RETRY_EXIT=0 || RETRY_EXIT=$?
+    if [ "$RETRY_EXIT" -eq 0 ] && { [ -z "$expect_match" ] || echo "$RETRY_OUT" | grep -q "$expect_match"; }; then
+      return 0
+    fi
+    # Retry ONLY the transient propagation signature; any other failure is a real
+    # defect (crash, wrong version) — stop retrying and report it below.
+    if echo "$RETRY_OUT" | grep -qiE 'ETARGET|No matching version|notarget'; then
+      [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
+      continue
+    fi
+    SMOKE_ONLY_PROPAGATION=false
+    return 1
+  done
+  return 1
+}
+
 # CLI-shaped packages ship a `--version` bin (plur and cli → `plur`, mcp → `plur-mcp`).
 # All are promoted to @latest, so all are smoke-tested — #584: previously only
 # cli was checked, yet the audited fixes live in core (pulled in transitively).
@@ -1472,33 +1477,13 @@ for pkg_check in "plur:$VERSION" "cli:$VERSION" "mcp:$VERSION"; do
   pkg_name="${pkg_check%%:*}"
   pkg_ver="${pkg_check##*:}"
   echo -n "  npx -y @plur-ai/$pkg_name@$pkg_ver --version → "
-  # Guard the command substitution under `set -euo pipefail` (bf00781), AND retry
-  # on transient npm-propagation lag: a package published to @next seconds ago may
-  # not be visible to npx yet (ETARGET "no matching version"), which is NOT a real
-  # failure. Retrying only that signature — and failing fast on anything else —
-  # stops a propagation race from aborting the whole release (0.14.0 hit exactly
-  # this and needed a manual promote/PyPI/GH/site/tweet recovery).
-  smoke_ok_pkg=false
-  for attempt in 1 2 3 4 5 6; do
-    smoke_out=$(npx -y "@plur-ai/$pkg_name@$pkg_ver" --version 2>&1) && smoke_exit=0 || smoke_exit=$?
-    if [ "$smoke_exit" -eq 0 ] && echo "$smoke_out" | grep -q "$pkg_ver"; then
-      smoke_ok_pkg=true
-      break
-    fi
-    # Retry ONLY the transient propagation signature; any other failure is a real
-    # defect (crash, wrong version) — stop retrying and report it below.
-    if echo "$smoke_out" | grep -qiE 'ETARGET|No matching version|notarget'; then
-      [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
-      continue
-    fi
-    SMOKE_ONLY_PROPAGATION=false
-    break
-  done
-  if [ "$smoke_ok_pkg" = true ]; then
-    echo "✓ ($smoke_out)"
+  # Guard under `set -euo pipefail` (bf00781), AND retry on transient npm
+  # propagation lag (ETARGET); fail fast on real defects.
+  if retry_npm_propagation "$pkg_ver" npx -y "@plur-ai/$pkg_name@$pkg_ver" --version; then
+    echo "✓ ($RETRY_OUT)"
   else
     echo "✗"
-    echo "      Expected exit 0 + version $pkg_ver in output after retries (exit=$smoke_exit): $smoke_out"
+    echo "      Expected exit 0 + version $pkg_ver in output after retries (exit=$RETRY_EXIT): $RETRY_OUT"
     SMOKE_OK=false
   fi
 done
@@ -1507,7 +1492,6 @@ done
 # cli@0.9.2 ("Dynamic require of \"os\" is not supported", #64) and confirms the
 # Plur class is actually exported at the promoted version, before @latest moves.
 echo -n "  @plur-ai/core@$VERSION install + import → "
-core_exit=0
 # Whether the INSTALL itself ever resolved, tracked separately because
 # `core_exit` is reused by the import check below and so cannot answer that
 # question afterwards. It is the whole distinction the classifier rests on:
@@ -1516,19 +1500,10 @@ core_exit=0
 core_installed=false
 # Same propagation-retry as the --version checks above: the install can ETARGET
 # while @next is still propagating.
-for attempt in 1 2 3 4 5 6; do
-  core_install_out=$(npm install --no-save --no-audit --no-fund "@plur-ai/core@$VERSION" 2>&1) && core_exit=0 || core_exit=$?
-  if [ "$core_exit" -eq 0 ]; then
-    core_installed=true
-    break
-  fi
-  if echo "$core_install_out" | grep -qiE 'ETARGET|No matching version|notarget'; then
-    [ "$attempt" -lt 6 ] && { echo -n "(propagating, retry $attempt) "; sleep 20; }
-    continue
-  fi
-  SMOKE_ONLY_PROPAGATION=false
-  break
-done
+if retry_npm_propagation "" npm install --no-save --no-audit --no-fund "@plur-ai/core@$VERSION"; then
+  core_installed=true
+fi
+core_exit=$RETRY_EXIT
 if [ "$core_exit" -eq 0 ]; then
   core_out=$(node --input-type=module -e "import('@plur-ai/core').then(m => process.exit(typeof m.Plur === 'function' ? 0 : 3)).catch(e => { console.error(e && e.message); process.exit(4) })" 2>&1) && core_exit=0 || core_exit=$?
 fi
@@ -1570,7 +1545,7 @@ if [ "$SMOKE_OK" != true ]; then
     echo "    1. npx -y @plur-ai/cli@$VERSION --version    # expect $VERSION"
     echo "    2. npx -y @plur-ai/plur@$VERSION --version and npx -y @plur-ai/mcp@$VERSION --version    # expect $VERSION"
     echo "    3. If all report $VERSION, promote and continue the release:"
-    echo "         for p in core plur cli mcp migrate; do npm dist-tag add @plur-ai/\$p@$VERSION latest; done"
+    echo "         for p in core plur cli mcp; do npm dist-tag add @plur-ai/\$p@$VERSION latest; done"
     echo "       then finish PyPI (Step 6), GitHub release (7), website (8), tweet (9)."
     echo "    4. Only if a check CRASHES or reports the wrong version is this a real"
     echo "       defect — then revert @next and ship the next patch (see below)."
@@ -1613,7 +1588,7 @@ promote_latest() {
     exit 1
   fi
 }
-for pkg in core plur cli mcp migrate; do
+for pkg in core plur cli mcp; do
   promote_latest "@plur-ai/$pkg@$VERSION"
 done
 if [ -n "$DSH_VERSION" ]; then
@@ -1630,6 +1605,29 @@ echo ""
 
 # --- 6. Publish PyPI ---
 echo "--- Step 6: Publish PyPI ---"
+# plur-hermes requires plur-ai of this version and imports from it. plur-ai is published
+# by the publish-python.yml workflow (trusted publishing), never by this script. Uploading
+# plur-hermes first would make every `pip install plur-hermes` fail until plur-ai follows,
+# and a PyPI upload cannot be taken back. So: plur-ai first, or nothing goes to PyPI here
+# and the last lines of this run say what is left.
+PYPI_PENDING=""
+echo -n "  Is plur-ai==$VERSION on PyPI... "
+plur_ai_ok=false
+for _attempt in $(seq 1 20); do
+  if curl -sf "https://pypi.org/pypi/plur-ai/$VERSION/json" > /dev/null 2>&1; then
+    plur_ai_ok=true; break
+  fi
+  if [ "$_attempt" = 1 ]; then
+    echo "not yet."
+    echo "    Publish it now, in another terminal (the tag is pushed):"
+    echo "      gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION"
+    echo -n "    Waiting up to 5 minutes"
+  fi
+  echo -n "."
+  sleep 15
+done
+if [ "$plur_ai_ok" = true ]; then
+echo "✓"
 cd packages/hermes
 rm -rf dist/
 # Full build output: piping to tail-1 previously swallowed errors (Metadata-Version 2.5
@@ -1684,6 +1682,16 @@ else
   echo "         python3 -m twine upload dist/*)"
   echo "      3. If the filename is locked (a partial upload registered it), the version"
   echo "         is burned — bump to the next patch and re-release; it cannot be reused."
+fi
+else
+  echo ""
+  PYPI_PENDING="plur-ai $VERSION is not on PyPI, so plur-hermes $VERSION was not uploaded"
+  echo "  ✗ $PYPI_PENDING."
+  echo "    Nothing is broken: the previous plur-hermes stays the latest on PyPI. To finish, in this order:"
+  echo "      1. gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION"
+  echo "      2. once https://pypi.org/project/plur-ai/$VERSION/ exists:"
+  echo "         (cd packages/hermes && rm -rf dist && python3 -m build && python3 -m twine check dist/* \\"
+  echo "           && TWINE_USERNAME=__token__ TWINE_PASSWORD=\$PYPI_TOKEN_PLUR_HERMES python3 -m twine upload dist/*)"
 fi
 cd "$REPO_ROOT"
 echo ""
@@ -1785,6 +1793,9 @@ else
   echo "$REPLY"
   echo ""
 
+  if [ -n "$PYPI_PENDING" ]; then
+    echo "  ⚠ PYPI PENDING: $PYPI_PENDING. The tweet below goes out before it is fixed."
+  fi
   if [ -n "$WEBSITE_PENDING" ]; then
     echo "  ⚠ WEBSITE PENDING: $WEBSITE_PENDING. The tweet below goes out before it is fixed."
   fi
@@ -1853,7 +1864,7 @@ verify_pins() {
   fi
 }
 
-for pkg in @plur-ai/core @plur-ai/plur @plur-ai/mcp @plur-ai/cli @plur-ai/migrate; do
+for pkg in @plur-ai/core @plur-ai/plur @plur-ai/mcp @plur-ai/cli; do
   verify_pins "$pkg" "$VERSION"
 done
 if [ -n "$CLAW_VERSION" ]; then
@@ -1882,10 +1893,9 @@ echo ""
 echo "Published:"
 # Report what was ACTUALLY published. This line named claw at $VERSION
 # unconditionally — but claw is on its own version track and ships only with
-# --claw, so a release without it announced a version that was never published;
-# and it omitted `migrate`, which IS published every release. A summary nobody
-# can trust is worse than no summary.
-NPM_PUBLISHED="@plur-ai/core@$VERSION @plur-ai/plur@$VERSION @plur-ai/mcp@$VERSION @plur-ai/cli@$VERSION @plur-ai/migrate@$VERSION"
+# --claw, so a release without it announced a version that was never published.
+# A summary nobody can trust is worse than no summary.
+NPM_PUBLISHED="@plur-ai/core@$VERSION @plur-ai/plur@$VERSION @plur-ai/mcp@$VERSION @plur-ai/cli@$VERSION"
 if [ -n "$CLAW_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/claw@$CLAW_VERSION"
 fi
@@ -1897,8 +1907,16 @@ if [ -n "$OPENCODE_VERSION" ]; then
 fi
 NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/langchain@$VERSION"
 echo "  npm: $NPM_PUBLISHED"
-echo "  PyPI: plur-hermes==$VERSION"
+if [ -n "$PYPI_PENDING" ]; then
+  echo "  PyPI: nothing uploaded (see below)"
+else
+  echo "  PyPI: plur-hermes==$VERSION"
+fi
 echo "  GitHub: https://github.com/plur-ai/plur/releases/tag/v$VERSION"
+if [ -n "$PYPI_PENDING" ]; then
+  echo ""
+  echo "⚠ STILL TO DO — PyPI: $PYPI_PENDING. First: gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION. Then upload plur-hermes (RELEASING.md, \"Python packages: plur-ai first\")."
+fi
 if [ -n "$WEBSITE_PENDING" ]; then
   echo ""
   echo "⚠ STILL TO DO — website: $WEBSITE_PENDING. Deploy it now."

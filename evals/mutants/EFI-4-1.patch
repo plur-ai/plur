@@ -1,13 +1,12 @@
 diff --git a/packages/cli/src/commands/hook-codex-session-start.ts b/packages/cli/src/commands/hook-codex-session-start.ts
-index b161517b..e666ddf2 100644
 --- a/packages/cli/src/commands/hook-codex-session-start.ts
 +++ b/packages/cli/src/commands/hook-codex-session-start.ts
-@@ -72,7 +72,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
-         ? `${projectRemoteRefusalNotice(projectRemote.refusedFrom, plur.storageRoot)}\n\n`
-         : projectRemote.withheldUrl ? `${projectRemoteWithheldNotice(projectRemote.withheldUrl)}\n\n` : ''
-       // remote-only: where memory goes, and that the team server did not answer.
--      const serverLines = input.source === 'compact' ? [] : await cachedServerLines(plur, dir, policy)
-+      const serverLines = input.source !== 'compact' ? [] : await cachedServerLines(plur, dir, policy)
-       const fullHeader = [header, ...serverLines, ...legacyLines, ...remoteOnlyLines(plur, result, true)].join('\n')
-       context = refusal + (body ? `${fullHeader}\n\n${body}` : fullHeader)
-     } catch (err: unknown) {
+@@ -74,7 +74,7 @@
+         includeRefusal: true,
+         includeRemoteOnly: true,
+         remoteOnlySessionStart: true,
+-        includeCachedServer: !isCompact,
++        includeCachedServer: isCompact,
+         legacyLines,
+       })
+       const refusal = notices.refusal ? `${notices.refusal}\n\n` : ''

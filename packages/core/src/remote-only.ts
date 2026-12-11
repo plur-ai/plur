@@ -7,6 +7,7 @@
  * nothing written or sent.
  */
 import { escapedPath, folderCommandOfferable } from './folder-ask.js'
+import { PlurError } from './errors.js'
 import { plurCommand } from './shell.js'
 
 /** A Plur instance's binding to a remote-only folder. */
@@ -54,8 +55,8 @@ export type RemoteOnlyRefusal =
   /** The folder map could not be read; nothing is read or written. */
   | 'blocked'
 
-export class RemoteOnlyWriteError extends Error {
-  readonly code = 'remote-only'
+export class RemoteOnlyWriteError extends PlurError {
+  override readonly code = 'remote-only' as const
   constructor(
     public readonly folder: string,
     public readonly scope: string | null,
@@ -63,7 +64,7 @@ export class RemoteOnlyWriteError extends Error {
     public readonly refusal: RemoteOnlyRefusal,
     detail?: string,
   ) {
-    super(remoteOnlyRefusalMessage(folder, scope, requested, refusal, detail))
+    super('remote-only', remoteOnlyRefusalMessage(folder, scope, requested, refusal, detail))
     this.name = 'RemoteOnlyWriteError'
   }
 }

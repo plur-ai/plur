@@ -31,6 +31,7 @@ import { servedScopes } from './server-discovery.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 import { isServerStoreEntry } from './store-expand.js'
 import { PinDeniedError, type PinActor } from './pin-policy.js'
+import { PlurError } from './errors.js'
 
 export interface StoreAdditions {
   newSources: string[]
@@ -157,9 +158,9 @@ export type StoreWriteAuthority =
  * (a server refresh adding a source, a metadata write adding anything):
  * a stale read or a bug, not a policy answer to show a user.
  */
-export class StoreWriteConflictError extends Error {
+export class StoreWriteConflictError extends PlurError {
   constructor(message: string) {
-    super(message)
+    super('store_write_conflict', message)
     this.name = 'StoreWriteConflictError'
   }
 }

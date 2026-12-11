@@ -1,12 +1,12 @@
-import { readFileSync, writeFileSync, existsSync, statSync, readdirSync, unlinkSync, openSync, readSync, closeSync, fstatSync } from 'fs'
-import { join } from 'path'
-import { tmpdir } from 'os'
+import { readFileSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
-import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
+import { createHookSessionStore } from './hook-session-store.js'
+import { readRegularBufferSlice, readRegularSlice } from './hook-query.js'
+import { sessionDirTrusted } from './hook-runtime.js'
+import { readStdinJson, runCodexHook, injectWithFallback, isPlurSessionStartTool } from './codex-hook-io.js'
 
 /**
- * Helpers for the hook-agy-* commands (Antigravity CLI); contract per its bundled
- * `~/.gemini/antigravity-cli/builtin/skills/agy-customizations/docs/hooks.md`):
+ * Helpers for the hook-agy-* commands (Antigravity CLI):
  *   - stdin is camelCase protojson; injection is `{"injectSteps":[{"ephemeralMessage": ...}]}`.
  *   - PreToolUse verdicts are a FLAT `{decision, reason}`; allow/ask/force_ask/deny.
  *   - NO session-start event; PreInvocation fires before EVERY model call, so
@@ -15,28 +15,16 @@ import { safeSessionKey, sweepSessionFiles } from '@plur-ai/core'
  * Sentinels live in their own directory, separate from other harnesses' hooks.
  */
 
-export { readStdinJson, runCodexHook as runAgyHook, injectWithFallback, isPlurSessionStartTool } from './codex-hook-io.js'
-import { ensureSessionDir, sessionDirTrusted, ticketCounter } from './codex-hook-io.js'
+export { readStdinJson, runCodexHook as runAgyHook, injectWithFallback, isPlurSessionStartTool }
 
-const SESSION_DIR = join(tmpdir(), 'plur-agy-sessions')
-
-/**
- * Create — and vet — the session directory (see ensureSessionDir). The stakes
- * are highest HERE because this directory holds RECALLED ENGRAM TEXT (the
- * turn cache), not just timestamps.
- */
-function ensureDir(): boolean {
-  return ensureSessionDir(SESSION_DIR)
-}
+const agyStore = createHookSessionStore('plur-agy-sessions')
 
 /** Test seam — the directory agy sentinels live in. */
 export function agySessionDir(): string {
-  return SESSION_DIR
+  return agyStore.dir()
 }
 
-/**
- * Antigravity sends `conversationId` (camelCase) on every hook event.
- */
+/** Antigravity sends `conversationId` (camelCase) on every hook event. */
 export function agyConversationId(input: Record<string, unknown>): string {
   const id = String(input.conversationId ?? '')
   if (!id) {
@@ -49,36 +37,27 @@ export function agyConversationId(input: Record<string, unknown>): string {
 }
 
 export function agySentinelPath(conversationId: string): string {
-  return join(SESSION_DIR, `${safeSessionKey(conversationId)}.marker`)
+  return agyStore.sentinelPath(conversationId)
 }
 
 export function agyCounterPath(conversationId: string, name: string): string {
-  return join(SESSION_DIR, `${safeSessionKey(conversationId)}.${name}`)
+  return agyStore.counterPath(conversationId, name)
 }
 
 export function agyMarkSessionStarted(conversationId: string): void {
-  if (!ensureDir()) return // fail open — an unmarkable session costs one extra nudge
-  try {
-    writeFileSync(agySentinelPath(conversationId), new Date().toISOString(), { mode: 0o600 })
-  } catch { /* same trade */ }
-  cleanupStaleAgySessionFiles()
+  agyStore.markStarted(conversationId)
 }
 
 export function agyIsSessionStarted(conversationId: string): boolean {
-  return sessionDirTrusted(SESSION_DIR) && existsSync(agySentinelPath(conversationId))
+  return agyStore.isStarted(conversationId)
 }
 
 /**
- * The same counter as codex-hook-io's incrementCounter: `ticketCounter` hands each caller a distinct value, so
- * racing hooks never lose an increment, and an unpersistable counter reports itself as exceeded (fail open).
+ * Distinct per-caller counter via `ticketCounter`; racing hooks never lose an
+ * increment, and an unpersistable counter reports itself as exceeded (fail open).
  */
 export function agyIncrementCounter(path: string): number {
-  if (!ensureDir()) return Number.MAX_SAFE_INTEGER
-  try {
-    return ticketCounter(path)
-  } catch {
-    return Number.MAX_SAFE_INTEGER
-  }
+  return agyStore.increment(path)
 }
 
 // ── Per-turn injection cache ────────────────────────────────────────────────
@@ -94,15 +73,11 @@ export interface AgyTurnCache {
   step: number
   textHash: string
   message: string
-  /**
-   * Byte offset of the turn's USER_INPUT line in the transcript. Optional:
-   * older caches lack it.
-   */
+  /** Byte offset of the turn's USER_INPUT line in the transcript. */
   offset?: number
   /**
-   * The folder mode the message was recalled under: a
-   * message cached under another mode is never replayed in a remote-only
-   * folder. Optional: older caches lack it.
+   * The folder mode the message was recalled under: a message cached under
+   * another mode is never replayed in a remote-only folder.
    */
   mode?: string
   /** The folder's scope when the message was cached. */
@@ -111,26 +86,14 @@ export interface AgyTurnCache {
 
 /**
  * Read this conversation's turn cache, or null.
- *
- * The conversationId check is load-bearing:
- * safeSessionKey maps every non-[A-Za-z0-9_-] byte to '_', so distinct ids
- * ("conv/42", "conv.42") can collide on the same PATH. The id stored INSIDE
- * the record is exact, so a collision reads as "no cache" instead of
- * injecting another conversation's recalled memory into this one.
+ * Validates the embedded `conversationId` so sanitized-path collisions cannot
+ * leak another conversation's recalled memory, and vets the directory on read.
  */
 export function readAgyTurnCache(conversationId: string): AgyTurnCache | null {
-  // Read-side vetting. This file's text is emitted to the model verbatim as
-  // "recalled memory", so a cache planted in a symlinked, foreign or
-  // group/other-writable directory is prompt injection, not a cache hit.
-  // The writer refusing such a directory is not enough on its own.
-  if (!sessionDirTrusted(SESSION_DIR)) return null
+  if (!sessionDirTrusted(agyStore.dir())) return null
   try {
     const raw = JSON.parse(readFileSync(agyCounterPath(conversationId, 'turncache'), 'utf8')) as Partial<AgyTurnCache>
     if (raw.conversationId !== conversationId) return null
-    // Number.isSafeInteger, not typeof: a poisoned step like 1e308 would pin
-    // every future step comparison false and freeze the cache on turn one.
-    // The textHash tie-break already limits the
-    // damage, but a step no real transcript can produce is simply invalid.
     if (typeof raw.step !== 'number' || !Number.isSafeInteger(raw.step) || typeof raw.message !== 'string') return null
     return {
       conversationId,
@@ -147,14 +110,14 @@ export function readAgyTurnCache(conversationId: string): AgyTurnCache | null {
 }
 
 export function writeAgyTurnCache(cache: AgyTurnCache): void {
-  if (!ensureDir()) return // fail open — the turn re-recalls instead of replaying
+  if (!agyStore.ensureDir()) return // fail open — the turn re-recalls instead of replaying
   try {
     writeFileSync(agyCounterPath(cache.conversationId, 'turncache'), JSON.stringify(cache), { mode: 0o600 })
   } catch { /* same trade */ }
 }
 
-export function cleanupStaleAgySessionFiles(now: number = Date.now(), dir: string = SESSION_DIR): void {
-  sweepSessionFiles(dir, now)
+export function cleanupStaleAgySessionFiles(now: number = Date.now(), dir?: string): void {
+  agyStore.sweep(now, dir)
 }
 
 // ── Transcript access ───────────────────────────────────────────────────────
@@ -172,18 +135,14 @@ export interface AgyUserInput {
   offset: number
   /**
    * True when the WHOLE transcript was read and this is its only user message
-   * — i.e. the conversation's genuine first turn, known from the transcript
-   * itself rather than from the absence of a cache (which an unusable cache
-   * dir makes permanent: every turn would be "first").
+   * — i.e. the conversation's genuine first turn.
    */
   firstInTranscript: boolean
 }
 
 /**
- * Never read more than this much transcript. A long agentic session's JSONL
- * grows without bound, and the entry we want is by definition near the END —
- * so past the cap, read only the trailing window. A user message larger than
- * 4MB is not a realistic prompt; a 100MB transcript is a realistic session.
+ * Never read more than this much transcript. Past the cap, read only the
+ * trailing window through `readRegularBufferSlice` (O_NONBLOCK FIFO-safe).
  */
 const TRANSCRIPT_READ_CAP = 4 * 1024 * 1024
 
@@ -192,34 +151,13 @@ const TRANSCRIPT_READ_CAP = 4 * 1024 * 1024
  * JSONL), since PreInvocation's payload carries no prompt text. User turns have
  * `"type": "USER_INPUT"` with content wrapped in `<USER_REQUEST>…</USER_REQUEST>`.
  * Returns the LAST one, unwrapped, or null when missing/unreadable/absent.
- * Callers treat null as "generic batch or silence", never an error: the format
- * is Antigravity-internal, and a hook must degrade, not break.
+ * Callers treat null as "generic batch or silence", never an error.
  */
 export function lastUserInput(transcriptPath: string): AgyUserInput | null {
-  let raw: Buffer
-  let base = 0
-  let whole = true
-  try {
-    const fd = openSync(transcriptPath, 'r')
-    try {
-      const size = fstatSync(fd).size
-      if (size <= TRANSCRIPT_READ_CAP) {
-        raw = readFileSync(transcriptPath)
-      } else {
-        const buf = Buffer.alloc(TRANSCRIPT_READ_CAP)
-        base = size - TRANSCRIPT_READ_CAP
-        whole = false
-        const n = readSync(fd, buf, 0, TRANSCRIPT_READ_CAP, base)
-        // The first line of the window is almost certainly torn; its
-        // JSON.parse fails and it is skipped, same as any mid-write line.
-        raw = buf.subarray(0, n)
-      }
-    } finally {
-      closeSync(fd)
-    }
-  } catch {
-    return null
-  }
+  const slice = readRegularBufferSlice(transcriptPath, TRANSCRIPT_READ_CAP, true)
+  if (!slice) return null
+  const { buf: raw, base, cut } = slice
+  const whole = !cut
   let found: AgyUserInput | null = null
   let userTurns = 0
   // Walk lines on the BYTES so each line's offset is exact (a torn UTF-8
@@ -249,12 +187,32 @@ export function lastUserInput(transcriptPath: string): AgyUserInput | null {
   return found
 }
 
-/**
- * Emit a PreInvocation result injecting one ephemeral system message.
- * Ephemeral messages are transient — shown to the model for this invocation,
- * not persisted as conversation history — which is exactly right for
- * recalled-memory context that the next turn will re-derive anyway.
- */
+/** Emit a PreInvocation result injecting one ephemeral system message. */
 export function emitInjectSteps(ephemeralMessage: string): void {
   process.stdout.write(JSON.stringify({ injectSteps: [{ ephemeralMessage }] }))
+}
+
+/**
+ * Antigravity's Stop payload carries no reply text, so read it from the
+ * transcript the payload points at: every MODEL `PLANNER_RESPONSE` step with
+ * text content after the last USER_INPUT step, joined. Format observed on
+ * agy 1.1.22; like `lastUserInput`, any read or parse failure is "no reply",
+ * never an error. Reads at most the trailing 4MB.
+ */
+export function agyReplySinceLastUser(transcriptPath: string): string {
+  if (!transcriptPath) return ''
+  const slice = readRegularSlice(transcriptPath, TRANSCRIPT_READ_CAP, true)
+  if (!slice || !slice.text) return ''
+  let parts: string[] = []
+  for (const line of slice.text.split('\n')) {
+    if (!line.trim()) continue
+    try {
+      const d = JSON.parse(line) as { type?: string; source?: string; content?: unknown }
+      if (d.type === 'USER_INPUT') { parts = []; continue }
+      if (d.source === 'MODEL' && d.type === 'PLANNER_RESPONSE' && typeof d.content === 'string' && d.content.trim()) {
+        parts.push(d.content)
+      }
+    } catch { /* torn line — skip */ }
+  }
+  return parts.join('\n')
 }

@@ -38,6 +38,7 @@ import { buildPinRequest, asPinRequested, pinRequestOf } from './pin-policy.js'
 import { cosineSimilarity } from './embeddings.js'
 import { readersKey } from './readers.js'
 import { effectiveVisibility, isStoredPrivate } from './visibility.js'
+import { PlurError, type PlurErrorCode } from './errors.js'
 
 /** Near-paraphrases written by `learn` are queued here for the next plan. */
 export const CONSOLIDATE_QUEUE_FILE = 'consolidate-queue.jsonl'
@@ -598,26 +599,29 @@ export interface ConsolidationPlan {
   }
 }
 
-export class ConsolidateError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = new.target.name
+export class ConsolidateError extends PlurError {
+  constructor(message: string, code: PlurErrorCode = 'consolidate') {
+    super(code, message)
   }
 }
 /** `consolidate.apply_enabled` is false. Nothing was written. */
 export class ConsolidateApplyDisabledError extends ConsolidateError {
   constructor() {
-    super('Consolidation apply is turned off. Set `consolidate.apply_enabled: true` in config.yaml to allow it. Nothing was written.')
+    super('Consolidation apply is turned off. Set `consolidate.apply_enabled: true` in config.yaml to allow it. Nothing was written.', 'consolidate_apply_disabled')
   }
 }
 /** The first apply of a plan must be a one-item trial (`limit: 1`). Nothing was written. */
 export class ConsolidateTrialRequiredError extends ConsolidateError {
   constructor(planId: string) {
-    super(`No cluster of plan ${planId} has been applied yet: run a one-item trial first (--limit 1), check it, then apply the rest. Nothing was written.`)
+    super(`No cluster of plan ${planId} has been applied yet: run a one-item trial first (--limit 1), check it, then apply the rest. Nothing was written.`, 'consolidate_trial_required')
   }
 }
 /** The proposal file is not a consolidation plan this version can read. */
-export class ConsolidatePlanInvalidError extends ConsolidateError {}
+export class ConsolidatePlanInvalidError extends ConsolidateError {
+  constructor(message: string) {
+    super(message, 'consolidate_plan_invalid')
+  }
+}
 
 /** Throws {@link ConsolidatePlanInvalidError} unless `plan` has the plan file's shape. */
 export function assertConsolidationPlan(plan: unknown): asserts plan is ConsolidationPlan {

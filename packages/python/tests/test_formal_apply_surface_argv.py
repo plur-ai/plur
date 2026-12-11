@@ -54,7 +54,7 @@ def test_flag_like_statement_goes_on_stdin(monkeypatch):
 def test_ordinary_statement_stays_in_argv(monkeypatch):
     seen = _capture(monkeypatch)
     Plur(binary="plur").learn("Use pnpm, not npm")
-    assert seen["cmd"][:3] == ["plur", "learn", "Use pnpm, not npm"]
+    assert seen["cmd"][:4] == ["plur", "learn", "--json", "Use pnpm, not npm"]
     assert seen["input"] is None
 
 

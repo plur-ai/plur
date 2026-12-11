@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'fs'
-import { join, dirname } from 'path'
+import { join, dirname, relative, sep } from 'path'
 import { tmpdir } from 'os'
 import { fileURLToPath } from 'url'
 import { Plur } from '../src/index.js'
@@ -87,19 +87,39 @@ describe('Plur is source-of-truth agnostic', () => {
 })
 
 describe('Plur does not reach past its PrimaryStore', () => {
+  const SRC = join(here, '..', 'src')
+  const text = (f: string): string => readFileSync(f, 'utf8')
+  const sourceFiles = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? sourceFiles(join(dir, e.name)) : e.name.endsWith('.ts') ? [join(dir, e.name)] : [])
+  /**
+   * The Plur class is more than index.ts and src/plur/: its methods hand work to functions in other
+   * folders that take the instance and use its own members (`plur._...`). Those files are found by
+   * what they do, not by where they are, so code that moves to another file stays covered.
+   */
+  const plurClassFiles = (): string[] => sourceFiles(SRC).filter(f =>
+    f === join(SRC, 'index.ts') || f.startsWith(join(SRC, 'plur') + sep)
+    || /\bplur\._[A-Za-z]/.test(text(f)) || /\bplur: Plur\b/.test(text(f)))
+
   it('index.ts contains no direct loadEngrams/saveEngrams calls', () => {
     const source = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
     const calls = source.match(/(?<![\w.])(loadEngrams|saveEngrams)\s*\(/g) ?? []
     expect(calls).toEqual([])
   })
 
-  it('the Plur class (index.ts and src/plur/*.ts) contains no direct loadEngrams/saveEngrams calls', () => {
+  it('the Plur class (index.ts, src/plur/ and every file that works on a Plur instance) contains no direct loadEngrams/saveEngrams calls', () => {
     // A structural guard, not a style rule: every such call is a place that
     // assumes YAML-on-disk and would silently bypass an injected store.
-    const plurDir = join(here, '..', 'src', 'plur')
-    const files = [join(here, '..', 'src', 'index.ts'), ...readdirSync(plurDir).filter(f => f.endsWith('.ts')).map(f => join(plurDir, f))]
+    const files = plurClassFiles()
     expect(files.length).toBeGreaterThan(10)
-    const calls = files.flatMap(f => (readFileSync(f, 'utf8').match(/(?<![\w.])(loadEngrams|saveEngrams)\s*\(/g) ?? []).map(c => `${f}: ${c}`))
+    // The work a Plur method hands on is part of the class. These are its writers that live outside
+    // src/plur/ today (the flush, the push right after a save, the move to another scope): each has
+    // to be among the files read, wherever it is defined, or this test would pass on nothing.
+    for (const fn of ['flushOutboxClaimed', 'launchImmediateOutboxPush', 'rescopeOne']) {
+      const defined = sourceFiles(SRC).filter(f => new RegExp(`\\bfunction ${fn}\\b`).test(text(f)))
+      expect(defined.map(f => relative(SRC, f)), `${fn} should be defined in exactly one source file`).toHaveLength(1)
+      expect(files.map(f => relative(SRC, f)), `the file that defines ${fn} is not among the files read`).toContain(relative(SRC, defined[0]))
+    }
+    const calls = files.flatMap(f => (text(f).match(/(?<![\w.])(loadEngrams|saveEngrams)\s*\(/g) ?? []).map(c => `${relative(SRC, f)}: ${c}`))
     expect(calls).toEqual([])
   })
 

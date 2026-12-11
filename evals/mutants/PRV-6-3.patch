@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
---- a/packages/core/src/plur/learn.ts
-+++ b/packages/core/src/plur/learn.ts
-@@ -844,7 +844,7 @@
-       }
+diff --git a/packages/core/src/plur/learn-delivery.ts b/packages/core/src/plur/learn-delivery.ts
+--- a/packages/core/src/plur/learn-delivery.ts
++++ b/packages/core/src/plur/learn-delivery.ts
+@@ -103,7 +103,7 @@
      }
-     let delivery: LearnDelivery
--    if (this._remoteDelivered.has(engram)) delivery = 'remote'
-+    if (this._remoteDelivered.has(engram)) delivery = 'local'
-     else if (e.structured_data?._outbox) delivery = 'outbox'
-     else if (typeof e._storeScope === 'string') {
-       // A dedup/recurrence hit on a row read from a secondary store: it lives
+   }
+   let delivery: LearnDelivery
+-  if (plur._remoteDelivered.has(engram)) delivery = 'remote'
++  if (plur._remoteDelivered.has(engram)) delivery = 'local'
+   else if (sd?._outbox) delivery = 'outbox'
+   else if (typeof storeScopeOf(engram) === 'string') {
+     delivery = isFromRemoteStore(engram) ? 'remote' : 'local'

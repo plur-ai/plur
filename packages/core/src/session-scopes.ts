@@ -41,27 +41,29 @@ export class SessionScopeRegistry {
   }
 
   /**
-   * Resolve the default write scope for `session`. Falls back to the process
-   * slot only when the session has no registration of its own.
+   * Resolve the default write scope for `session`. Precedence: active session
+   * scope > explicit `defaultScope` > process-wide slot (`NO_SESSION` never
+   * inherits the process slot).
    */
-  get(session?: string): string | null {
-    // The sentinel has no default at all, not even the process slot.
-    if (session === NO_SESSION) return null
+  get(session?: string, defaultScope?: string | null): string | null {
+    // The sentinel has no session default and never inherits the process slot.
+    if (session === NO_SESSION) return defaultScope ?? null
     if (session !== undefined && this.scopes.has(session)) {
-      return this.scopes.get(session) ?? null
+      return this.scopes.get(session) ?? defaultScope ?? null
     }
-    return this.defaultScope
+    return defaultScope ?? this.defaultScope
   }
 
   /**
-   * The session's OWN registration only, never the process slot. `null` for
-   * no session, `NO_SESSION`, or a session that never registered. Used where
-   * an inherited process default must not count as the caller's choice (e.g.
-   * the personal `user:` remote dial).
+   * The session's OWN registration (or explicit `defaultScope`), never the
+   * process slot. `null` for no session, `NO_SESSION`, or a session that never
+   * registered when no `defaultScope` was supplied. Used where an inherited
+   * process default must not count as the caller's choice (e.g. the personal
+   * `user:` remote dial).
    */
-  own(session?: string): string | null {
-    if (session === undefined || session === NO_SESSION) return null
-    return this.scopes.get(session) ?? null
+  own(session?: string, defaultScope?: string | null): string | null {
+    if (session === undefined || session === NO_SESSION) return defaultScope ?? null
+    return this.scopes.get(session) ?? defaultScope ?? null
   }
 
   /**

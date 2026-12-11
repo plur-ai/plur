@@ -8,10 +8,20 @@
  * Moved here from packages/cli/src/commands/login.ts (#1979); the CLI
  * re-exports every name it had.
  */
-import { urlOpener } from './open-url.js'
 import { authenticatedFetch, isLoopback, RemoteConfigurationError } from './store/authenticated-fetch.js'
 
 export { isLoopback }
+
+/**
+ * The command that opens `url` in the default browser, as an argument array
+ * for a no-shell spawn. Windows uses `rundll32 url.dll,FileProtocolHandler`,
+ * never `cmd /c start`, which would split a URL at `&`.
+ */
+export function urlOpener(url: string, plat: NodeJS.Platform = process.platform): [string, string[]] {
+  if (plat === 'darwin') return ['open', [url]]
+  if (plat === 'win32') return ['rundll32.exe', ['url.dll,FileProtocolHandler', url]]
+  return ['xdg-open', [url]]
+}
 
 export type FetchFn = typeof fetch
 
@@ -48,6 +58,66 @@ export async function readJson(r: Response): Promise<Record<string, unknown> | u
   } catch {
     return undefined
   }
+}
+
+export type MeAnswer =
+  | { status: 'ok'; username: string; orgId: string; scopes: string[] }
+  | { status: 'rejected'; httpStatus: number }
+  | { status: 'unknown'; reason: string }
+
+/**
+ * The system error code of a failed fetch (`ECONNRESET`, `ENOTFOUND`,
+ * `UND_ERR_CONNECT_TIMEOUT`), from the error or its cause; only a code-shaped
+ * value, never the message (which can quote a server's text).
+ */
+function fetchErrorCode(err: unknown): string | undefined {
+  for (let e = err as { code?: unknown; cause?: unknown } | undefined, i = 0; e && i < 3; e = e.cause as typeof e, i++) {
+    if (typeof e.code === 'string' && /^[A-Z][A-Z0-9_]{1,40}$/.test(e.code)) return e.code
+  }
+  return undefined
+}
+
+/**
+ * GET /api/v1/me with the key: who the key belongs to. 401/403 → rejected;
+ * a network error, a timeout, another status or an answer without a username
+ * and org → unknown. Never throws; the reason never carries the key.
+ */
+export async function fetchMe(origin: string, key: string, opts: { fetch?: FetchFn; timeoutMs?: number } = {}): Promise<MeAnswer> {
+  const f = opts.fetch ?? fetch
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 5_000)
+  try {
+    const r = await authenticatedFetch(`${origin}/api/v1/me`, {
+      signal: ctrl.signal,
+      headers: { 'authorization': `Bearer ${key}`, 'accept': 'application/json' },
+    }, f)
+    if (r.status === 401 || r.status === 403) return { status: 'rejected', httpStatus: r.status }
+    if (!r.ok) return { status: 'unknown', reason: `HTTP ${r.status}` }
+    const data = await readJson(r)
+    const username = data?.username
+    const orgId = data?.org_id
+    if (typeof username !== 'string' || !username || typeof orgId !== 'string' || !orgId) {
+      return { status: 'unknown', reason: 'the answer names no user and org' }
+    }
+    const scopes = Array.isArray(data!.scopes) ? (data!.scopes as unknown[]).filter((s): s is string => typeof s === 'string') : []
+    return { status: 'ok', username, orgId, scopes }
+  } catch (err) {
+    if (err instanceof RemoteConfigurationError) return { status: 'unknown', reason: err.message }
+    if ((err as Error)?.name === 'AbortError') return { status: 'unknown', reason: 'timed out' }
+    const code = fetchErrorCode(err)
+    return { status: 'unknown', reason: code ? `network error (${code})` : 'network error' }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * The personal scope of a /me answer: the one the server lists for this
+ * user (its own spelling), else `user:<org>:<username>`.
+ */
+export function personalScopeOf(me: { username: string; orgId: string; scopes: string[] }): string {
+  const want = `user:${me.orgId}:${me.username}`
+  return me.scopes.find(s => s.toLowerCase() === want.toLowerCase()) ?? want
 }
 
 // ── Types ────────────────────────────────────────────────────────────────────

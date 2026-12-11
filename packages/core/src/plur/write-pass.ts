@@ -7,7 +7,7 @@
  * several rows uses one pass, so its rows share one time allowance.
  */
 import type { Plur } from '../index.js'
-import { ExtensionRefusedError } from '../extensions/refused.js'
+import { ExtensionRefusedError } from '../extensions/report.js'
 import { extensionActor, HOOK_TOTALS, type HookRunner } from '../extensions/runner.js'
 import type { AfterWriteOperation, BeforeWriteOperation, ExtensionsResult, OutcomeEvent } from '../extensions/types.js'
 import type { Engram } from '../schemas/engram.js'

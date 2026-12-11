@@ -26,7 +26,8 @@ describe('claw telemetry wiring', () => {
       expect(text, f).not.toMatch(/from '\.\/telemetry/)
     }
     const index = readFileSync(join(src, 'index.ts'), 'utf8')
-    expect(index).toMatch(/import \{[^}]*\bflushIfNeeded\b[^}]*\} from '@plur-ai\/core'/)
+    const engine = readFileSync(join(src, 'context-engine.ts'), 'utf8')
+    expect(engine).toMatch(/import \{[^}]*\bflushIfNeeded\b[^}]*\} from '@plur-ai\/core'/)
     expect(index).toMatch(/import \{[^}]*\bregisterFlushOnExit\b[^}]*\} from '@plur-ai\/core'/)
   })
 

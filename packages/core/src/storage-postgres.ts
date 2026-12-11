@@ -1,6 +1,6 @@
 /**
  * PostgresAdapter — server Postgres as BOTH the store and the index (ADR-0005).
- * - Implements {@link AsyncPrimaryStore} (persistence) and {@link StorageAdapter}
+ * - Implements {@link PrimaryStore} (persistence) and {@link StorageAdapter}
  *   with `role: 'primary'` (query): the rows ARE the source of truth.
  * - Deliberately no `syncFromYaml()` / `reindex()`: there is no file to rebuild from.
  * - Vector search may use approximate HNSW (declared via `vectorIndex`); `hnsw.ef_search`
@@ -10,8 +10,6 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Engram } from './schemas/engram.js'
-import { EngramSchemaPassthrough } from './schemas/engram.js'
-import { normalizeEngramInput } from './normalize-engram.js'
 import { duplicateEngramIds, resolveDuplicateIds, type IdRename } from './engrams.js'
 import {
   searchEngrams, ftsTokenize, engramSearchText, embeddingContentHash,
@@ -25,12 +23,12 @@ import {
   type StorageAdapter,
   type StorageFilter,
   type ScopeRestriction,
-  escapeLikePattern,
   type VectorElementFormat,
   type VectorIndexStrategy,
   type VectorSearchHit,
 } from './storage-adapter.js'
-import type { AsyncPrimaryStore, PrimaryStoreKind } from './store/primary-store.js'
+import { buildPgFilterClause, parsePgEngramRow, readPgEmbeddingColumnInfo } from './storage-pg-shared.js'
+import type { PrimaryStore, PrimaryStoreKind } from './store/primary-store.js'
 
 /** Vector dimension of the default BGE-small-en-v1.5 embedder. */
 const DEFAULT_VECTOR_DIM = 384
@@ -212,7 +210,7 @@ function assertPositiveInt(value: number, what: string): number {
 
 let deprecationSaid = false
 
-export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
+export class PostgresAdapter implements StorageAdapter, PrimaryStore {
   /**
    * The store of record, not a copy of one. `requiresIndexSync()` reads this
    * and answers false: a write already landed in the engine that answers
@@ -603,19 +601,8 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
 
   /** Read the actual type + dim of the embedding column from the catalog. */
   private async readEmbeddingColumnInfo(q: any = this.pool): Promise<{ type: 'vector' | 'halfvec'; dim: number } | null> {
-    const res = await q.query(
-      `SELECT format_type(a.atttypid, a.atttypmod) AS t
-       FROM pg_attribute a
-       JOIN pg_class c ON c.oid = a.attrelid
-       JOIN pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = $1 AND c.relname = 'engram_embeddings'
-         AND a.attname = 'embedding' AND a.attnum > 0`,
-      [this.schema],
-    )
-    if (res.rows.length === 0) return null
-    const m = String(res.rows[0].t).match(/^(vector|halfvec)\((\d+)\)$/i)
-    if (!m) return null
-    const info = { type: m[1].toLowerCase() as 'vector' | 'halfvec', dim: Number(m[2]) }
+    const info = await readPgEmbeddingColumnInfo(q, this.schema)
+    if (!info) return null
     this.activeVecType = info.type
     this.activeVecDim = info.dim
     return info
@@ -768,7 +755,7 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
     this.lockPoolPromise = undefined
   }
 
-  // ------------------------------------------------------- AsyncPrimaryStore
+  // ------------------------------------------------------- PrimaryStore
 
   async load(): Promise<Engram[]> {
     const pool = await this.getPool()
@@ -1556,70 +1543,11 @@ export class PostgresAdapter implements StorageAdapter, AsyncPrimaryStore {
 }
 
 /**
- * Filter → SQL WHERE clause, copied from `PGLiteAdapter.buildFilterClause` so the two
- * backends cannot diverge. The scope rules with teeth:
- *   (1) personal-family pass-through — ALL non-shared scopes, not just `global`.
- *   (2) segment-aware membership — exact scope or a descendant on a real `:` / `/`
- *       delimiter, never a mere string-prefix sibling.
- * The two copies must move together; the cross-adapter parity test enforces that.
+ * Filter → SQL WHERE clause, shared with `PGLiteAdapter` via
+ * {@link buildPgFilterClause} so the two backends cannot diverge.
  */
 export function buildFilterClause(filter: StorageFilter): { where: string; params: any[] } {
-  const conditions: string[] = []
-  const params: any[] = []
-  let i = 1
-  if (filter.status) {
-    conditions.push(`status = $${i++}`)
-    params.push(filter.status)
-  }
-  if (filter.scopes !== undefined) {
-    // Permitted-scope allow-list — the AUTHORIZATION filter, distinct
-    // from `filter.scope` below, which is a visibility filter with hierarchy
-    // expansion and personal-family pass-through. This one is exact membership
-    // and expands nothing: the caller has already resolved an identity to a
-    // complete set of permitted scopes.
-    //
-    // The guard is `!== undefined`, NOT truthiness. An empty array is a
-    // MEANINGFUL value — a principal with zero permitted scopes must see zero
-    // engrams — and `scope = ANY('{}')` is false for every row, which is
-    // exactly right. Testing `if (filter.scopes)` would let `[]` fall through
-    // to no clause at all and return the whole corpus — a privilege escalation.
-    conditions.push(`scope = ANY($${i++}::text[])`)
-    params.push(filter.scopes)
-  }
-  if (filter.scope) {
-    // Mounted-scope visibility grants: one segment-aware containment
-    // triple per granted scope, appended to the visibility OR — identical to
-    // the PGLite copy above and the SQLite/in-memory arms; keep all four in
-    // lockstep. VISIBILITY ONLY: the `scopes` authorization clause is never
-    // widened by grants. The personal-family arm case-folds the prefix like
-    // isSharedScope; the containment arms compare exactly like isScopeWithin.
-    let clause =
-      `((NOT (lower(scope) LIKE 'group:%' OR lower(scope) LIKE 'project:%' OR lower(scope) LIKE 'space:%' OR lower(scope) LIKE 'team:%' OR lower(scope) LIKE 'org:%' OR lower(scope) = 'public' OR lower(scope) LIKE 'public:%' OR lower(scope) LIKE 'public/%'))`
-      + ` OR scope = $${i++} OR scope LIKE $${i++} || ':%' ESCAPE '\\' OR scope LIKE $${i++} || '/%' ESCAPE '\\'`
-    // The caller's scope is escaped: an unescaped `%` here matches across
-    // unrelated namespaces, defeating the segment-aware containment guard
-    // this clause exists to implement.
-    params.push(filter.scope, escapeLikePattern(filter.scope), escapeLikePattern(filter.scope))
-    for (const g of filter.visibilityGrants ?? []) {
-      clause += ` OR scope = $${i++} OR scope LIKE $${i++} || ':%' ESCAPE '\\' OR scope LIKE $${i++} || '/%' ESCAPE '\\'`
-      params.push(g, escapeLikePattern(g), escapeLikePattern(g))
-    }
-    conditions.push(clause + ')')
-  }
-  if (filter.domain) {
-    conditions.push(`domain LIKE $${i++} || '%' ESCAPE '\\'`)
-    // Same reason as scope: an unescaped `{ domain: '%' }` matches every domain.
-    params.push(escapeLikePattern(filter.domain))
-  }
-  if (filter.reader) {
-    // The serving rule's reader gate (serve-rule.ts), in SQL. `data` is the row as stored.
-    conditions.push(
-      `(data->'readers' IS NULL OR data->'readers'->>'mode' = 'scope'`
-      + ` OR (data->'readers'->>'mode' = 'author' AND data->'attribution'->>'asserted_by' = $${i}::text)`
-      + ` OR (data->'readers'->>'mode' = 'named' AND (data->'readers'->'principals' @> to_jsonb($${i++}::text) OR data->'readers'->'roles' ?| $${i++}::text[])))`)
-    params.push(filter.reader.principal, filter.reader.roles)
-  }
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+  const { where, params } = buildPgFilterClause(filter)
   return { where, params }
 }
 
@@ -1631,18 +1559,8 @@ export function buildFilterClause(filter: StorageFilter): { where: string; param
  */
 const olderIndex = (col = ''): string => `(${col}tokens_version IS NULL OR ${col}tokens_version < ${SEARCH_INDEX_VERSION})`
 
-/**
- * Turn a stored row into an `Engram` via `EngramSchemaPassthrough.safeParse`, so rows
- * lacking fields (older versions, direct table writes) get the same defaults as the
- * YAML path, and unknown fields are kept. JSONB may arrive parsed or as a string.
- * An unparseable row is returned as-is rather than silently dropped.
- */
 function parseRow(row: { data: any }): Engram {
-  const raw = typeof row.data === 'string' ? JSON.parse(row.data) : row.data
-  // Same field-compat rules as every other loader (e.g. renamed fields such as
-  // reference_count -> write_count, which gates retirement).
-  const parsed = EngramSchemaPassthrough.safeParse(normalizeEngramInput(raw))
-  return parsed.success ? (parsed.data as Engram) : (raw as Engram)
+  return parsePgEngramRow(row)
 }
 
 function toRow(e: Engram): Record<string, unknown> {

@@ -1,12 +1,12 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -4898,7 +4898,7 @@
-       // gated act, so plur_admin refuses this tool and it is a direct tool in
-       // every profile (CURSOR_CORE_TOOL_NAMES), where the client sees this
-       // annotation.
--      annotations: { title: 'Tensions', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
-+      annotations: { title: 'Tensions', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, // MUTANT: listing tensions is mostly a read, so the tool lost its destructive marker
-       inputSchema: {
-         type: 'object',
-         properties: {
+diff --git a/packages/mcp/src/tools/mutate.ts b/packages/mcp/src/tools/mutate.ts
+--- a/packages/mcp/src/tools/mutate.ts
++++ b/packages/mcp/src/tools/mutate.ts
+@@ -488,7 +488,7 @@
+     folderGated: true,
+     cursorCore: true,
+     description: 'Use this to find and settle contradictions between pairs of engrams (list, scan, confirm, dismiss, or resolve by retiring the losing engram) — not plur_forget, which retires one engram you name, and not plur_tensions_purge, which bulk-clears legacy conflict markers and retires nothing. Tension lifecycle. Default: list persisted tension records (unresolved first). scan:true runs an LLM contradiction scan, persists NEW detections as records, and skips already-recorded pairs. Lifecycle actions: action:"confirm" (real conflict), action:"dismiss" (false positive — pair suppressed from future scans), action:"resolve" + winner:<engram_id> (loser engram retired). Scan requires OPENAI_API_KEY or OPENROUTER_API_KEY env var, or explicit llm_base_url + llm_api_key args.',
+-    annotations: { title: 'Tensions', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
++    annotations: { title: 'Tensions', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }, // MUTANT: listing tensions is mostly a read, so the tool lost its destructive marker
+     inputSchema: {
+       type: 'object',
+       properties: {

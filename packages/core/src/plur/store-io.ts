@@ -1,7 +1,8 @@
 import { newFileMode } from '../store-access.js'
 import { forgetMove, readMoves, withdrawMoves } from '../move-record.js'
 import { dropOldQuotesOnce } from '../forgotten-quotes.js'
-import { SharedFileStore } from '../extensions/shared-file-store.js'
+import { knownExtensionNames, withoutExtensionSlots } from '../extensions/slots.js'
+import { YamlPrimaryStore } from '../store/yaml-primary-store.js'
 import * as fs from 'fs'
 import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
@@ -22,7 +23,7 @@ import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { isScopeWithin } from '../scope-util.js'
 import { recordSeenOnServer, seenOnServer } from '../seen-on-server.js'
 import { buildSessionManifest, verifySessionManifest, type ManifestVerification, type SessionManifest } from '../session-manifest.js'
-import type { AsyncPrimaryStore } from '../store/primary-store.js'
+import type { PrimaryStore } from '../store/primary-store.js'
 import { ReadonlyStoreError, ReadonlyStoreGuard } from '../store/readonly-store-guard.js'
 import { RemoteOnlyStoreGuard } from '../store/remote-only-store-guard.js'
 import { RemoteHttpError } from '../store/remote-store.js'
@@ -34,284 +35,82 @@ import { tidyStoreFiles } from '../store-upkeep.js'
 import { runMigrationsAsync } from '../migrations/runner.js'
 import { resolveFolderPolicy as _resolveFolderPolicy } from '../folders.js'
 
+export { SharedFileStore }
+
+/**
+ * A memory file other than the primary store: a project's `.plur/engrams.yaml`
+ * or a path the user registered. Such a file is usually committed and shared,
+ * so a memory is written to it without its extension slots (EXT-10).
+ */
+class SharedFileStore extends YamlPrimaryStore {
+  constructor(path: string, private readonly home: string) { super(path) }
+
+  override async save(engrams: Engram[], opts?: Parameters<YamlPrimaryStore['save']>[1]): Promise<void> {
+    const known = knownExtensionNames(this.home)
+    await super.save(engrams.map(e => withoutExtensionSlots(e, known)), opts)
+  }
+}
+
 export interface StoreIoMethods {
-  /**
-   * Memories held back because their record in a local store file is not
-   * valid: they stay in the file and are not read. Empty in a remote-only folder.
-   */
+  /** Invalid local store records held back from reads (empty in a remote-only folder). */
   quarantinedEngrams(): Promise<Array<{ id?: string; file: string; reason: string }>>
 
-  /**
-   * Record what a recall returned to a session, for the session manifest. Called by
-   * the surfaces that answer an agent's recall (MCP, CLI), not by `recall()` itself.
-   * Ids and a query hash only; never the query text. Best-effort: returns whether written.
-   */
+  /** Record a recall event for the session manifest (IDs and query hash only; never query text). */
   recordRecall(input: { session_id?: string; ids: readonly string[]; query: string; source?: 'recall' | 'recall_hybrid'; injection_id?: string }): boolean
 
-  /**
-   * The session memory manifest: which engrams were in this session's
-   * context, with hashes that can be checked later. Local and offline.
-   */
+  /** Build the local, offline session memory manifest with verifiable engram hashes. */
   sessionManifest(sessionId: string, opts?: { checkpoint?: SessionManifest['checkpoint'] }): Promise<SessionManifest>
 
-  /** Where session manifests are anchored. `off` unless the user turned it on. */
+  /** Where session manifests are anchored (`off` unless enabled). */
   receiptsConfig(): { store: 'off' | 'swarm'; gateway_url?: string; stamp_id?: string }
 
-  /** Re-hash every engram a manifest lists against this store. */
+  /** Re-hash every engram listed in `manifest` against this store. */
   verifyManifest(manifest: SessionManifest, opts?: { allowMissing?: boolean }): Promise<ManifestVerification>
 
-  /**
-   * Resolve the active storage tier. Order:
-   *   1. `PLUR_BACKEND` env var (yaml|sqlite|pglite|postgres)
-   *   2. config.yaml `backend` field
-   *   3. the size of the store — see `backend-selection.ts` / ADR-0005
-   *
-   * The estimate comes from `PrimaryStore.estimateCount()` — a `stat()`, not a
-   * parse. Deciding which backend to build must not cost what the wrong backend
-   * would have cost.
-   */
-  /** @internal */
-  _resolveBackend(): BackendSelection
+  /** @internal */ _resolveBackend(): BackendSelection
+  /** @internal */ _postgresUrl(): string | undefined
 
-  /** Configured Postgres DSN, env first. Never logged unredacted. */
-  /** @internal */
-  _postgresUrl(): string | undefined
-
-  /**
-   * How this instance's storage tier was chosen — tier, reason, the estimate it
-   * was made from, and (when the size estimate wanted a tier it could not have)
-   * `wanted`. Diagnostics: a deployment should never have to guess which
-   * backend it is on or why.
-   */
+  /** Return how this instance's storage tier was chosen (tier, reason, count estimate, and `wanted` if capped). */
   backendSelection(): BackendSelection
 
-  /** @internal */
-  _autoPurgeLegacyTensions(startDir: string): Promise<void>
-
-  /** Apply pending schema migrations to every local store (option `autoMigrate`). Never throws. */
-  /** @internal */
-  _migrateOnOpen(startDir: string): Promise<void>
-
-  /** Tidy the files around the local stores this instance may write. Never throws. */
-  /** @internal */
-  _openingUpkeep(startDir: string): Promise<void>
-
-  /**
-   * Load engrams from primary store + all configured stores, with mtime-based caching.
-   * Store engram IDs get namespaced: ENG-2026-0401-001 → ENG-DF-2026-0401-001.
-   * Primary engrams are returned unchanged.
-   */
-  /** @internal */
-  _loadAllEngrams(): Promise<Engram[]>
-
-  /**
-   * The corpus a WRITE dedups against. Everything, except in a remote-only
-   * folder: there the folder's read corpus plus this scope's own queued rows,
-   * so a team save is never matched to (or credited on) a personal engram.
-   */
-  /** @internal */
-  _writeDedupCorpus(scope: string): Promise<Engram[]>
-
-  /**
-   * The corpus the READ paths (recall, inject) rank. Everything, except in a
-   * remote-only folder: there it is the cached
-   * rows of the folder's team store plus installed packs, never the personal
-   * primary store or a local secondary store. Write paths keep
-   * `_loadAllEngrams` — they need the primary corpus for ids and dedup.
-   */
-  /** @internal */
+  /** @internal */ _autoPurgeLegacyTensions(startDir: string): Promise<void>
+  /** @internal */ _migrateOnOpen(startDir: string): Promise<void>
+  /** @internal */ _openingUpkeep(startDir: string): Promise<void>
+  /** @internal */ _loadAllEngrams(): Promise<Engram[]>
+  /** @internal */ _writeDedupCorpus(scope: string): Promise<Engram[]>
+  /** @internal Read corpus for recall/inject; in a remote-only folder, never includes the personal store. */
   _readCorpus(): Promise<Engram[]>
-
-  /**
-   * Non-primary rows (secondary file and url stores, packs) must all go through one
-   * implementation: ids collide across stores, and `feedback()` / `forget()` resolve by
-   * exact id, so skipping namespacing, `global` narrowing or `isScopeWithin` makes them change an
-   * unrelated engram. Kept separate from the primary load because BM25 reaches these rows without it.
-   */
-  /**
-   * Installed packs, each row under its pack id ({@link packEngramId}) on every read path,
-   * never its author's id — which could equal one of the user's own memory ids.
-   */
-  /** @internal */
+  /** @internal Installed packs keyed by pack ID ({@link packEngramId}), never the author's ID. */
   _loadInstalledPacks(): LoadedPack[]
-
-  /** @internal */
-  _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]>
-
-  /**
-   * Cached read from the store that owns `path`.
-   *
-   * Caching is the store's job (`YamlPrimaryStore` tracks mtime) — a cache is
-   * a property of the backing medium, not of the caller, and a store whose
-   * medium has no mtime (memory, Postgres) answers `loadCached()` its own way.
-   */
-  /** @internal */
-  _loadCached(path: string): Promise<Engram[]>
-
-  /**
-   * What the ambiguity guards (forget, feedback) may conclude from a store's cache
-   * without a network call:
-   * - `present`: the cache holds the id — a collision, refuse.
-   * - `absent`: ONLY for a complete load younger than the TTL (a cold-cache `append()`
-   *   seed or a stale cache proves nothing).
-   * - `unknown`: cold, empty, partial or stale — the caller probes live.
-   * Model: spec/formal/PlurSpec/R2CoreA.lean §2 (`peek_absent_sound`).
-   */
-  /** @internal */
-  _remoteCacheAnswer(store: StoreEntry, serverId: string): 'present' | 'absent' | 'unknown'
-
-  /**
-   * Does a bare id ALSO name an engram in a configured url store? (Ids are minted per store.)
-   * Runs WITHOUT the store lock so a hanging server cannot block writers; bounded by
-   * REMOTE_PROBE_TIMEOUT_MS per probe and REMOTE_GUARD_BUDGET_MS overall. Outcomes:
-   *   - `present`: ambiguous — every caller refuses.
-   *   - `auth_rejected` (401/403): the bare id can only mean the local row.
-   *   - `unreachable`: forget refuses (irreversible); feedback and pin warn and proceed.
-   */
-  /** @internal */
-  _hasUrlStore(): boolean
-
-  /** @internal */
-  _probeIdCollisions(id: string, opts?: { skipLive?: boolean }): Promise<CollisionProbe[]>
-
-  /**
-   * Local evidence that a bare id has also named a server engram (a 401/403 probe does
-   * not prove there is none): a history event routed to a remote (excluding the
-   * deferred-push record), the outbox id map, or any url store's cached rows.
-   * Returns a description of the first evidence found, or null. No network.
-   */
-  /** @internal */
-  _idSeenRemotely(id: string): string | null
-
-  /**
-   * The refusal when a store rejected the token AND this machine has met the
-   * id remotely: the bare id may name that store's engram.
-   */
-  /** @internal */
-  _rejectedTokenRefusal(p: CollisionProbe, id: string, evidence: string, verb: string, localHint: string): Error
-
-  /** Remember server ids (best effort, never throws). */
-  /** @internal */
-  _noteSeenOnServer(entries: Array<{ id: string; scope: string }>): void
-
-  /** Remember the server ids of team rows among recall/inject results. */
-  /** @internal */
-  _noteSeenRows(rows: readonly Engram[], allRemote?: boolean): void
-
-  /** A local row being rewritten into a url-backed scope it was not in. */
-  /** @internal */
-  _isScopeMoveIntoRemote(localScope: string, targetScope: string): boolean
-
-  /** {@link _idSeenRemotely} plus a fresh cache hit — the no-network twin check. */
-  /** @internal */
-  _cachedTwinEvidence(id: string): string | null
-
-  /** @internal */
-  _scopeMoveRefusal(updated: Engram, localScope: string, twin: string): Error
-
-  /** The warning for a store whose token was rejected during a collision probe. */
-  /** @internal */
-  _rejectedTokenWarning(p: CollisionProbe, id: string, acted: string): string
-
-  /**
-   * forget()'s reading of the collision probe. Retiring is
-   * irreversible, so "cannot tell" refuses; a rejected token does not, since
-   * this caller cannot retire anything in that store either.
-   */
-  /** @internal */
-  _decideForgetProbes(id: string, probes: CollisionProbe[], warnings: string[]): void
-
-  /**
-   * feedback()'s reading of the collision probe. Same as
-   * forget() except that "cannot tell" rates the local engram with a warning.
-   */
-  /** @internal */
-  _decideFeedbackProbes(id: string, probes: CollisionProbe[], warnings: string[]): void
-
-  /** @internal */
-  _loadRemoteCached(store: StoreEntry): Engram[]
-
-  /**
-   * Persist engrams to the store that owns `path`.
-   *
-   * The store invalidates its own cache on write (`PrimaryStore.save()`).
-   * `YamlPrimaryStore.loadCached()` uses mtime-based invalidation, and on some
-   * filesystems (e.g. tmpfs) mtime resolution is coarse enough that a stat()
-   * before and after a write returns the same mtime, so the cache would serve
-   * a pre-write snapshot. Invalidating on write removes the filesystem as a
-   * source of cache freshness.
-   */
-  /** @internal */
-  _writeEngrams(path: string, engrams: Engram[], opts?: { allowShrink?: boolean }): Promise<void>
-
-  /**
-   * Persist one brand-NEW engram to the primary store. `corpus` is the caller's
-   * already-loaded corpus held under `_withStoreLock`; the engram is pushed into it.
-   * `append`-capable stores get a single-row INSERT, others one `save()` of the corpus
-   * in hand — never a re-load.
-   */
-  /** @internal */
-  _appendEngram(corpus: Engram[], engram: Engram): Promise<void>
-
-  /**
-   * Persist in-place mutations: `updateMany` (an upsert, so a vanished row is re-inserted)
-   * when available, else a whole-corpus `save()` of the corpus in hand.
-   */
-  /**
-   * Read primary-store rows for `ids`, targeted only when `loadByIds` AND `updateMany` exist:
-   * `_updateEngrams` otherwise does a full replace, and a subset would delete everything else.
-   */
-  /** @internal */
-  _loadTargeted(ids: string[]): Promise<Engram[]>
-
-  /** @internal */
-  _updateEngrams(corpus: Engram[], changed: Engram[]): Promise<void>
-
-  /**
-   * Throw {@link ReadonlyStoreError} when this instance was opened with
-   * `readonly: true`. Called at the top of every public mutator, BEFORE any
-   * routing: remote-routed writes (learnRouted's server POST, outbox flush,
-   * remote feedback/forget) never touch the guarded PrimaryStore, so the
-   * store guard alone cannot stop them — this gate is what does.
-   */
-  /** @internal */
+  /** @internal */ _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]>
+  /** @internal */ _loadCached(path: string): Promise<Engram[]>
+  /** @internal */ _remoteCacheAnswer(store: StoreEntry, serverId: string): 'present' | 'absent' | 'unknown'
+  /** @internal */ _hasUrlStore(): boolean
+  /** @internal */ _probeIdCollisions(id: string, opts?: { skipLive?: boolean }): Promise<CollisionProbe[]>
+  /** @internal */ _idSeenRemotely(id: string): string | null
+  /** @internal */ _rejectedTokenRefusal(p: CollisionProbe, id: string, evidence: string, verb: string, localHint: string): Error
+  /** @internal */ _noteSeenOnServer(entries: Array<{ id: string; scope: string }>): void
+  /** @internal */ _noteSeenRows(rows: readonly Engram[], allRemote?: boolean): void
+  /** @internal */ _isScopeMoveIntoRemote(localScope: string, targetScope: string): boolean
+  /** @internal */ _cachedTwinEvidence(id: string): string | null
+  /** @internal */ _scopeMoveRefusal(updated: Engram, localScope: string, twin: string): Error
+  /** @internal */ _rejectedTokenWarning(p: CollisionProbe, id: string, acted: string): string
+  /** @internal */ _decideForgetProbes(id: string, probes: CollisionProbe[], warnings: string[]): void
+  /** @internal */ _decideFeedbackProbes(id: string, probes: CollisionProbe[], warnings: string[]): void
+  /** @internal */ _loadRemoteCached(store: StoreEntry): Engram[]
+  /** @internal */ _writeEngrams(path: string, engrams: Engram[], opts?: { allowShrink?: boolean }): Promise<void>
+  /** @internal */ _appendEngram(corpus: Engram[], engram: Engram): Promise<void>
+  /** @internal */ _loadTargeted(ids: string[]): Promise<Engram[]>
+  /** @internal */ _updateEngrams(corpus: Engram[], changed: Engram[]): Promise<void>
+  /** @internal Refuse every mutator with {@link ReadonlyStoreError} before any routing when opened read-only. */
   _assertWritable(): void
+  /** @internal */ _maybeDailyBackup(path: string): void
+  /** @internal */ _mintedTodayIds(): string[]
+  /** @internal */ _rememberMintedId(id: string): void
+  /** @internal */ _storeAt(path: string): PrimaryStore
+  /** @internal */ _idsInUse(): Promise<string[]>
 
-  /**
-   * Snapshot the primary store once per process per day, INSIDE the lock and BEFORE
-   * `fn` runs, so the copy is of the pre-write bytes and never half-written.
-   * Only the writable primary store (secondary stores are not ours to protect).
-   * Never throws: a failed snapshot warns and the write proceeds.
-   */
-  /** @internal */
-  _maybeDailyBackup(path: string): void
-
-  /**
-   * Ids this store has minted today that are no longer in the corpus.
-   *
-   * Read from the append-only history log, which — unlike the corpus — never
-   * forgets. See `mintedIdsWithPrefix` for why an incomplete answer is safe.
-   */
-  /** @internal */
-  _mintedTodayIds(): string[]
-
-  /** Record an id this process just minted, so the next allocation sees it
-   *  without re-reading history. */
-  /** @internal */
-  _rememberMintedId(id: string): void
-
-  /** @internal */
-  _storeAt(path: string): AsyncPrimaryStore
-
-  /**
-   * Ids a new local row must not take: those minted this process, plus — while
-   * bound, when the store shows only queued saves — every id the primary store
-   * holds (ids only, never content).
-   */
-  /** @internal */
-  _idsInUse(): Promise<string[]>
-
-  /** config.yaml `injection_budget` (default DEFAULT_INJECTION_BUDGET, 4,000). */
+  /** Configured `injection_budget` (default `DEFAULT_INJECTION_BUDGET`, 4,000). */
   injectionBudget(): number
 }
 
@@ -834,7 +633,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (this._mintedCache?.day === day) this._mintedCache.ids.add(id)
   },
 
-  _storeAt(path: string): AsyncPrimaryStore {
+  _storeAt(path: string): PrimaryStore {
     if (path === this.paths.engrams) return this._primaryStore
     let store = this._secondaryStores.get(path)
     if (!store) {

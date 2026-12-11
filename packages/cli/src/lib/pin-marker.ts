@@ -1,9 +1,8 @@
 import { unlinkSync } from 'fs'
 import { join } from 'path'
 import { createHash } from 'crypto'
-import { lockFile } from '@plur-ai/core'
+import { lockFile, safeSessionKey } from '@plur-ai/core'
 import { hookSessionDir, readStateFile, writeStateFile } from './session-task.js'
-import { safeSessionKey } from './session-key.js'
 import { recordHookNote } from './hook-runs.js'
 
 /**

@@ -38,9 +38,9 @@ import { join } from 'path'
 import { hostname, release } from 'os'
 import {
   plurRoot,
-  Plur, normalizeEndpointUrl, normaliseHost, redactToken, startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
+  Plur, normalizeEndpointUrl, normaliseHost, redactToken, fetchMe, personalScopeOf,
+  startDeviceSignIn, finishDeviceSignIn, openUrl, deviceName, isWslRelease,
   type FolderPolicy, type DeviceSignInStart,
-  authenticatedFetch, RemoteConfigurationError,
 } from '@plur-ai/core'
 
 export interface DesktopSettings {
@@ -78,39 +78,6 @@ export function readDesktopSettings(env: NodeJS.ProcessEnv): DesktopSettings {
   }
   const remoteOnly = (setting(env.PLUR_DESKTOP_REMOTE_ONLY) ?? '').toLowerCase() === 'true'
   return { server, key, remoteOnly, scope: setting(env.PLUR_DESKTOP_SCOPE) }
-}
-
-interface MeOk { username: string; orgId: string; scopes: string[] }
-
-/** GET /api/v1/me with the key, as `plur login` asks it (packages/cli/src/enterprise/sign-in-shared.ts). */
-async function fetchMe(origin: string, key: string, f: typeof fetch, timeoutMs: number): Promise<MeOk> {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
-  try {
-    let r: Response
-    try {
-      r = await authenticatedFetch(`${origin}/api/v1/me`, { signal: ctrl.signal, headers: { authorization: `Bearer ${key}`, accept: 'application/json' } }, f)
-    } catch (err) {
-      if (err instanceof RemoteConfigurationError) throw new DesktopSetupError(`${err.message}.`)
-      throw new DesktopSetupError(`${origin} did not answer (${(err as Error)?.name === 'AbortError' ? 'timed out' : 'network error'}).`)
-    }
-    if (r.status === 401 || r.status === 403) throw new DesktopSetupError(`${origin} did not accept the key (HTTP ${r.status}).`)
-    if (!r.ok) throw new DesktopSetupError(`${origin}/api/v1/me answered HTTP ${r.status}.`)
-    const data = await r.json().catch(() => null) as { username?: unknown; org_id?: unknown; scopes?: unknown } | null
-    if (typeof data?.username !== 'string' || !data.username || typeof data.org_id !== 'string' || !data.org_id) {
-      throw new DesktopSetupError(`${origin}/api/v1/me names no user and organisation.`)
-    }
-    const scopes = Array.isArray(data.scopes) ? data.scopes.filter((s): s is string => typeof s === 'string') : []
-    return { username: data.username, orgId: data.org_id, scopes }
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/** The personal scope `plur login` registers (personalScopeOf in the CLI). */
-function personalScopeOf(me: MeOk): string {
-  const want = `user:${me.orgId}:${me.username}`
-  return me.scopes.find(s => s.toLowerCase() === want.toLowerCase()) ?? want
 }
 
 function serverOrigin(server: string): string {
@@ -164,7 +131,9 @@ export async function prepareDesktop(env: NodeJS.ProcessEnv, opts: { fetch?: typ
       const signedIn = plur.remoteEndpointTokenGroups().some(g => normalizeEndpointUrl(g.url) === endpoint && g.token === key)
       if (!signedIn) {
         try {
-          const me = await fetchMe(origin, key, opts.fetch ?? fetch, opts.timeoutMs ?? 10_000)
+          const me = await fetchMe(origin, key, { fetch: opts.fetch, timeoutMs: opts.timeoutMs ?? 10_000 })
+          if (me.status === 'rejected') throw new DesktopSetupError(`${origin} did not accept the key (HTTP ${me.httpStatus}).`)
+          if (me.status === 'unknown') throw new DesktopSetupError(`${origin}/api/v1/me failed (${me.reason}).`)
           const personalScope = personalScopeOf(me)
           await plur.registerEnterpriseServer(origin, { token: key, personalScope, actor: 'owner' })
           notes.push(`signed in to ${origin} as ${me.username} (${personalScope}).`)

@@ -7,7 +7,7 @@ import { builtCliPath } from './helpers/built-cli.js'
 import { injectForHook, HOOK_CEILING_DEFAULT_MS } from '../src/commands/hook-inject.js'
 import { createPlur } from '../src/plur.js'
 import { exitWhenStoreIdle } from '../src/lib/store-lock-exit.js'
-import { CLAUDE_INJECT_TIMEOUT_S } from '../src/lib/claude-inject-budget.js'
+import { CLAUDE_INJECT_TIMEOUT_S } from '@plur-ai/gateway/harness'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const LATE_LOCK = join(__dirname, 'helpers', 'late-store-lock.mjs')

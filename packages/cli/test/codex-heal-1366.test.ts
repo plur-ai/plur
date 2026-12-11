@@ -9,7 +9,6 @@ import { pathToFileURL } from 'url'
 import { execFileSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
 import { readCodexEntry } from '../src/codex-config.js'
-import { readCodexPlurMcpEntry } from '../src/mcp-config.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
@@ -24,19 +23,6 @@ const SHAPES: Array<[string, string]> = [
   ['a dotted env key', `${HEAD}env.PLUR_PATH = "D:/memory"\n`],
   ['a multi-line args array', `${HEAD}args = [\n  "--profile",\n  "work",\n]\n`],
 ]
-
-describe('readCodexPlurMcpEntry: only a bare command + args table is PLUR\'s (#1366)', () => {
-  it.each(SHAPES)('returns null for %s', (_label, toml) => {
-    expect(readCodexPlurMcpEntry(toml)).toBeNull()
-  })
-
-  it('still reads the plain shim entry, with comments and blank lines', () => {
-    expect(readCodexPlurMcpEntry(`${HEAD}# written by plur init\n\nargs = [] # none\n`))
-      .toEqual({ command: 'C:\\Users\\Test User\\.plur\\bin\\plur-mcp.cmd', args: [] })
-    expect(readCodexPlurMcpEntry(`${HEAD}args = ["a", 'b']\n\n[mcp_servers.other]\nenv = { X = "1" }\n`))
-      .toEqual({ command: 'C:\\Users\\Test User\\.plur\\bin\\plur-mcp.cmd', args: ['a', 'b'] })
-  })
-})
 
 describe('plur init --codex preserves settings when repairing a shim entry (#1366, win32 stub)', { timeout: 90000 }, () => {
   let home: string

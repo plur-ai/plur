@@ -3,7 +3,7 @@ import { tmpdir } from 'os'
 import { type GlobalFlags } from '../plur.js'
 import { hookFolderOn, payloadDir } from '../lib/folder-gate.js'
 import { linkSession, plurRoot, safeSessionKey } from '@plur-ai/core'
-import { writeFileNoFollow } from '../lib/codex-hook-io.js'
+import { writeFileNoFollow } from '../lib/hook-runtime.js'
 import { readHookPayload } from '../lib/stdin.js'
 
 /**

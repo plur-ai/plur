@@ -3,7 +3,7 @@
  * share an earlier one. Pure: nothing here reads or writes a file.
  */
 import { freshDuplicateId, sameEngramContent, type IdRename } from './engrams.js'
-import { isPlainObject } from './plain-object.js'
+import { isPlainObject } from './canonical-json.js'
 import { knownAuthor } from './sync-shared.js'
 
 /** Equality on parsed YAML values, key order ignored. */

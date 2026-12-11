@@ -1,9 +1,27 @@
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
+import { deriveFlags, LLM_FLAG_SPEC, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import type { LlmFunction } from '@plur-ai/core'
 import { resolveLlmOrExit, missingLlmMessage } from '../lib/llm-bridge.js'
+
+export const FLAG_SPEC = {
+  scan: { flag: '--scan', kind: 'boolean' },
+  noPersist: { flag: '--no-persist', kind: 'boolean' },
+  scope: { flag: '--scope', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+  minConfidence: { flag: '--min-confidence', kind: 'string' },
+  maxPairs: { flag: '--max-pairs', kind: 'string' },
+  batchSize: { flag: '--batch-size', kind: 'string' },
+  temporalDiscount: { flag: '--temporal-discount', kind: 'boolean' },
+  noTemporalDiscount: { flag: '--no-temporal-discount', kind: 'boolean' },
+  status: { flag: '--status', kind: 'string' },
+  winner: { flag: '--winner', kind: 'string' },
+  ...LLM_FLAG_SPEC,
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /**
  * plur tensions — scan for contradictions, manage the tension lifecycle.
@@ -16,47 +34,30 @@ import { resolveLlmOrExit, missingLlmMessage } from '../lib/llm-bridge.js'
  *   plur tensions resolve <id> --winner ENG-...   # keep winner, retire loser
  */
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let scan = false
-  let persist = true
-  let scope: string | undefined
-  let domain: string | undefined
-  let minConfidence = 0.7
-  let maxPairs = 50
-  let batchSize = 5
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const v = parsed.values
+  const scan = v.scan
+  const persist = !v.noPersist
+  const scope = v.scope
+  const domain = v.domain
+  const minConfidence = v.minConfidence !== undefined ? parseFloat(v.minConfidence) : 0.7
+  const maxPairs = v.maxPairs !== undefined ? parseInt(v.maxPairs, 10) : 50
+  const batchSize = v.batchSize !== undefined ? parseInt(v.batchSize, 10) : 5
   // undefined → fall back to config (tensions.temporal_discount)
-  let temporalDiscount: boolean | undefined
-  let statusFilter: string | undefined
+  const temporalDiscount: boolean | undefined = v.noTemporalDiscount ? false : v.temporalDiscount ? true : undefined
+  const statusFilter = v.status
+  const winner = v.winner
+  const llmBaseUrl = v.llmBaseUrl
+  const llmApiKey = v.llmApiKey
+  const llmApiKeyEnv = v.llmApiKeyEnv
+  const llmModel = v.model
+  const llmCmd = v.llmCmd
+
   let action: 'confirm' | 'dismiss' | 'resolve' | undefined
   let tensionId: string | undefined
-  let winner: string | undefined
-  let llmBaseUrl: string | undefined
-  let llmApiKey: string | undefined
-  let llmApiKeyEnv: string | undefined
-  let llmModel: string | undefined
-  let llmCmd: string | undefined
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--scan') { scan = true; i++ }
-    else if (arg === '--no-persist') { persist = false; i++ }
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else if (arg === '--min-confidence' && i + 1 < args.length) { minConfidence = parseFloat(args[++i]); i++ }
-    else if (arg === '--max-pairs' && i + 1 < args.length) { maxPairs = parseInt(args[++i], 10); i++ }
-    else if (arg === '--batch-size' && i + 1 < args.length) { batchSize = parseInt(args[++i], 10); i++ }
-    else if (arg === '--temporal-discount') { temporalDiscount = true; i++ }
-    else if (arg === '--no-temporal-discount') { temporalDiscount = false; i++ }
-    else if (arg === '--status' && i + 1 < args.length) { statusFilter = args[++i]; i++ }
-    else if (arg === '--winner' && i + 1 < args.length) { winner = args[++i]; i++ }
-    else if (arg === '--llm-base-url' && i + 1 < args.length) { llmBaseUrl = args[++i]; i++ }
-    else if (arg === '--llm-api-key' && i + 1 < args.length) { llmApiKey = args[++i]; i++ }
-    else if (arg === '--llm-api-key-env' && i + 1 < args.length) { llmApiKeyEnv = args[++i]; i++ }
-    else if (arg === '--model' && i + 1 < args.length) { llmModel = args[++i]; i++ }
-    else if (arg === '--llm-cmd' && i + 1 < args.length) { llmCmd = args[++i]; i++ }
-    else if ((arg === 'confirm' || arg === 'dismiss' || arg === 'resolve') && !action) { action = arg; i++ }
-    else if (action && !tensionId && arg.startsWith('T-')) { tensionId = arg; i++ }
-    else { i++ }
+  for (const arg of parsed.positionals) {
+    if ((arg === 'confirm' || arg === 'dismiss' || arg === 'resolve') && !action) action = arg
+    else if (action && !tensionId && arg.startsWith('T-')) tensionId = arg
   }
 
   // List mode (no --scan, no lifecycle action) is read-only: the command only

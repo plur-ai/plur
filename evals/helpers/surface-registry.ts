@@ -122,7 +122,7 @@ export function enumerateCliCommands(): SurfaceItem[] {
 // ---------------------------------------------------------------------------
 
 /** Packages scanned for egress: every TypeScript package under packages/ (the Python packages shell out to the CLI). */
-export const EGRESS_PACKAGES = ['core', 'mcp', 'cli', 'gateway', 'claw', 'opencode', 'dsh', 'migrate', 'ui'] as const
+export const EGRESS_PACKAGES = ['core', 'mcp', 'cli', 'gateway', 'claw', 'opencode', 'dsh', 'ui'] as const
 
 /** Modules whose import is itself a way out (they open sockets or download). */
 const NETWORK_MODULES = new Set([

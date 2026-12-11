@@ -53,12 +53,12 @@ describe('classifyOutboxFailure (#1299)', () => {
     }
   })
 
-  it('classifies an old entry with no stored status from its error text', () => {
+  it('classifies an old entry with no recorded status or failure kind as retrying until the next attempt', () => {
     expect(classifyOutboxFailure({
       last_error: 'Remote store append failed: 403 Cannot write to scope group:example/eng',
-    }).state).toBe('needs_action')
-    expect(classifyOutboxFailure({ last_error: 'Remote store append failed: 401 unauthorized' }).state).toBe('needs_action')
-    expect(classifyOutboxFailure({ last_error: 'Cannot write to scope group:example/eng' }).state).toBe('needs_action')
+    }).state).toBe('retrying')
+    expect(classifyOutboxFailure({ last_error: 'Remote store append failed: 401 unauthorized' }).state).toBe('retrying')
+    expect(classifyOutboxFailure({ last_error: 'Cannot write to scope group:example/eng' }).state).toBe('retrying')
     expect(classifyOutboxFailure({ last_error: 'fetch failed' }).state).toBe('retrying')
     expect(classifyOutboxFailure({ last_error: 'request to https://store.example timed out after 30000ms' }).state).toBe('retrying')
     expect(classifyOutboxFailure({ last_error: 'Remote store append failed: 503 down' }).state).toBe('retrying')
@@ -258,5 +258,23 @@ describe('outbox needs_action end to end (#1299)', () => {
     const [entry] = await new Plur({ path: dir }).listOutbox()
     expect(entry.state).toBe('needs_action')
     expect(entry.reason).toMatch(/no writable store/i)
+  })
+
+  it('an old entry with no recorded status is retried on the next flush, which records its status', async () => {
+    const plur = new Plur({ path: dir })
+    await queue(plur, 503, 'down', 'legacy entry without status')
+    const file = join(dir, 'outbox.yaml')
+    const stripped = readFileSync(file, 'utf8')
+      .replace(/^\s*last_status:.*\n/gm, '')
+      .replace(/^\s*last_failure:.*\n/gm, '')
+    writeFileSync(file, stripped)
+
+    server.appendErrorResponse = { status: 403, body: `Cannot write to scope ${SCOPE}` }
+    const fresh = new Plur({ path: dir })
+    const r = await fresh.flushOutbox()
+    expect(r).toMatchObject({ flushed: 0, failed: 1, held: 0 })
+    const [entry] = await fresh.listOutbox()
+    expect(entry.last_status).toBe(403)
+    expect(entry.state).toBe('needs_action')
   })
 })

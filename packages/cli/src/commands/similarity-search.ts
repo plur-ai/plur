@@ -1,27 +1,23 @@
 import { serveMarkFields, serveMarkText } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  limit: { flag: '--limit', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  includeReplaced: { flag: '--include-replaced', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
 
-  let query = ''
-  let limit = 10
-  let scope: string | undefined
-  let include_replaced = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--include-replaced') { include_replaced = true; i++ }
-    // `--` ends flag parsing: the next token is the query, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!query && i + 1 < args.length) query = args[i + 1]; break }
-    else if (!query) { query = arg; i++ }
-    else { i++ }
-  }
+  const query = parsed.positionals[0] ?? ''
+  const limit = parsed.values.limit !== undefined ? parseInt(parsed.values.limit, 10) : 10
+  const scope = parsed.values.scope
+  const include_replaced = parsed.values.includeReplaced
 
   if (!query) {
     exit(1, 'Usage: plur similarity-search <query> [--limit <n>] [--scope <scope>] [--include-replaced]')

@@ -28,36 +28,16 @@ export function credentialChanged(previous: string | undefined, current: string 
   return !!previous && !!current && previous !== current
 }
 
-/**
- * Text a server sends when it refuses a write to a scope outright. Matched only
- * when no status was recorded (older entries may lack one).
- */
-const REFUSAL_TEXT = /cannot write to scope|not (?:allowed|permitted|authori[sz]ed) to write/i
-
-/**
- * Pull an HTTP status out of an error message this client wrote: `Remote
- * store append failed: 403 ...` or `HTTP 403 from ...`. Deliberately narrow:
- * a number elsewhere in a message is not a status.
- */
-export function statusFromErrorText(text: string | undefined): number | undefined {
-  if (!text) return undefined
-  const m = /\bfailed: (\d{3})\b/.exec(text) ?? /\bHTTP (\d{3})\b/.exec(text)
-  if (!m) return undefined
-  const n = Number(m[1])
-  return n >= 100 && n <= 599 ? n : undefined
+/** @deprecated Since 0.25.1, nothing in PLUR parses HTTP statuses out of error text; removed in 0.26. */
+export function statusFromErrorText(_text: string | undefined): number | undefined {
+  return undefined
 }
 
-/**
- * The kind of failure a queue entry records: its status, else the kind stored
- * for a failure without one. An entry from an older version may have neither;
- * then the status this client wrote into its message, or a refusal's text.
- */
+/** The kind of failure a queue entry records: its status, else the kind stored for a failure without one. */
 export function recordedFailureKind(entry: FailureRecord & { last_error?: string }): RemoteFailureKind | undefined {
-  const status = typeof entry.last_status === 'number' ? entry.last_status
-    : entry.last_failure === undefined ? statusFromErrorText(entry.last_error) : undefined
-  if (status !== undefined) return failureKindOfStatus(status)
+  if (typeof entry.last_status === 'number') return failureKindOfStatus(entry.last_status)
   if (typeof entry.last_failure === 'string' && entry.last_failure in FAILURE_POLICY) return entry.last_failure
-  return REFUSAL_TEXT.test(entry.last_error ?? '') ? 'forbidden' : undefined
+  return undefined
 }
 
 /**
@@ -172,8 +152,7 @@ function classifyForTerminal(input: OutboxFailureInput): OutboxVerdict {
   if (address) {
     return { state: 'needs_action', reason: input.last_error!, next_step: `correct the url of the ${scope} store in config.yaml, ${retry}` }
   }
-  const status = typeof input.last_status === 'number' ? input.last_status
-    : input.last_failure === undefined ? statusFromErrorText(input.last_error) : undefined
+  const status = typeof input.last_status === 'number' ? input.last_status : undefined
   const said = status === undefined ? '' : ` (${status})`
   const rejected = `read the error with \`plur outbox\`; move it with ${rescope}, or retire it with \`plur forget <id>\``
   if ((input.write_failures ?? 0) >= PER_WRITE_FAILURE_LIMIT) {

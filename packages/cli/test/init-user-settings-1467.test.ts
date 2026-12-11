@@ -7,9 +7,11 @@
  *
  *   - default and --global: user settings; --project: the old placement;
  *   - re-running init in a repo that holds PLUR's prompt hooks moves them to
- *     user settings, removes only PLUR's hooks from the repo file, keeps its
- *     MCP entry, and records the repo as `on` in folders.yaml, so the repo
- *     keeps working and no hook runs twice;
+ *     user settings, removes only PLUR's hooks from the repo file and keeps its
+ *     MCP entry, so no hook runs twice. The folder map is left as it is: the
+ *     old hooks are not an answer for the folder (0.25.1). A repo that keeps
+ *     its own MCP entry stays on through it, as before; one without it gets
+ *     the folder question;
  *   - a second run changes nothing; a folder the map has `off` stays off.
  *
  * Real spawned CLI, with HOME, USERPROFILE, TMPDIR and PLUR_PATH inside a
@@ -170,11 +172,11 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     execFileSync('git', ['init', '-q'], { cwd: repo, stdio: 'ignore' })
   }
 
-  it('moves the hooks to user settings, removes only PLUR\'s hooks from the repo, keeps its MCP entry, records the repo as on', () => {
+  it('moves the hooks to user settings, removes only PLUR\'s hooks from the repo, keeps its MCP entry, and leaves the folder map alone', () => {
     realRepo()
     olderInstall()
     const before = read(repoFile())
-    init()
+    const out = init()
 
     const project = read(repoFile())
     expect(plurCommands(project)).toEqual([])
@@ -192,12 +194,13 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     const cmds = plurCommands(user)
     expect(new Set(cmds).size).toBe(cmds.length)
 
-    expect(mapEntries()).toEqual([{ path: repo, plur: 'on' }])
-    expect(policy()).toMatchObject({ mode: 'on' })
-    expect(policy().scope).toBeUndefined()
+    expect(out).toContain(`This repo:        moved PLUR's hooks from ${repoFile()} to user settings`)
+    // The old hooks are not an answer for the folder: nothing is recorded.
+    expect(mapEntries()).toEqual([])
 
-    // The repo keeps working: its first prompt injects instead of asking. A
-    // folder nobody registered is asked, once.
+    // The repo keeps working through the MCP entry that stays in its file (the
+    // project marker): its first prompt injects. A folder with neither a marker
+    // nor an answer is asked, once.
     const hook = (cwd: string, sid: string) => {
       const r = runCli('node', [CLI, 'hook-inject'], {
         encoding: 'utf-8', env: { ...env, PLUR_HOOK_HYBRID: 'off' }, cwd,
@@ -206,6 +209,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
       const out = r.stdout ?? ''
       return out ? String(JSON.parse(out).hookSpecificOutput?.additionalContext ?? '') : ''
     }
+    expect(policy()).toMatchObject({ mode: 'on', source: 'mcp-config' })
     expect(hook(repo, 'repo-1467')).toContain('session started')
     const other = join(home, 'elsewhere')
     mkdirSync(other)
@@ -258,16 +262,15 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     olderInstall('scope: project:repo-hint\n')
     const plurYaml = raw(join(repo, '.plur.yaml'))
     expect(policy()).toMatchObject({ mode: 'on', reason: 'untrusted-plur-yaml', requested: { scope: 'project:repo-hint' } })
-    const out = init()
+    init()
     expect(plurCommands(read(repoFile()))).toEqual([])
     expect(hasPrompt(read(userFile()))).toBe(true)
     expect(mapEntries()).toEqual([])
     expect(policy()).toMatchObject({ mode: 'on', reason: 'untrusted-plur-yaml', requested: { scope: 'project:repo-hint' } })
     expect(raw(join(repo, '.plur.yaml'))).toBe(plurYaml)
-    expect(out).toMatch(/not recorded in the folder map: its \.plur\.yaml asks for scope project:repo-hint/)
   })
 
-  it('a trusted .plur.yaml: recorded on, and its scope still applies (#1469 review)', () => {
+  it('a trusted .plur.yaml: the hooks move, the folder map is left as it is, and its scope still applies (#1469 review)', () => {
     realRepo()
     olderInstall('scope: project:repo-hint\n')
     mkdirSync(join(home, '.plur'), { recursive: true })
@@ -276,7 +279,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     expect(policy()).toMatchObject({ mode: 'on', scope: 'project:repo-hint' })
     init()
     expect(plurCommands(read(repoFile()))).toEqual([])
-    expect(mapEntries()).toEqual([{ path: parent, trusted: true }, { path: repo, plur: 'on' }])
+    expect(mapEntries()).toEqual([{ path: parent, trusted: true }])
     expect(policy()).toMatchObject({ mode: 'on', scope: 'project:repo-hint' })
   })
 
@@ -289,10 +292,8 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     try {
       const out = init()
       expect(out).toMatch(/This repo: +FAILED \(/)
-      expect(out).toContain(repoFile())
-      // the map was written before the repo file failed, and the line says so
-      expect(out).toMatch(/the folder was already recorded as on in .*folders\.yaml/)
-      expect(mapEntries()).toEqual([{ path: repo, plur: 'on' }])
+      expect(out).toContain(`PLUR's hooks are still in ${repoFile()} as well as in user settings`)
+      expect(mapEntries()).toEqual([])
       expect(raw(repoFile())).toBe(before)
       // the steps after the migration still ran and reported
       expect(out).toMatch(/Skills: /)
@@ -304,16 +305,16 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
     }
   })
 
-  it('a malformed folders.yaml: reported as FAILED like any other failure, hooks stay in the repo (#1469 review)', () => {
+  it('a malformed folders.yaml is left byte for byte as it is; the hooks still move', () => {
     realRepo()
     olderInstall()
     mkdirSync(join(home, '.plur'), { recursive: true })
-    writeFileSync(mapFile(), 'version: 1\nfolders: [unclosed\n')
-    const before = raw(repoFile())
+    const broken = 'version: 1\nfolders: [unclosed\n'
+    writeFileSync(mapFile(), broken)
     const out = init()
-    expect(out).toMatch(/This repo: +FAILED \(could not record the folder in the folder map: /)
-    expect(out).toContain(`PLUR's hooks are still in ${repoFile()} as well as in user settings`)
-    expect(raw(repoFile())).toBe(before)
+    expect(out).toMatch(/This repo: +moved PLUR's hooks from /)
+    expect(plurCommands(read(repoFile()))).toEqual([])
+    expect(raw(mapFile())).toBe(broken)
   })
 
   for (const plat of ['posix', 'win32 stub'] as const) {
@@ -334,13 +335,12 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
       it('no .plur.yaml before: the new untrusted .plur.yaml is asked about, as in a fresh repo; hooks move', () => {
         olderInstall()
         expect(existsSync(join(repo, '.plur.yaml'))).toBe(false)
-        const out = init('--scope', 'project:newscope')
+        init('--scope', 'project:newscope')
         expect(raw(join(repo, '.plur.yaml'))).toContain('scope: project:newscope')
         expect(plurCommands(read(repoFile()))).toEqual([])
         expect(hasPrompt(read(userFile()))).toBe(true)
         expect(mapEntries()).toEqual([])
         expect(policy()).toMatchObject({ mode: 'on', reason: 'untrusted-plur-yaml', requested: { scope: 'project:newscope' } })
-        expect(out).toMatch(/not recorded in the folder map: its \.plur\.yaml asks for scope project:newscope/)
 
         // the same command in a fresh repo gives the same policy
         const fresh = join(home, 'code', 'fresh')
@@ -361,7 +361,7 @@ describe('re-running plur init in a repo that holds PLUR prompt hooks (#1467 mig
         writeFileSync(mapFile(), `version: 1\nfolders:\n  - path: ${JSON.stringify(parent)}\n    trusted: true\n`)
         init('--scope', 'project:newscope')
         expect(plurCommands(read(repoFile()))).toEqual([])
-        expect(mapEntries()).toEqual([{ path: parent, trusted: true }, { path: repo, plur: 'on' }])
+        expect(mapEntries()).toEqual([{ path: parent, trusted: true }])
         expect(policy()).toMatchObject({ mode: 'on', scope: 'project:newscope' })
       })
     })

@@ -1,31 +1,5 @@
 import { dirname } from 'node:path'
-import { projectRemoteRefusalNotice as coreRefusalNotice, trustCommand as coreTrustCommand, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
-
-/**
- * Which path this session's memory is scoped by.
- *
- * `worktree` is the right answer inside a git repo and a trap outside one:
- * opencode reports it as "/" in a plain directory, which would scope
- * every non-repo session to the filesystem root.
- */
-export function resolveScopeRoot(ctx: { directory?: string; worktree?: string }): string {
-  const wt = ctx.worktree
-  if (wt && wt !== '/' && wt.length > 1) return wt
-  if (ctx.directory) return ctx.directory
-  return process.cwd()
-}
-
-/**
- * The folder the folder-map decision is about: the
- * folder opencode is OPEN IN — `directory` — the way the CLI hooks decide on
- * the editor's working folder. Not the git worktree root: an `off` rule for
- * `/repo/private` must hold when opencode runs there, even though `/repo` is
- * the worktree and is `on`, and an undecided subfolder is asked about itself.
- */
-export function resolveFolderDir(ctx: { directory?: string; worktree?: string }): string {
-  if (ctx.directory) return ctx.directory
-  return resolveScopeRoot(ctx)
-}
+import { trustCommand as coreTrustCommand, formatServerSessionLine, type FolderPolicy, type ProjectConfig } from '@plur-ai/core'
 
 /** The subset of `Plur` this module needs — narrow so tests can stub it cheaply. */
 export interface TrustCheck {
@@ -46,11 +20,6 @@ export function trustCommand(dir: string, storageRoot?: string, platform: NodeJS
     ?? '`plur trust` for that directory, from a terminal (its path cannot be printed as a safe command)'
 }
 
-/** Core's remote-refusal line: the folder as escaped data, closing with the trust command for this store. */
-export function projectRemoteRefusalNotice(refusedFrom: string, storageRoot?: string): string {
-  return coreRefusalNotice(refusedFrom, storageRoot)
-}
-
 /** The only fields this plugin ever adopts from a `.plur.yaml`. */
 export interface EffectiveProjectScope {
   scope?: string
@@ -64,7 +33,7 @@ export interface EffectiveProjectScope {
  * have trusted the directory once (`plur trust <dir>`, `Plur.isDirectoryTrusted`).
  * Trust is checked against the directory holding the FILE (hierarchical, so trusting the
  * repo root covers it). Decides only `scope`/`domain`; remote settings go through core's
- * `resolveProjectRemoteFromConfig`, and `index.ts` passes both the SAME single read.
+ * `resolveProjectRemoteFromConfig`, and `v2.ts` passes both the SAME single read.
  */
 export function resolveTrustedScope(
   plur: TrustCheck,

@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, join, resolve, sep } from 'path'
 import { plurRoot } from './plur-home.js'
+import { walkUpToCeiling } from './fs-walk.js'
 
 /** Each root PLUR was opened on, and whether it is the owner's only: decided at the first write after each opening. */
 const roots = new Map<string, boolean | undefined>()
@@ -34,9 +35,13 @@ export function sharedOnPurpose(st: { mode: number; uid: number; gid: number }):
 
 /** Is `dir` inside a repository? One at `dir` itself (`plur sync`) or at the home folder (dotfiles) is not meant. */
 function insideRepository(dir: string): boolean {
-  const home = homedir()
-  for (let at = dirname(dir); at !== home && at !== dirname(at); at = dirname(at)) if (existsSync(join(at, '.git'))) return true
-  return false
+  const parent = dirname(dir)
+  if (parent === dir) return false
+  return walkUpToCeiling(
+    parent,
+    at => dirname(at) === at ? false : (existsSync(join(at, '.git')) ? true : undefined),
+    { ceiling: homedir(), stopAboveCeiling: false },
+  ) ?? false
 }
 
 function closeRoot(root: string): boolean {

@@ -45,4 +45,4 @@ def test_dash_query_goes_after_separator_hybrid(monkeypatch):
 def test_ordinary_query_argv_unchanged(monkeypatch):
     seen = _capture(monkeypatch)
     Plur(binary="plur").recall("deploy checklist", limit=3)
-    assert seen["cmd"][-6:] == ["recall", "--fast", "deploy checklist", "--limit", "3", "--json"]
+    assert seen["cmd"] == ["plur", "recall", "--json", "--fast", "deploy checklist", "--limit", "3"]

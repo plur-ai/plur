@@ -1,11 +1,11 @@
---- a/packages/opencode/src/scope.ts
-+++ b/packages/opencode/src/scope.ts
-@@ -167,7 +167,7 @@
- export function folderPolicy(plur: FolderPolicySource, dir: string, warn: (msg: string) => void): FolderPolicy {
-   try {
-     const policy = plur.resolveFolderPolicy(dir)
--    plur.bindFolderPolicy(dir, policy)
-+    // Regression: resolve the policy without binding it.
-     if (policy.mode === "on" && policy.git?.kind === "unknown") {
-       warn(formatServerSessionLine({ host: "", status: "ok", target: policy.git, keyExpiresAt: null }))
-     }
+--- a/packages/opencode/src/v2.ts
++++ b/packages/opencode/src/v2.ts
+@@ -54,7 +54,7 @@
+     return resolve(info.location.directory, info.subpath ?? '.')
+   }
+   const policy = (s: State) => {
+-    const decision = folderPolicy(s.plur, s.folder, warn)
++    const decision = s.plur.resolveFolderPolicy(s.folder) // Regression: resolve the policy without binding it.
+     let settings: { scope?: string; domain?: string } = {}
+     let remote: ReturnType<typeof resolveProjectRemoteFromConfig> | undefined
+     if (decision.mode === 'on') {

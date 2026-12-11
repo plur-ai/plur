@@ -7,7 +7,7 @@ import { loadFolderMap, isTrustedInMap, setFolderEntry, clearFolderTrust, remove
  * `.plur.yaml` could redirect a session's recall and writes to a scope the user never chose; remote scopes are not
  * refused, the user must just have trusted the directory once.
  * Stored under the PLUR home, never in the project, so a repo cannot trust itself. The grant is `trusted: true` in
- * `<root>/folders.yaml`; a legacy `trust.yaml` is imported once and dual-written (see folders.ts).
+ * `<root>/folders.yaml`; a legacy `trust.yaml` is imported once and cleared on revocation (see folders.ts).
  */
 
 /**

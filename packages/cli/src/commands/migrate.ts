@@ -4,6 +4,9 @@ import { join, dirname } from 'path'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { detectPlurStorage } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {} as const satisfies FlagSpec
 
 /** What happened to the local stores besides the primary one. */
 function otherStoreLines(stores: StoreMigration[]): string[] {
@@ -13,8 +16,9 @@ function otherStoreLines(stores: StoreMigration[]): string[] {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
+  const parsed = parseFlags(args, FLAG_SPEC)
   const paths = detectPlurStorage(flags.path)
-  const subcommand = args[0] || 'up'
+  const subcommand = parsed.positionals[0] || 'up'
 
   if (subcommand === 'status') {
     const version = getSchemaVersion(paths.config)
@@ -111,7 +115,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (subcommand === 'down') {
-    const targetStr = args[1]
+    const targetStr = parsed.positionals[1]
     if (!targetStr) {
       exit(1, 'Usage: plur migrate down <target-version>')
     }

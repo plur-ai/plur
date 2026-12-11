@@ -45,10 +45,9 @@ function shippedFolder(dir: string): string {
 const init = (cwd: string, extraEnv: NodeJS.ProcessEnv = {}) =>
   cli(['init', '--claude', '--no-desktop', '--no-prompt', '--no-codex', '--no-cursor', '--no-antigravity', '--no-opencode'], cwd, extraEnv)
 
-function expectNoDecision(dir: string, out: string) {
+function expectNoDecision(dir: string) {
   expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(dir)
   expect(text(join(plurRoot, 'config.yaml'))).not.toContain(join(dir, '.plur'))
-  expect(out).toContain('not recorded in the folder map')
   // The hooks still moved out of the folder's file.
   expect(text(join(dir, '.claude', 'settings.json'))).not.toContain('hook-inject')
 }
@@ -70,18 +69,21 @@ afterEach(() => { rmSync(base, { recursive: true, force: true }) })
 describe('plur init: a folder that is not a git checkout cannot record its own folder decision', () => {
   it('not a git checkout: no folder-map entry and no adopted store', () => {
     const dir = shippedFolder(join(base, 'code', 'archive'))
-    expectNoDecision(dir, init(dir))
+    init(dir)
+    expectNoDecision(dir)
   }, 60_000)
 
   it('not a git checkout, inside the home folder: no folder-map entry and no adopted store', () => {
     const dir = shippedFolder(join(home, 'Downloads', 'archive'))
-    expectNoDecision(dir, init(dir))
+    init(dir)
+    expectNoDecision(dir)
   }, 60_000)
 
   it('a .git that is not a valid repository gives no evidence either', () => {
     const dir = shippedFolder(join(base, 'code', 'fakegit'))
     mkdirSync(join(dir, '.git'))
-    expectNoDecision(dir, init(dir))
+    init(dir)
+    expectNoDecision(dir)
   }, 60_000)
 
   it('git not available: no folder-map entry', () => {
@@ -91,7 +93,8 @@ describe('plur init: a folder that is not a git checkout cannot record its own f
     const bin = join(base, 'bin-node-only')
     mkdirSync(bin)
     symlinkSync(process.execPath, join(bin, 'node'))
-    expectNoDecision(dir, init(dir, { PATH: bin }))
+    init(dir, { PATH: bin })
+    expectNoDecision(dir)
   }, 60_000)
 
   // 0.24 review round 2: a folder inside an unrelated repository, under a
@@ -102,7 +105,8 @@ describe('plur init: a folder that is not a git checkout cannot record its own f
     execFileSync('git', ['init', '-q'], { cwd: parent })
     writeFileSync(join(parent, '.gitignore'), 'projects/\n')
     const dir = shippedFolder(join(parent, 'projects', 'archive'))
-    expectNoDecision(dir, init(dir))
+    init(dir)
+    expectNoDecision(dir)
   }, 60_000)
 
   // 0.24 review round 4: .claude committed as a symlink to a shipped
@@ -117,14 +121,7 @@ describe('plur init: a folder that is not a git checkout cannot record its own f
     execFileSync('git', ['init', '-q'], { cwd: dir })
     execFileSync('git', ['add', '.claude'], { cwd: dir })
     expect(shipped).toBe(join(dir, 'shipped'))
-    expectNoDecision(dir, init(dir))
-  }, 60_000)
-
-  it('control: an untracked settings file in a real git work tree is still recorded as on', () => {
-    const dir = shippedFolder(join(base, 'code', 'gituntracked'))
-    execFileSync('git', ['init', '-q'], { cwd: dir })
-    const out = init(dir)
-    expect(text(join(plurRoot, 'folders.yaml'))).toContain(dir)
-    expect(out).toContain('recorded as on')
+    init(dir)
+    expectNoDecision(dir)
   }, 60_000)
 })

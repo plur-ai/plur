@@ -52,7 +52,6 @@ describe('hook-auto-rate run', () => {
     expect(h.enqueue).toHaveBeenCalledTimes(1)
     expect(h.worker).toHaveBeenCalledTimes(1)
     expect(h.worker.mock.calls[0].slice(0, 2)).toEqual(['claude', 's1'])
-    expect(h.worker.mock.calls[0][3]).toEqual({ waitForLockMs: 0 })
   })
 
   it('when the worker starts, nothing runs inline', async () => {
@@ -83,7 +82,7 @@ describe('hook-auto-rate run', () => {
   })
 })
 
-describe('runWorker inline (waitForLockMs 0)', () => {
+describe('runWorker never waits on a live worker lock', () => {
   let tmp: string
   let savedTmp: string | undefined
   let real: typeof import('../src/lib/auto-rate.js')
@@ -98,22 +97,42 @@ describe('runWorker inline (waitForLockMs 0)', () => {
     rmSync(tmp, { recursive: true, force: true })
   })
 
-  it('leaves at once even while a live older worker holds the lock and a .queue-ws turn is pending', async () => {
+  it('leaves at once while another live worker holds the lock', async () => {
     const dir = real.autoRateDir()
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const queueWs = join(dir, 'cursor-inl.queue-ws')
-    writeFileSync(queueWs, JSON.stringify({ reply: 'Done.', workspaceScope: null }) + '\n', { mode: 0o600 })
+    const queue = join(dir, 'cursor-inl.queue')
+    writeFileSync(queue, JSON.stringify({ reply: 'Done.', workspaceScope: null }) + '\n', { mode: 0o600 })
     const lock = join(dir, 'cursor-inl.worker')
-    writeFileSync(lock, `${process.pid}:older-worker`)
+    writeFileSync(lock, `${process.pid}:live-worker`)
     const release = setTimeout(() => { try { unlinkSync(lock) } catch { /* gone */ } }, 3000)
     const t0 = Date.now()
     try {
-      await real.runWorker('cursor', 'inl', { path: join(tmp, 'store') } as never, { waitForLockMs: 0 })
+      await real.runWorker('cursor', 'inl', { path: join(tmp, 'store') } as never)
     } finally {
       clearTimeout(release)
       try { unlinkSync(lock) } catch { /* gone */ }
     }
     expect(Date.now() - t0).toBeLessThan(1000)
-    expect(existsSync(queueWs)).toBe(true)
+    expect(existsSync(queue)).toBe(true)
   }, 20_000)
+
+  it('drains a queued turn carrying workspaceScope without widening its scope', async () => {
+    const savedCapture = process.env.PLUR_AUTO_CAPTURE
+    const savedEmbed = process.env.PLUR_DISABLE_EMBEDDINGS
+    process.env.PLUR_AUTO_CAPTURE = '1'
+    process.env.PLUR_DISABLE_EMBEDDINGS = '1'
+    const storeDir = join(tmp, 'store-ws')
+    mkdirSync(storeDir, { recursive: true })
+    writeFileSync(join(storeDir, 'config.yaml'), 'embeddings:\n  enabled: false\n')
+    try {
+      const statement = 'Pinned workspaceScope turn drains cleanly through the queue'
+      const reply = `Done.\n\n---\n🧠 I learned:\n- ${statement}\n---\n`
+      expect(real.enqueueTurn({ editor: 'cursor', sessionId: 'ws-pin', reply, cwd: tmp, workspaceScope: null })).toBe(true)
+      const out = await real.runWorker('cursor', 'ws-pin', { path: storeDir } as never)
+      expect(out.captured).toBe(1)
+    } finally {
+      if (savedCapture === undefined) delete process.env.PLUR_AUTO_CAPTURE; else process.env.PLUR_AUTO_CAPTURE = savedCapture
+      if (savedEmbed === undefined) delete process.env.PLUR_DISABLE_EMBEDDINGS; else process.env.PLUR_DISABLE_EMBEDDINGS = savedEmbed
+    }
+  }, 30_000)
 })

@@ -9,6 +9,7 @@ import { existsSync, lstatSync, realpathSync } from 'fs'
 import { dirname, join } from 'path'
 import yaml from 'js-yaml'
 import { atomicWrite } from '../atomic-write.js'
+import { walkUpToCeiling } from '../fs-walk.js'
 import { probeGit } from '../git-probe.js'
 import { withLock } from '../file-lock.js'
 import { extensionNameProblem } from './names.js'
@@ -43,13 +44,10 @@ export function approvalsPath(root: string): string {
  * would leave with it. `null`: there is a repository and git gave no answer.
  */
 function trackedByGit(file: string): boolean | null {
-  let dir = dirname(realpathSync(file))
-  while (!existsSync(join(dir, '.git'))) {
-    const up = dirname(dir)
-    if (up === dir) return false
-    dir = up
-  }
-  const r = probeGit(dirname(realpathSync(file)), ['ls-files', '--error-unmatch', '--', 'extensions-approved.yaml'], { timeout: 5000 })
+  const fileDir = dirname(realpathSync(file))
+  const gitRoot = walkUpToCeiling(fileDir, dir => existsSync(join(dir, '.git')) ? dir : undefined)
+  if (!gitRoot) return false
+  const r = probeGit(fileDir, ['ls-files', '--error-unmatch', '--', 'extensions-approved.yaml'], { timeout: 5000 })
   return r.status === 0 ? true : r.status === 1 ? false : null
 }
 

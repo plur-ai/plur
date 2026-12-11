@@ -339,5 +339,24 @@ describe('outbox flush from hooks and plur sync (#1269)', () => {
       await queue(1)
       expect(outboxMayHaveEntries(store)).toBe(true)
     })
+
+    it('detects legacy _outbox and _retireRemote markers spanning a 64 KB chunk boundary', () => {
+      const scanDir = join(root, 'chunk-scan')
+      mkdirSync(scanDir, { recursive: true })
+      const engramsFile = join(scanDir, 'engrams.yaml')
+      const chunk = 64 * 1024
+
+      // Large file without markers stays false.
+      writeFileSync(engramsFile, 'a'.repeat(chunk * 2 + 123))
+      expect(outboxMayHaveEntries(scanDir)).toBe(false)
+
+      // `_outbox` split across the 64 KB boundary (`_out` at end of chunk 1, `box` at start of chunk 2).
+      writeFileSync(engramsFile, 'x'.repeat(chunk - 4) + '_outbox' + 'y'.repeat(1024))
+      expect(outboxMayHaveEntries(scanDir)).toBe(true)
+
+      // `_retireRemote` split across the 128 KB boundary.
+      writeFileSync(engramsFile, 'x'.repeat(chunk * 2 - 6) + '_retireRemote' + 'y'.repeat(1024))
+      expect(outboxMayHaveEntries(scanDir)).toBe(true)
+    })
   })
 })

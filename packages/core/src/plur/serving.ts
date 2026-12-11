@@ -17,7 +17,7 @@ import { loadTensions } from '../tension-store.js'
 import type { InjectOptions, RecallOptions } from '../types.js'
 
 /** The options of a read that the serving rule looks at. */
-export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced' | 'requester' | 'session'> & { include_expired?: boolean }
+export type ServingOptions = Pick<RecallOptions, 'scope' | 'scopes' | 'include_replaced' | 'requester' | 'session' | 'defaultScope'> & { include_expired?: boolean }
 
 const AGENT_SCOPE = /^agent:[^:/]+/i
 const agentScope = (name: string): string => /^agent:/i.test(name) ? name : `agent:${name}`
@@ -28,44 +28,20 @@ const NOT_FOR_ASKER: ReadonlySet<RefuseReason> = new Set<RefuseReason>(['scope_n
 const LINK_HOPS = 3
 
 export interface ServingMethods {
-  /** The request the serving rule is asked with, for a read with these options. Every read starts from it. */
   /** @internal */ _serveRequest(purpose: ServePurpose, options?: ServingOptions): ServeRequest
-
-  /** For a request in `scope`: is a memory of this scope one of a store with `grant: false`, and outside the request? */
   /** @internal */ _withheldFrom(scope: string): (rowScope: string) => boolean
-
-  /** Who is asking. An agent is named by the caller, by the instance, by an `agent:` scope in the request, or by its session's scope, in that order. */
   /** @internal */ _requester(options?: ServingOptions): Requester | undefined
-
-  /** The personal scopes known to be the asker's: the named agent's, the named person's, and personal stores mounted here. */
   /** @internal */ _knownOwnScopes(requester?: Requester): string[]
 
-  /** May this memory's text be shown to whoever is asking? Looks at who may read it, not at whether it is current. */
+  /** Whether this memory's text may be shown to the requester (checks reader/scope access, not currency). */
   mayRead(engram: Engram, options?: ServingOptions): boolean
 
-  /** {@link mayRead} for many memories. */
   /** @internal */ _readable(options?: ServingOptions): (engram: Engram) => boolean
-
-  /** `_applyResidualFilters`, then `_withoutReplaced`: the rows a search may return. */
   /** @internal */ _servedRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Promise<Engram[]>
-
-  /**
-   * Leave out what a correction replaced and the side a confirmed
-   * contradiction went against, when the memory that stands in its place can
-   * be given to this asker. Looks further than `rows` for that memory.
-   */
   /** @internal */ _withoutReplaced(rows: Engram[], options?: ServingOptions): Promise<Engram[]>
-
-  /** What automatic loading needs to know besides the rows: see {@link LoadContext}. */
   /** @internal */ _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext
-
-  /** Contradictions somebody confirmed or resolved. A mere detection is a guess and hides nothing. */
   /** @internal */ _decidedTensions(): readonly TensionRecord[]
-
-  /** For each memory in a decided contradiction, the memories on the other side. */
   /** @internal */ _tensionPartners(): Map<string, string[]>
-
-  /** Which memories lose a decided contradiction, and to which, among the rows `find` knows. */
   /** @internal */ _lostContradictions(find: (id: string) => Engram | undefined, scope?: string): Map<string, string[]>
 }
 
@@ -167,7 +143,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
     const named = options?.requester
     const identity = named && (named.principal || named.roles || !named.agent) ? undefined : this._configuredIdentity()
     const asked = stated?.agent ?? this._defaultRequester?.agent
-      ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session) ?? '')?.[0]
+      ?? AGENT_SCOPE.exec(options?.scope ?? '')?.[0] ?? AGENT_SCOPE.exec(this._sessionScopes.get(options?.session, options?.defaultScope) ?? '')?.[0]
     if (!stated && !identity && !asked) return undefined
     const principal = stated?.principal ?? identity
     const ownScopes = [...(stated?.ownScopes ?? []), ...this._knownOwnScopes({ principal, ownScopes: stated?.ownScopes })]
@@ -236,7 +212,7 @@ export const servingMethods: ServingMethods & ThisType<Plur> = {
   },
 
   _loadContext(rows: readonly Engram[], options?: InjectOptions): LoadContext {
-    const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id })
+    const request = this._serveRequest('automatic', { scope: options?.scope, requester: options?.requester, session: options?.dial_session ?? options?.session_id, defaultScope: options?.defaultScope })
     const ownScopes = this._knownOwnScopes(request.requester)
     if (this._decidedTensions().length === 0) return { request, ownScopes }
     const byId = new Map(rows.map(e => [e.id, e]))

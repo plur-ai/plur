@@ -8,11 +8,8 @@
 """
 from __future__ import annotations
 
-from .chat_history import PlurChatMessageHistory
-from .middleware import PlurMiddleware
-from .retriever import PlurRetriever
-from .store import PlurStore, PlurStoreError
-from .tools import create_plur_tools
+import importlib
+from typing import Any
 
 __version__ = "0.25.0"
 __all__ = [
@@ -24,3 +21,23 @@ __all__ = [
     "create_plur_tools",
     "__version__",
 ]
+
+_LAZY_EXPORTS: dict[str, tuple[str, str]] = {
+    "PlurChatMessageHistory": (".chat_history", "PlurChatMessageHistory"),
+    "PlurMiddleware": (".middleware", "PlurMiddleware"),
+    "PlurRetriever": (".retriever", "PlurRetriever"),
+    "PlurStore": (".store", "PlurStore"),
+    "PlurStoreError": (".store", "PlurStoreError"),
+    "create_plur_tools": (".tools", "create_plur_tools"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    mod = importlib.import_module(module_name, __name__)
+    value = getattr(mod, attr_name)
+    globals()[name] = value
+    return value

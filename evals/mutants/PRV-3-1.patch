@@ -1,20 +1,20 @@
-diff --git a/packages/core/src/plur/injection.ts b/packages/core/src/plur/injection.ts
---- a/packages/core/src/plur/injection.ts
-+++ b/packages/core/src/plur/injection.ts
-@@ -16,6 +16,7 @@
- } from '../remote-recall.js'
+diff --git a/packages/core/src/injection/format.ts b/packages/core/src/injection/format.ts
+--- a/packages/core/src/injection/format.ts
++++ b/packages/core/src/injection/format.ts
+@@ -36,6 +36,7 @@
+ import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
  import type { Engram } from '../schemas/engram.js'
  import { NO_SESSION } from '../session-scopes.js'
 +import { isSharedScope } from '../scope-util.js' // MUTANT support: the helper the bug uses
- import { resolveScopeTarget } from '../store-resolver.js'
- import { normalizeEndpointUrl } from '../store/remote-store.js'
- import { withLock } from '../file-lock.js'
-@@ -301,7 +302,7 @@
-     // `ScopeRestriction`: absent = unrestricted, `[]` = nothing, else the list
-     // with no hierarchy expansion. Packs are filtered too (no exemption).
-     const permitted = options?.scopes
--    const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
-+    const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope) || !isSharedScope(e.scope)
-     // Pack engrams are carried by `packs`, NOT by this array.
-     //
-     // `_loadAllEngrams` merges installed-pack engrams into the corpus (stamped
+ import { makeStoreDir } from '../store-access.js'
+ import type { InjectionResult, InjectOptions } from '../types.js'
+ import { rrfOrder, type StoreRanking } from './pool.js'
+@@ -130,7 +131,7 @@
+   allPacks: LoadedPack[],
+   permitted: readonly string[] | undefined,
+ ): { engrams: Engram[]; packs: LoadedPack[] } {
+-  const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
++  const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope) || !isSharedScope(e.scope)
+   // A pack memory is scored once by the pack rules, never a second time under personal rules.
+   const withoutPacks = allEngrams.filter(e => packNameOf(e) === undefined)
+   const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)

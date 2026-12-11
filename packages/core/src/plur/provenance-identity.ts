@@ -1,3 +1,4 @@
+import { metadataOnly } from './folders-policy.js'
 import { appendHistory, type HistoryEvent as HistoryEventType } from '../history.js'
 import { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -8,93 +9,39 @@ import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { configFileStamp, updateConfigFile } from '../config.js'
-import type {
-    LearnContext
-} from '../types.js'
+import type { LearnContext } from '../types.js'
+import type { SourceEntry } from './types.js'
 
 export interface ProvenanceIdentityMethods {
-  /** Build the {scope, session_id, stored_at} source entry that gets appended
-   * to an engram's sources[] on every write (initial or duplicate). */
-  /**
-   * Build a provenance record for an engram, without storing it.
-   *
-   * Defaults to a portable record: one that stands on its own, names no other
-   * engram, and can be handed to someone who has none of our files.
-   */
+  /** Build a portable provenance record for an engram without storing it. */
   provenanceFor(engramId: string, options?: ProvenanceOptions): Promise<unknown | undefined>
 
-  /**
-   * Build a provenance record and store it.
-   *
-   * Returns the reference the store gave back, or undefined when the engram is
-   * unknown. Storage is pluggable: pass a store, or let it default to files
-   * under the PLUR home directory.
-   */
+  /** Build and store a provenance record (defaulting to files under PLUR home); returns its reference or undefined. */
   writeProvenance(engramId: string, options?: ProvenanceOptions & { store?: ProvenanceStore }): Promise<string | undefined>
 
-  /**
-   * Append a history event, stamped with who caused it. Every event site goes
-   * through here so new event types get an actor; a caller acting for someone else
-   * passes its own `actor`. The actor (who caused this event) is distinct from the
-   * engram's `attribution` (who asserted it); never collapse them.
-   * @returns whether the event was written (from `appendHistory`); `inject()` gates
-   *   `injection_count` on it, so never swallow it.
-   */
-  /** @internal */
+  /** @internal Append a history event stamped with its actor (distinct from engram attribution; never collapse them). */
   _appendHistory(event: HistoryEventType): boolean
 
-  /**
-   * The recorded ancestors of one engram, for extending a derivation chain: one
-   * lookup of the chain the ancestor carries, from the already-loaded list (no
-   * store read in the write path). A missing ancestor shortens the chain, never
-   * fails the write.
-   */
-  /** @internal */
+  /** @internal Look up derivation ancestors from loaded rows; missing ancestors never fail a save. */
   _ancestorsOf(loaded: Engram[], id: string): string[]
 
-  /**
-   * The identity this user configured, if any (`provenance.identity`).
-   *
-   * Returns undefined when unset, and `buildAttribution` then writes the
-   * `unidentified` marker. Never falls back to the operating system account.
-   */
-  /** @internal */
+  /** @internal Configured `provenance.identity` or undefined (never falls back to the OS account). */
   _configuredIdentity(): string | undefined
 
-  /**
-   * Who new memories will be attributed to, and whether anybody chose that.
-   *
-   * Exposed so a surface can ask before writing — the CLI prompts on `init`,
-   * and `plur identity` reports it. `stated: false` means every engram written
-   * from here is recorded as `unidentified`, which is honest but answers
-   * nobody's question about who is responsible.
-   */
+  /** Return who new memories are attributed to and whether that identity was explicitly stated. */
   identity(): { identity: string; stated: boolean }
 
-  /**
-   * Set, change, or clear who memories are attributed to.
-   *
-   * Applies to memories written from now on. Existing engrams keep whatever was
-   * recorded at the time, which is the point of recording it — rewriting them
-   * would be editing history to match a later decision.
-   */
+  /** Set, change, or clear `provenance.identity` for future writes (existing engrams are left unchanged). */
   setIdentity(identity: string | null): { identity: string; stated: boolean; warning?: string }
 
   /** @internal */
   _provenanceStore(): ProvenanceStore
 
-  /**
-   * Run fire-and-forget work only once the store has committed: inside a
-   * transaction it would inherit the connection context and fail, or act on state a
-   * rollback discards. Stores without transactions run it immediately.
-   */
   /** @internal */
   _afterStoreCommit(callback: () => void): void
 
   /** @internal */
-  _buildSourceEntry(scope: string, context?: LearnContext): {
-    scope: string; session_id: string | null; stored_at: string
-  }
+  _buildSourceEntry(scope: string, context?: LearnContext): SourceEntry
 }
 
 export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plur> = {
@@ -134,7 +81,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
     // scopes, counts, flags and enum-like values, never a statement, preview,
     // reason or message.
     if (this._activeBinding() && (event as any).data) {
-      event = { ...(event as any), data: Plur._metadataOnly((event as any).data) } as HistoryEventType
+      event = { ...(event as any), data: metadataOnly((event as any).data) } as HistoryEventType
     }
     if (!event.actor) {
       event.actor = {
@@ -205,9 +152,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
     else callback()
   },
 
-  _buildSourceEntry(scope: string, context?: LearnContext): {
-    scope: string; session_id: string | null; stored_at: string
-  } {
+  _buildSourceEntry(scope: string, context?: LearnContext): SourceEntry {
     // One emptiness rule: an empty string counts as absent, so
     // `session_id: ''` never wins over a genuine `session_episode_id`.
     const present = (v: unknown): v is string => typeof v === 'string' && v.length > 0

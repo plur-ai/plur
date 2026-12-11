@@ -44,6 +44,7 @@ import * as path from 'path'
 import { KeyedAsyncMutex } from '../async-mutex.js'
 import { logger } from '../logger.js'
 import { KernelLock } from './kernel-lock.js'
+import { PlurError } from '../errors.js'
 
 export interface AsyncLockOptions {
   /**
@@ -75,9 +76,9 @@ export interface AsyncLockOptions {
 }
 
 /** This process lost the lock it was writing under. The write was not made. */
-export class LockLostError extends Error {
+export class LockLostError extends PlurError {
   constructor(lockPath: string) {
-    super(`The lock ${lockPath} was taken over by another process while this one was stalled, so nothing was written.`)
+    super('lock_lost', `The lock ${lockPath} was taken over by another process while this one was stalled, so nothing was written.`)
     this.name = 'LockLostError'
   }
 }

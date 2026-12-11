@@ -78,7 +78,13 @@ jobs:
     # instead of quietly skipping.
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # Pinned to an explicit pgvector version AND digest (#2037). The floating
+        # `pg16` tag moved from pgvector 0.8.7 to 1.0.0 on 2026-12-08, whose new
+        # default (hnsw.iterative_scan = strict_order) turned this job red with
+        # no change on our side; versioned tags are also re-pushed, so only the
+        # digest is immutable. Dependabot does not bump service images: move
+        # this pin by hand, and keep the smoke-packaged job's pin the same.
+        image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
         env:
           POSTGRES_USER: plur_test
           POSTGRES_PASSWORD: plur_test_only
@@ -93,11 +99,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Tags, so packages/migrate/test/method-list.test.ts can read the
-          # 0.15.0 source and actually verify its sync -> async claim. Without
-          # them that test takes a no-assertion early return and passes
-          # vacuously — which is how a wrong claim about the past reached the
-          # CHANGELOG in the first place.
           fetch-depth: 0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
@@ -344,7 +345,8 @@ jobs:
       contents: read
     services:
       postgres:
-        image: pgvector/pgvector:pg16
+        # Same pin as the test job (#2037) — keep the two identical.
+        image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
         env:
           POSTGRES_USER: plur_test
           POSTGRES_PASSWORD: plur_test_only

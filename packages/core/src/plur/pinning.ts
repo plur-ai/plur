@@ -10,11 +10,7 @@ import { type PinApplyOutcome, type PinAuditProposal, auditPins as auditPinsImpl
 import { parseNamespacedId } from '../engrams.js'
 import { resolvePinningConfig, DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
 export interface PinningMethods {
-  /**
-   * Set who this instance writes for when a call names no actor: the MCP
-   * server sets `agent`, the CLI `owner`. `undefined` clears it (the pinning
-   * policy then applies to every pin).
-   */
+  /** Set the default actor when calls omit `actor` (`agent` for MCP, `owner` for CLI, `undefined` to clear). */
   setDefaultActor(actor: PinActor | undefined): void
 
   /** What `pinning.agents` decides for a pin by this caller (`owner` is always allowed). */
@@ -26,59 +22,28 @@ export interface PinningMethods {
   /** @internal */
   _remotePinRefusal(id: string, via: string): PinDeniedError
 
-  /**
-   * Engrams waiting for the owner to approve a pin (`pinning.agents:
-   * request`), oldest request first. The session-start notice prints
-   * `formatPendingPinRequestsLine(await plur.pendingPinRequests())`.
-   */
+  /** Engrams awaiting owner pin approval (`pinning.agents: request`), oldest first. */
   pendingPinRequests(): Promise<PendingPinRequest[]>
 
-  /**
-   * Approve a pending pin request: pin the engram (with the tier and
-   * priority the request asked for) and clear the request. An owner action:
-   * the actor is the one given, else this instance's default actor, and one
-   * the pin policy restricts is refused — pass `actor: 'owner'`.
-   */
+  /** Approve a pending pin request and pin the engram (owner action: restricted actors are refused). */
   approvePinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
-  /** Reject a pending pin request: clear it, leaving the engram unpinned. */
+  /** Reject a pending pin request, leaving the engram unpinned. */
   rejectPinRequest(id: string, options?: { actor?: PinActor }): Promise<Engram | null>
 
-  /**
-   * The actor reviewing a pin request: the one given, else this
-   * instance's default actor — never an assumed owner. Reviewing is an owner
-   * action, so a caller the pin policy restricts is refused.
-   */
   /** @internal */
   _pinReviewActor(id: string, verb: 'approve' | 'reject', given?: PinActor): PinActor | undefined
 
-  /**
-   * Set the injection priority of a pin (1–100, higher loads first; default
-   * 50). Refuses an engram that is not pinned.
-   */
+  /** Set a pinned engram's injection priority (1–100, higher loads first; refuses unpinned engrams). */
   setPinPriority(id: string, priority: number, options?: { actor?: PinActor }): Promise<Engram | null>
 
-  /**
-   * The pinned set against its share of the injection budget:
-   * each pin's priority and cost, and which do not fit. Computed with the
-   * injection's own selector; `budget` defaults to `injection_budget`.
-   */
+  /** Report pinned engrams' priority, token cost, and fit against the injection budget share. */
   pinFitReport(options?: { budget?: number }): Promise<PinFitReport>
 
-  /**
-   * Pin audit: ask the host model (`llm`) to sort each pin of
-   * the LOCAL store into every-task or situational and propose short forms.
-   * Changes nothing; returns the proposal.
-   */
+  /** Ask `llm` to classify local pins as every-task vs situational and propose short forms (read-only). */
   auditPins(llm: LlmFunction, options?: { model?: string; batchSize?: number; onProgress?: (done: number, total: number) => void }): Promise<PinAuditProposal>
 
-  /**
-   * Apply a reviewed pin audit proposal as ONE journalled change (undo with
-   * `undoChange(change.id)`). Unpins situational pins and sets short forms
-   * (original kept in `structured_data.original_statement`); a prohibition's
-   * short form needs `approved: true` on its item. `limit` caps the applied
-   * items (the one-item trial is `limit: 1`).
-   */
+  /** Apply a reviewed pin audit proposal as one undoable journalled change (`limit` caps applied items). */
   applyPinAudit(proposal: PinAuditProposal, options?: { limit?: number; actor?: PinActor; ownerConfirmed?: boolean }): Promise<{ change: ChangeRecord | null; outcomes: PinApplyOutcome[] }>
 }
 

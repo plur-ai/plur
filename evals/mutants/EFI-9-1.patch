@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/hook-codex-session-start.ts b/packages/cli/src/commands/hook-codex-session-start.ts
 --- a/packages/cli/src/commands/hook-codex-session-start.ts
 +++ b/packages/cli/src/commands/hook-codex-session-start.ts
-@@ -41,7 +41,7 @@
+@@ -45,7 +45,7 @@
      try {
-       const plur = createPlur(flags)
-       bindHookFolder(plur, dir, policy)
--      const legacyLines = input.source === 'compact' ? [] : cleanupLegacyProjectAtSessionStart(dir, plur.storageRoot)
-+      const legacyLines = input.source !== 'compact' ? [] : cleanupLegacyProjectAtSessionStart(dir, plur.storageRoot)
-       // Carry the project's remote settings so Enterprise team memory reaches
-       // Codex at session start. The helper applies the folder trust gate, so an
-       // untrusted project cannot redirect memory to its own server.
+       const isCompact = input.source === 'compact'
+       const { plur, projectRemote, projectConfig, legacyLines } = prepareHookPlur(flags, dir, policy, {
+-        cleanupLegacy: !isCompact,
++        cleanupLegacy: isCompact,
+       })
+       const injectOpts = {
+         budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,

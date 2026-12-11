@@ -1,12 +1,12 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -3671,7 +3671,7 @@
-           // caller would report success while engrams routed to a remote store
-           // stay queued indefinitely. A log line inside `flushOutbox` is not a
-           // report to the caller.
--          outbox_error = (err as Error).message
-+          void err // MUTANT: the failed flush is swallowed
-         }
-         // Queued writes that no retry will deliver (401/403/404/422, a
-         // write refusal, no writable store). Read AFTER the flush, so it
+diff --git a/packages/mcp/src/tools/shared-helpers.ts b/packages/mcp/src/tools/shared-helpers.ts
+--- a/packages/mcp/src/tools/shared-helpers.ts
++++ b/packages/mcp/src/tools/shared-helpers.ts
+@@ -384,7 +384,7 @@
+   } catch (err) {
+     // SURFACED, not swallowed: without this a failed flush would be
+     // indistinguishable from one with nothing to flush.
+-    error = (err as Error).message
++    void err // MUTANT: the failed flush is swallowed
+   }
+   const fields: Record<string, unknown> = {
+     ...(result && (result.flushed > 0 || result.failed > 0) ? {

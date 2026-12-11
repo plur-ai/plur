@@ -11,14 +11,9 @@ import { asksForAdvice, extractUserFacts, USER_FACT_TAG, type ConversationTurn }
 const FACTS_PER_SEARCH = 10
 
 export interface UserFactsMethods {
-  /**
-   * Save the durable facts about the user that `llm` finds in a conversation,
-   * each linked to `session_id`. Does nothing, and asks no model, unless the
-   * owner set `user_facts: true`. Scope `global` unless one is given.
-   */
+  /** Extract and save durable user facts from conversation turns when `user_facts: true` is enabled. */
   learnUserFacts(turns: readonly ConversationTurn[], options: { llm: LlmFunction; session_id: string; scope?: string }): Promise<Engram[]>
 
-  /** A question that asks for advice rarely shares words with what the user once said about themselves, so those facts are searched apart and fused in. */
   /** @internal */ _withUserFacts(query: string, found: Engram[], options: RecallOptions | undefined, limit: number, deadlineAt: number): Promise<Engram[]>
 }
 
@@ -42,7 +37,7 @@ export const userFactsMethods: UserFactsMethods & ThisType<Plur> = {
     if (!(options?.user_facts ?? this.config.user_facts === true) || this._remoteOnly || !asksForAdvice(query)) return found
     const search = async (): Promise<Engram[]> => {
       const facts = (await this._filterEngrams({ ...options, domain: undefined })).filter(e => e.tags?.includes(USER_FACT_TAG))
-      const near = await embeddingSearch(facts, query, FACTS_PER_SEARCH, this.paths.root)
+      const near = await embeddingSearch(facts, query, FACTS_PER_SEARCH, this.paths.root, { disabled: this._embeddingsDisabled })
       const ranked = near.length > 0 ? near : searchEngrams(facts, query, FACTS_PER_SEARCH)
       // Without a meaning model nothing may match; then the newest facts stand in.
       return ranked.length > 0 ? ranked : facts.slice(-FACTS_PER_SEARCH).reverse()

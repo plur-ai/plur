@@ -1,12 +1,12 @@
-diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
---- a/packages/core/src/plur/forget-rescope.ts
-+++ b/packages/core/src/plur/forget-rescope.ts
-@@ -1047,7 +1047,7 @@
-       const settle = (step: RescopeStep): RescopeStep => {
-         let refused: RescopeResult | undefined
-         return {
--          id, sent: true,
-+          id: serverId, sent: true,
-           change: async row => {
-             if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
-             // Another process finished the same move.
+diff --git a/packages/core/src/rescope/move.ts b/packages/core/src/rescope/move.ts
+--- a/packages/core/src/rescope/move.ts
++++ b/packages/core/src/rescope/move.ts
+@@ -398,7 +398,7 @@
+   const action = 'remote_push' as const
+   let refused: RescopeResult | undefined
+   return {
+-    id, sent: true,
++    id: serverId, sent: true,
+     change: async row => {
+       if (row.status !== 'retired' && !withdrawn(row)) return await step.change(row)
+       if (internalMetaOf(row)?._rescoped?.to_scope === target) return false

@@ -9,9 +9,6 @@ anchors:
     rule: Recall still returns results when the rerank stage fails.
     tests:
       - packages/core/test/hybrid-rerank.test.ts::falls back to original order if the reranker throws
-  packages/core/src/index.ts#(module):
-    kind: note
-    why: Export comments that point to where directory trust, remote-only refusals and atomic file writes are defined.
   packages/core/src/index.ts#BINDING_CAPTURED:
     kind: guarantee
     rule: >-
@@ -22,12 +19,6 @@ anchors:
         packages/core/test/remote-only-binding-capture.test.ts::a rebind mid-call does not change what a remote-only
         call sees
       - packages/core/test/remote-only-binding-capture.test.ts::each public prototype method carries the capture wrapper
-  packages/core/src/index.ts#Plur:
-    kind: note
-    why: Explains when the sqlite index is built by default and when it needs an explicit setting.
-  packages/core/src/index.ts#Plur._basePrimaryStore:
-    kind: note
-    why: Tells maintainers to reach primary engram state through the store rather than the raw file helpers.
   packages/core/src/index.ts#Plur._clientRuntime:
     kind: guarantee
     rule: >-
@@ -39,61 +30,6 @@ anchors:
       - >-
         packages/core/test/client-runtime-binding.test.ts::a write after a rebind to a remote-only folder goes to the
         team store only
-  packages/core/src/index.ts#Plur._heldBy:
-    kind: note
-    why: Explains why the holding server is tracked beside the row instead of on it.
-  packages/core/src/index.ts#Plur._llmFailures:
-    kind: note
-    why: Explains why LLM failures are kept as a time window rather than a counter.
-  packages/core/src/index.ts#Plur._meIdentities:
-    kind: guarantee
-    rule: >-
-      An unscoped write is not routed into a personal server scope unless the token's latest identity lookup succeeded;
-      never fetched, offline or rejected all count as unknown.
-    lean:
-      - PlurSpec/ScopeInject.lean:autoRoute_me_only
-    tests:
-      - >-
-        packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched) → refused, fails
-        closed, nothing POSTed
-      - packages/core/test/formal-apply-core-me-only.test.ts::/me unreachable → still refused
-  packages/core/src/index.ts#Plur._metadataOnly:
-    kind: guarantee
-    rule: In a remote-only folder, history keeps only metadata; free text in an event is never recorded.
-    none: no test checks which history fields are dropped in a remote-only folder
-  packages/core/src/index.ts#Plur._queueRetireRemote:
-    kind: guarantee
-    rule: >-
-      A queued remote retire only ever deletes the server copy, never re-sends it, and queuing it twice for the same
-      server id changes nothing.
-    tests:
-      - >-
-        packages/core/test/formal-apply-core-retire-remote.test.ts::flush path: forget during the flush POST queues a
-        retire; the next flush DELETEs it once and never re-POSTs
-  packages/core/src/index.ts#Plur._remoteDelivered:
-    kind: note
-    why: Describes an in-memory record of server-confirmed writes; it states no rule of its own.
-  packages/core/src/index.ts#Plur._remoteOnlyContext:
-    kind: guarantee
-    rule: In a remote-only folder, a write to a scope two servers claim is refused with nothing written.
-    tests:
-      - >-
-        packages/core/test/formal-remote-only-gate.test.ts::a team scope two servers claim is refused with
-        ScopeConflictError; nothing is written
-  packages/core/src/index.ts#Plur._remoteStores:
-    kind: guarantee
-    rule: Peeking at a remote store's cache never triggers a network load; it returns nothing until the cache is warmed.
-    none: no test checks that the cache peek makes no request
-  packages/core/src/index.ts#Plur._rerankerEvalAdvisoryDone:
-    kind: guarantee
-    rule: A harmful reranker self-evaluation is logged once as advice and never turns the reranker off.
-    tests:
-      - >-
-        packages/core/test/reranker-eval.test.ts::logs the harmful advisory ONCE when the env-configured reranker
-        engages — and keeps reranking
-  packages/core/src/index.ts#Plur._secondaryStores:
-    kind: note
-    why: States that file-backed secondary stores use YAML; an implementation fact, not a rule.
   packages/core/src/index.ts#Plur.close:
     kind: guarantee
     rule: Closing an instance stops it recording a shared store's id renames but leaves the store itself open for its owner.
@@ -101,9 +37,6 @@ anchors:
       - >-
         packages/core/test/formal-r2-apply-persist-nothing-hidden.test.ts::several Plur instances on one adapter all
         record the rename; a closed one stops
-  packages/core/src/index.ts#Plur.resolveAutoDiscover:
-    kind: note
-    why: Explains why an environment variable can turn constructor-time discovery off.
   packages/core/src/index.ts#renameSink:
     kind: guarantee
     rule: >-
@@ -335,12 +268,12 @@ anchors:
     tests:
       - packages/core/test/injection-signal.test.ts::a statement first negated, then carried out, gets no verdict
       - packages/core/test/injection-signal.test.ts::every occurrence rejected is still negative
-  packages/core/src/instruction-history.ts#SHIPPED_PLUR_SECTIONS:
+  packages/core/src/instruction-history.ts#(module):
     kind: guarantee
     rule: An installer replaces only instruction text PLUR shipped; text a user wrote is never touched.
     tests:
       - packages/cli/test/init-memory-footer.test.ts::a user-edited AGENTS.md section is kept as it was
-  packages/core/src/instruction-section.ts#InstructionSectionOptions:
+  packages/core/src/instruction-section.ts#(module):
     kind: guarantee
     rule: Instruction text PLUR did not write is never removed from a user's file.
     tests:
@@ -497,7 +430,7 @@ anchors:
         write: not superseded, the new one is a draft, review opened
     promises:
       - LRN-9
-  packages/core/src/learn-async.ts#top:
+  packages/core/src/learn-async.ts#rankNearDuplicates:
     kind: guarantee
     rule: Similarity is only reported; however close a candidate is, it never stops a save.
     tests:
@@ -615,9 +548,6 @@ anchors:
       - >-
         packages/core/test/outbox-needs-action.test.ts::an explicit flush (force) retries it; only retry bookkeeping
         changes
-  packages/core/src/outbox-health.ts#REFUSAL_TEXT:
-    kind: note
-    why: Describes the text a server sends when it refuses a write; an assumption about the server.
   packages/core/src/outbox-order.ts#orderBySupersedes:
     kind: guarantee
     rule: >-
@@ -771,13 +701,13 @@ anchors:
     tests:
       - packages/core/test/config-owner-only.test.ts::icacls and whoami run by full path from
       - packages/core/test/config-owner-only.test.ts::a planted icacls.exe in the working folder is never run
-  packages/core/src/packs.ts#InstallOptions:
+  packages/core/src/packs/install.ts#InstallOptions:
     kind: guarantee
     rule: A pack carrying a secret or a declared private memory is always refused; no install option overrides that.
     tests:
       - packages/core/test/pack-lifecycle-conformance.test.ts::allowInjection does not reach a secret
       - packages/core/test/pack-lifecycle-conformance.test.ts::no install option reaches past it
-  packages/core/src/packs.ts#PackInfo:
+  packages/core/src/packs/list.ts#PackInfo:
     kind: guarantee
     rule: >-
       A pack whose integrity cannot be checked (no registry row, or an ambiguous legacy row) is reported as unverified,
@@ -789,22 +719,7 @@ anchors:
       - >-
         packages/core/test/registry-config-integrity-805.test.ts::does not report an unverifiable pack as if it were
         fine
-  packages/core/src/packs.ts#PackProvenanceView:
-    kind: guarantee
-    rule: >-
-      A pack's provenance is never presented as verified; unreadable records and records about memories the pack does
-      not ship are counted and reported, and a licence source outside the known set is never shown as a typed fact.
-    tests:
-      - >-
-        packages/core/test/pack-provenance-preview.test.ts::never claims anything was verified, because nothing is
-        signed
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
-        counted, not opened
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
-        typed view
-  packages/core/src/packs.ts#RESERVED_PACK_ENTRY:
+  packages/core/src/packs/collision.ts#RESERVED_PACK_ENTRY:
     kind: guarantee
     rule: >-
       PLUR's own entries in the packs directory (registry.yaml and its siblings) are never treated as a pack, and only a
@@ -819,14 +734,14 @@ anchors:
   packages/core/src/packs.ts#UninstallResult:
     kind: note
     why: "Explains why the result type is the literal true: uninstall throws when the pack is absent."
-  packages/core/src/packs.ts#_installPackDir:
+  packages/core/src/packs/install.ts#_installPackDir:
     kind: guarantee
     rule: A pack name that would escape the packs folder is refused before any directory is touched.
     tests:
       - packages/core/test/packs.test.ts::refuses to install from a source whose basename escapes the packs dir
     promises:
       - PCK-3
-  packages/core/src/packs.ts#copyPlainFile:
+  packages/core/src/packs/install.ts#copyPlainFile:
     kind: guarantee
     rule: >-
       A symbolic link in a pack never reaches the store; the copy itself refuses links even if the earlier check was
@@ -835,14 +750,14 @@ anchors:
       - >-
         packages/core/test/pack-file-scan.test.ts::is refused when a link is absolute, and the target never reaches the
         store
-  packages/core/src/packs.ts#declaredCount:
+  packages/core/src/packs/install.ts#declaredCount:
     kind: guarantee
     rule: The preview warns about every memory that declares itself private before install refuses the pack.
     tests:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::the preview says so before the gate does, and marks the
         finding as declared
-  packages/core/src/packs.ts#declaredPrivate:
+  packages/core/src/packs/install.ts#declaredPrivateIds:
     kind: guarantee
     rule: >-
       A pack that ships a memory explicitly marked private is refused; one that merely omits visibility installs as
@@ -852,23 +767,26 @@ anchors:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::an engram that omits visibility installs as private here,
         and is reported rather than refused
-  packages/core/src/packs.ts#displaced:
+      - >-
+        packages/core/test/pack-hardening-wave2a.test.ts::refuses install when a duplicate-ID engram renamed by
+        resolveDuplicateIds declares visibility: private
+  packages/core/src/packs/install.ts#displaced:
     kind: guarantee
     rule: >-
       Replacing an installed pack never shows readers a partly copied pack, and a failed swap puts the previous version
       back.
     none: no test interrupts the swap or observes the directory during it
-  packages/core/src/packs.ts#engramsPath:
+  packages/core/src/packs/list.ts#engramsPath:
     kind: guarantee
     rule: One pack with a corrupt memory file does not stop the other packs being listed.
     tests:
       - packages/core/test/corruption-matrix.test.ts::lists the healthy pack when a sibling pack
-  packages/core/src/packs.ts#integrityOk:
+  packages/core/src/packs/list.ts#integrityOk:
     kind: guarantee
     rule: A pack recorded under the older integrity format still verifies as it did.
     tests:
       - packages/core/test/pack-integrity-v2.test.ts::legacy rows verify under v1 before migration
-  packages/core/src/packs.ts#isUnreadableProvenanceRecord:
+  packages/core/src/packs/install.ts#isUnreadableProvenanceRecord:
     kind: guarantee
     rule: >-
       A file the scan could not read blocks install with no override, except an unreadable provenance record, which is
@@ -880,70 +798,38 @@ anchors:
       - >-
         packages/core/test/pack-lifecycle-conformance.test.ts::an oversize file that is NOT a provenance record still
         refuses
-  packages/core/src/packs.ts#listPacks.integrity_status:
+  packages/core/src/packs/list.ts#listPacks.integrity_status:
     kind: guarantee
     rule: A pack whose manifest cannot be loaded is still listed, as unverified with its error.
     tests:
       - packages/core/test/corruption-matrix.test.ts::lists the healthy pack when a sibling pack
-  packages/core/src/packs.ts#nHasNever:
+  packages/core/src/packs/install.ts#nHasNever:
     kind: note
     why: Describes the wording heuristic used to spot opposite-polarity conflicts.
-  packages/core/src/packs.ts#pinnedCount:
+  packages/core/src/packs/install.ts#pinnedCount:
     kind: note
     why: Explains why the preview flags pinned memories.
-  packages/core/src/packs.ts#preview:
+  packages/core/src/packs/install.ts#preview:
     kind: guarantee
     rule: The security scan always runs before a pack is copied and cannot be turned off.
     tests:
       - packages/core/test/packs.test.ts::install blocks packs containing secrets
-  packages/core/src/packs.ts#privateIssues:
+  packages/core/src/packs/install.ts#privateIssues:
     kind: note
-    why: Explains why a declared private memory makes the install refuse; the rule is anchored at declaredPrivate.
-  packages/core/src/packs.ts#readJson:
-    kind: note
-    why: Explains that links are refused earlier, at the pack boundary.
-  packages/core/src/packs.ts#readPackProvenance:
-    kind: guarantee
-    rule: One bad provenance record does not stop the others being read.
-    tests:
-      - packages/core/test/pack-provenance-preview.test.ts::survives a pack whose provenance files are corrupt or forged
-  packages/core/src/packs.ts#refuseSymlinks:
-    kind: guarantee
-    rule: A pack containing a symbolic link is refused before anything reads it, and the refusal names the link.
-    tests:
-      - >-
-        packages/core/test/pack-file-scan.test.ts::is refused when SKILL.md is a link to a deep file carrying a key and
-        an injection
-      - packages/core/test/pack-file-scan.test.ts::names the links, so they can be fixed
-  packages/core/src/packs.ts#scanPackFiles:
-    kind: guarantee
-    rule: Any pack file the scan could not read is reported and blocks the install; nothing is skipped silently.
-    tests:
-      - packages/core/test/pack-file-scan.test.ts::flags a file too large to scan, and install refuses it
-  packages/core/src/packs.ts#shipped:
-    kind: guarantee
-    rule: A provenance record about a memory the pack does not ship is counted by name and never opened.
-    tests:
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a record about an engram the pack does not ship is
-        counted, not opened
-  packages/core/src/packs.ts#source:
-    kind: guarantee
-    rule: A licence source outside the known set is never passed through as a typed value.
-    tests:
-      - >-
-        packages/core/test/pack-lifecycle-conformance.test.ts::a licence source outside the closed set never reaches the
-        typed view
-  packages/core/src/packs.ts#sourceName:
+    why: Explains why a declared private memory makes the install refuse; the rule is anchored at declaredPrivateIds.
+  packages/core/src/packs/install.ts#sourceName:
     kind: guarantee
     rule: Two different packs downloaded into same-named folders never share an install directory.
     tests:
       - >-
         packages/core/test/pack-install-dir-collision.test.ts::a second, different pack from a same-named folder does
         not replace the first
+      - >-
+        packages/core/test/pack-hardening-wave2a.test.ts::picks destination dir inside the packs lock so concurrent
+        same-basename installs do not clobber each other
     promises:
       - PCK-3
-  packages/core/src/packs.ts#staleCollisionCopies:
+  packages/core/src/packs/collision.ts#staleCollisionCopies:
     kind: guarantee
     rule: Cleaning up after a collision always keeps different packs and installs the user deliberately made side by side.
     tests:
@@ -951,7 +837,7 @@ anchors:
         packages/core/test/pack-legacy-id-and-stale-copy.test.ts::keeps two installations of one pack the user made from
         differently named sources
       - packages/core/test/pack-legacy-id-and-stale-copy.test.ts::keeps genuinely different packs apart
-  packages/core/src/packs.ts#superseded:
+  packages/core/src/packs/install.ts#superseded:
     kind: guarantee
     rule: >-
       An obsolete pack copy is moved aside before it is deleted, so a reader never loads a half-deleted pack, and a
@@ -971,13 +857,6 @@ anchors:
         one of them is uninstalled
     promises:
       - PCK-3
-  packages/core/src/packs.ts#walkPack:
-    kind: guarantee
-    rule: >-
-      Walking a pack never follows links, and a pack too large to walk is reported rather than partly scanned in
-      silence.
-    tests:
-      - packages/core/test/pack-file-scan.test.ts::is refused when a directory is a link
   packages/core/src/pglite-embeddings-export.ts#PgliteEmbeddingsExportReport:
     kind: guarantee
     rule: A row that cannot be processed is skipped and counted; it never aborts the export.
@@ -991,6 +870,21 @@ anchors:
   packages/core/src/pglite-embeddings-export.ts#toNumberArray:
     kind: note
     why: Explains why the bytes are copied before being viewed as floats.
+  packages/core/src/provenance-licenses.ts#LICENCE_POLICY:
+    kind: guarantee
+    rule: An unrecognised licence yields a policy that grants nothing, never a permissive default and never no policy.
+    tests:
+      - >-
+        packages/core/test/provenance.test.ts::grants nothing for a licence it does not recognise, rather than staying
+        silent
+  packages/core/src/provenance-licenses.ts#licencePolicy:
+    kind: guarantee
+    rule: The licence policy of a memory not cleared to leave never reads as permission to pass it on.
+    tests:
+      - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
+  packages/core/src/public-exports.ts#(module):
+    kind: note
+    why: Export comments that point to where directory trust, remote-only refusals and atomic file writes are defined.
   packages/core/src/session-files.ts#SESSION_FILE:
     kind: guarantee
     rule: Session end and the weekly sweep delete only files with a name the hooks use.
@@ -1068,9 +962,16 @@ anchors:
     kind: guarantee
     rule: An explicitly empty remote_scopes list is kept as empty rather than treated as absent.
     none: no test parses an empty remote_scopes list
-  packages/core/src/project-config.ts#tail:
+  packages/core/src/fs-walk.ts#tail:
     kind: note
     why: Explains how a path that does not exist yet is canonicalised.
+  packages/core/src/fs-walk.ts#walkUpToCeiling:
+    kind: guarantee
+    rule: Upward directory walks always terminate via visited-set cycle guard, root stop, ceiling stop, optional .git stop, and optional maxDepth.
+    tests:
+      - packages/core/test/fs-walk.test.ts::walks upward to ceiling (excluding ceiling by default) and stops before ancestors of ceiling
+      - packages/core/test/fs-walk.test.ts::enforces maxDepth and returns early when visitor returns non-undefined (including null)
+      - packages/core/test/fs-walk.test.ts::stops after visiting a .git root when stopAtGitRoot is true
   packages/core/src/project-config.ts#walkForConfig:
     kind: guarantee
     rule: The config walk stops at the repository boundary and never escapes the current project.
@@ -1154,13 +1055,6 @@ anchors:
     tests:
       - packages/core/test/provenance-pack.test.ts::refuses to let a domain claim a core prefix
       - packages/core/test/provenance-pack.test.ts::refuses to let a domain redefine a core term
-  packages/core/src/provenance.ts#LICENCE_POLICY:
-    kind: guarantee
-    rule: An unrecognised licence yields a policy that grants nothing, never a permissive default and never no policy.
-    tests:
-      - >-
-        packages/core/test/provenance.test.ts::grants nothing for a licence it does not recognise, rather than staying
-        silent
   packages/core/src/provenance.ts#ProvenanceOptions:
     kind: guarantee
     rule: Not knowing whether a scope is backed by a server can only make the record more restrictive.
@@ -1170,7 +1064,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::a remote-backed personal scope may leave; an unbacked one
         is withheld
-  packages/core/src/provenance.ts#ProvenanceSummary:
+  packages/core/src/provenance-summary.ts#ProvenanceSummary:
     kind: guarantee
     rule: "The summary's permission fields are plain data that fail closed: an unknown licence answers no, never null."
     tests:
@@ -1218,7 +1112,7 @@ anchors:
       An event is attributed to whoever caused it, so a memory retired by one person is not attributed to the person who
       stated it.
     none: no test checks attribution of an event whose actor differs from the asserter
-  packages/core/src/provenance.ts#fields.may_leave_this_machine:
+  packages/core/src/provenance-summary.ts#fields.may_leave_this_machine:
     kind: guarantee
     rule: When a record does not answer whether a memory may leave this machine, the summary answers no.
     lean:
@@ -1231,7 +1125,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::a record with no scope, no visibility and no share answer
         does not report it may leave
-  packages/core/src/provenance.ts#fields.may_reuse_commercially:
+  packages/core/src/provenance-summary.ts#fields.may_reuse_commercially:
     kind: guarantee
     rule: When nothing establishes that commercial reuse is allowed, the summary answers no.
     tests:
@@ -1253,12 +1147,7 @@ anchors:
       - >-
         packages/core/test/formal-r2-corea-provenance.test.ts::withholds personal-family scopes (user:*, agent:*) that
         no remote store backs
-  packages/core/src/provenance.ts#licencePolicy:
-    kind: guarantee
-    rule: The licence policy of a memory not cleared to leave never reads as permission to pass it on.
-    tests:
-      - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
-  packages/core/src/provenance.ts#recordedSource:
+  packages/core/src/provenance-summary.ts#recordedSource:
     kind: guarantee
     rule: >-
       A record that does not say where its licence came from is treated as not chosen, so the permission answers fail
@@ -1271,7 +1160,7 @@ anchors:
     kind: guarantee
     rule: A tool given alone is never recorded as the runtime or typed as an AI agent.
     none: no test checks how a tool without a runtime is recorded
-  packages/core/src/provenance.ts#summariseProvenance:
+  packages/core/src/provenance-summary.ts#summariseProvenance:
     kind: guarantee
     rule: >-
       Reuse permissions fail closed when the licence is unrecognised or nobody chose it, and a licence never answers
@@ -1281,15 +1170,11 @@ anchors:
         packages/core/test/provenance.test.ts::fails closed on the schema default, as it already did on an unknown
         licence
       - packages/core/test/provenance.test.ts::does not let the licence read as permission to share a private memory
-  packages/core/src/provenance.ts#summariseProvenance.complete:
+  packages/core/src/provenance-summary.ts#summariseProvenance.complete:
     kind: guarantee
     rule: A memory that was retired or replaced is never reported as complete.
     tests:
       - packages/core/test/provenance-supersession.test.ts::never reports a replaced memory as complete
-  packages/core/src/query-expansion.ts#parseVariants:
-    kind: guarantee
-    rule: Query expansion always searches with the original query as well as any variants.
-    none: no test checks that the original query is kept among the variants
   packages/core/src/receipt-io.ts#events:
     kind: guarantee
     rule: Even for a windowed receipt the whole history is read, so the all-time earliest retrieval is reported.
@@ -1393,7 +1278,7 @@ anchors:
       - >-
         packages/core/test/recall-deadline-1586-audit.test.ts::after CLIENT_SLOW_STREAK_LIMIT in a row, further ones
         count as host timeouts and open the breaker
-  packages/core/src/remote-recall.ts#CLIENT_SLOW_STREAK_LIMIT:
+  packages/core/src/remote-health.ts#CLIENT_SLOW_STREAK_LIMIT:
     kind: guarantee
     rule: >-
       After a fixed number of slow-client timeouts in a row, further ones count against the server, and any answer from
@@ -1403,7 +1288,7 @@ anchors:
         packages/core/test/recall-deadline-1586-audit.test.ts::after CLIENT_SLOW_STREAK_LIMIT in a row, further ones
         count as host timeouts and open the breaker
       - packages/core/test/recall-deadline-1586-audit.test.ts::an answer from the host resets the streak
-  packages/core/src/remote-recall.ts#HOOK_HEADER_REPEAT_MS:
+  packages/core/src/remote-health.ts#HOOK_HEADER_REPEAT_MS:
     kind: guarantee
     rule: The same server state is printed into a prompt header again at most once per repeat window.
     tests:
@@ -1425,14 +1310,14 @@ anchors:
       - >-
         packages/core/test/remote-recall.test.ts::honors the absolute credit ceiling — a starved process still
         terminates
-  packages/core/src/remote-recall.ts#PRINT_FIELDS:
+  packages/core/src/remote-health.ts#PRINT_FIELDS:
     kind: guarantee
     rule: A recall never overwrites the record of which degradation header was last printed.
     tests:
       - packages/core/test/remote-recall.test.ts::a remoteRecall persist does not erase a concurrent hook-header claim
     lean:
       - PlurSpec/RemoteHealth.lean:skip_never_written
-  packages/core/src/remote-recall.ts#PROBE_CLEARABLE_STATES:
+  packages/core/src/remote-health.ts#PROBE_CLEARABLE_STATES:
     kind: guarantee
     rule: >-
       A successful identity probe clears only network failures, never an unsupported, rate-limited or authorization
@@ -1440,7 +1325,7 @@ anchors:
     tests:
       - packages/core/test/remote-recall.test.ts::a successful /me probe clears a cached network-class failure
       - packages/core/test/remote-recall.test.ts::a successful probe does NOT clear an endpoint-support failure
-  packages/core/src/remote-recall.ts#RATE_LIMIT_MAX_COOLDOWN_MS:
+  packages/core/src/remote-health.ts#RATE_LIMIT_MAX_COOLDOWN_MS:
     kind: guarantee
     rule: A server's Retry-After is honoured for at most one hour.
     lean:
@@ -1463,10 +1348,10 @@ anchors:
       - >-
         packages/core/test/remote-recall-query-redaction.test.ts::reports a withheld query in the remote report, with
         the categories and not the text
-  packages/core/src/remote-recall.ts#RemoteStoreStatusEntry:
+  packages/core/src/remote-health.ts#RemoteStoreStatusEntry:
     kind: note
     why: Instructs renderers not to present an old observation as the server's current state.
-  packages/core/src/remote-recall.ts#TokenHealth:
+  packages/core/src/remote-health.ts#TokenHealth:
     kind: guarantee
     rule: >-
       Each token's health is tracked on its own, so one token's events never reset or rate-limit another, and the token
@@ -1485,12 +1370,12 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::one token's 403s and 429 leave another token's record
         untouched
-  packages/core/src/remote-recall.ts#UNSUPPORTED_TTL_MS:
+  packages/core/src/remote-health.ts#UNSUPPORTED_TTL_MS:
     kind: guarantee
     rule: A 404 marks a server unsupported for a bounded time, not for the life of the process.
     tests:
       - packages/core/test/remote-recall.test.ts::404 → unsupported for a TTL, not process lifetime
-  packages/core/src/remote-recall.ts#cancelOverall:
+  packages/core/src/remote-recall-dial.ts#cancelOverall:
     kind: note
     why: Explains why the request timer accounts for event-loop starvation.
   packages/core/src/remote-recall.ts#claim:
@@ -1498,7 +1383,7 @@ anchors:
     rule: When a server recovers, the printed marker is reset so the next degradation prints again.
     tests:
       - packages/core/test/remote-recall.test.ts::recovery to ok resets the marker so a recurrence prints again
-  packages/core/src/remote-recall.ts#claimHalfOpenTrial:
+  packages/core/src/remote-health.ts#claimHalfOpenTrial:
     kind: guarantee
     rule: Only one process dials a server's trial request after a cooldown, and if the lock cannot be taken none does.
     tests:
@@ -1521,7 +1406,7 @@ anchors:
         packages/core/test/remote-recall.test.ts::prints on first sight, suppresses the same state, prints again on
         state change
       - packages/core/test/remote-recall.test.ts::skipped_cooldown and unsupported never print
-  packages/core/src/remote-recall.ts#dialHost:
+  packages/core/src/remote-recall-dial.ts#dialRemoteHost:
     kind: guarantee
     rule: A single 403 is never read as a revoked token; it takes two in a row.
     tests:
@@ -1533,14 +1418,14 @@ anchors:
     rule: Cooldown and unsupported states never print a line into a prompt header.
     tests:
       - packages/core/test/remote-recall.test.ts::skipped_cooldown and unsupported never print
-  packages/core/src/remote-recall.ts#isHostInCooldown:
+  packages/core/src/remote-health.ts#isHostInCooldown:
     kind: guarantee
     rule: Unreadable server health state never blocks a write.
     tests:
       - >-
         packages/core/test/outbox-circuit-breaker.test.ts::never throws on unreadable health state — it is an
         optimisation, not a gate
-  packages/core/src/remote-recall.ts#persistHostChanges:
+  packages/core/src/remote-health.ts#persistHostChanges:
     kind: guarantee
     rule: >-
       Saving server health writes only the fields this call changed, against the current file under the lock, so
@@ -1557,12 +1442,12 @@ anchors:
     rule: A plain healthy answer never prints a header; a healthy answer that narrowed scopes prints once like a state.
     tests:
       - packages/core/test/remote-recall.test.ts::ok with dropped_scopes prints the scope-narrowing line once
-  packages/core/src/remote-recall.ts#processHostRows:
+  packages/core/src/remote-recall-dial.ts#processHostRows:
     kind: guarantee
     rule: A server row without tags cannot make scoring throw.
     tests:
       - packages/core/test/formal-remote-health-breaker.test.ts::a server row without tags is given an empty tag list
-  packages/core/src/remote-recall.ts#readApplyWrite:
+  packages/core/src/remote-health.ts#readApplyWrite:
     kind: guarantee
     rule: A server's health record time never moves backwards.
     lean:
@@ -1571,7 +1456,7 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::a record time never moves backwards when an older
         observation is saved
-  packages/core/src/remote-recall.ts#recordWriteOutcome:
+  packages/core/src/remote-health.ts#recordWriteOutcome:
     kind: guarantee
     rule: Write failures open the same per-server breaker that recall uses, and a write success clears it.
     tests:
@@ -1613,26 +1498,26 @@ anchors:
       - >-
         packages/core/test/formal-r2-coreb-ingestion.test.ts::is idempotent on an id that already carries the store
         prefix
-  packages/core/src/remote-recall.ts#tokenHealthKey:
+  packages/core/src/remote-health.ts#tokenHealthKey:
     kind: guarantee
     rule: The health file never holds a credential; tokens are stored only as a truncated hash.
     tests:
       - packages/core/test/formal-r2-coreb-health.test.ts::never persists a token in the health file
-  packages/core/src/remote-recall.ts#update:
+  packages/core/src/remote-health.ts#update:
     kind: guarantee
     rule: A write outcome is applied to the server's current health entry under the lock, never to an earlier snapshot.
     tests:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::a write outcome is applied to the entry as it is now,
         not an earlier read
-  packages/core/src/remote-recall.ts#withRemoteHealthLock:
+  packages/core/src/remote-health.ts#withRemoteHealthLock:
     kind: guarantee
     rule: If the health-file lock cannot be taken, the work runs unlocked rather than failing recall or dropping a header.
     tests:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::with the health-file lock held, recall still answers
         and the header is still claimed
-  packages/core/src/remote-recall.ts#writeRemoteHealth:
+  packages/core/src/remote-health.ts#writeRemoteHealth:
     kind: guarantee
     rule: Health state is written atomically under a unique temporary name, and a failed write never breaks recall.
     tests:
@@ -1703,6 +1588,14 @@ anchors:
   packages/core/src/device-name.ts#SERVER_REFUSED:
     kind: note
     why: "Mirrors the server's own device-name rule; a fact about the server."
+  packages/core/src/device-sign-in.ts#fetchErrorCode:
+    kind: guarantee
+    rule: "A failed request is described by its system error code only, never by the error message, which could quote server text."
+    none: "no test checks that the message is left out"
+  packages/core/src/device-sign-in.ts#fetchMe:
+    kind: guarantee
+    rule: "Asking the server who a key belongs to never throws, and the reason it gives never contains the key."
+    none: "no test calls the /me check with a failing server and inspects the reason"
   packages/core/src/device-sign-in.ts#normaliseHost:
     kind: guarantee
     rule: "An enterprise host over plain http is refused unless it is a loopback address."
@@ -1711,11 +1604,6 @@ anchors:
     kind: guarantee
     rule: "Reading a response body as JSON never throws; anything that is not an object gives undefined."
     none: "no test covers a malformed response body here"
-  packages/core/src/open-url.ts#urlOpener:
-    kind: guarantee
-    rule: On Windows a URL is opened with rundll32, never cmd /c start, so it is not split at &.
-    tests:
-      - packages/cli/test/windows-codex-1604-audit.test.ts::uses rundll32 url.dll,FileProtocolHandler on Windows
   packages/core/src/device-sign-in.ts#startDeviceSignIn:
     kind: guarantee
     rule: >-

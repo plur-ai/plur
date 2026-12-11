@@ -3,8 +3,8 @@
 importers, capsule integrity, embedding cache
 
 Models of `packages/core/src/{telemetry-counters.ts, telemetry-flush.ts,
-intent/rewrite.ts, search-orchestrator.ts, hybrid-search.ts, query-expansion.ts,
-importers/engine.ts, capsule.ts, embeddings.ts}`.
+intent/rewrite.ts, hybrid-search.ts, importers/engine.ts, capsule.ts, embeddings.ts}`.
+(§3 modelled search-orchestrator.ts and query-expansion.ts, removed in 0.25.1.)
 Findings, verdicts and replays: `spec/formal/findings/r2-retrieval.md`.
 
 Checked against the pre-merge audit fixes (commit c0ddc498, 2026-09-27): telemetry-counters.ts
@@ -243,85 +243,14 @@ theorem new_keeps_cjk :
 
 end Rewrite
 
-/-! ## 3. recallAuto strategy label and expandedSearch limit (core-retrieval#9)
+/-! ## 3. (removed) recallAuto strategy label and expandedSearch limit (core-retrieval#9)
 
-`recallAuto` (search-orchestrator.ts), branch for branch. Search outcomes are inputs:
-`hyb = none` is a thrown hybrid search; `some (n, m)` returned `n` results in mode `m`.
-`bm25Ok` / `hybOk` are the "≥ 3 results and top BM25 score ≥ 0.3" tests; `llm` is
-`none` (no LLM), `some true` (expansion succeeded) or `some false` (it threw). -/
-namespace Labels
-
-inductive Mode | hybrid | degraded | bm25Only
-  deriving DecidableEq, Repr
-
-inductive Strat | bm25 | hybrid | expanded
-  deriving DecidableEq, Repr
-
-/-- Pre-fix: every non-throwing hybrid run is labelled `hybrid`. -/
-def labelOld (_ : Mode) : Strat := .hybrid
-/-- Fixed `runHybrid`: only a run whose embedding leg ran is `hybrid`. -/
-def labelNew : Mode → Strat
-  | .hybrid => .hybrid
-  | _ => .bm25
-
-def recallAuto (label : Mode → Strat) (empty keyword bm25Ok hybOk : Bool)
-    (hyb : Option (Nat × Mode)) (llm : Option Bool) : Strat :=
-  if empty then .bm25
-  else if keyword then
-    if bm25Ok then .bm25
-    else match hyb with
-      | some (n, m) => if n ≥ 3 then label m else
-          (match llm with | some true => .expanded | _ => .bm25)
-      | none => (match llm with | some true => .expanded | _ => .bm25)
-  else match hyb with
-    | none => .bm25
-    | some (n, m) =>
-      if hybOk then label m
-      else match llm with
-        | some true => .expanded
-        | _ => if n > 0 then label m else .bm25
-
-/-- **Fixed code:** `strategy_used = 'hybrid'` only when a hybrid search ran with its
-embedding leg — for every input. -/
-theorem hybrid_label_truthful (empty keyword bm25Ok hybOk : Bool) (hyb : Option (Nat × Mode))
-    (llm : Option Bool) (h : recallAuto labelNew empty keyword bm25Ok hybOk hyb llm = .hybrid) :
-    ∃ n, hyb = some (n, .hybrid) := by
-  rcases hyb with _ | ⟨n, m⟩
-  · cases empty <;> cases keyword <;> cases bm25Ok <;>
-      rcases llm with _ | _ | _ <;> simp [recallAuto] at h
-  · refine ⟨n, ?_⟩
-    cases m
-    · rfl
-    all_goals (exfalso; cases empty <;> cases keyword <;> cases bm25Ok <;> cases hybOk <;>
-      rcases llm with _ | _ | _ <;> simp [recallAuto, labelNew] at h <;> split at h <;> simp_all)
-
-/-- Non-vacuity: a real hybrid run is still labelled `hybrid`. -/
-theorem hybrid_label_reachable :
-    recallAuto labelNew false false false true (some (5, .hybrid)) none = .hybrid := rfl
-
-/-- Replayed: pre-fix, a run whose embedder failed is labelled `hybrid`. -/
-theorem old_degraded_is_hybrid :
-    recallAuto labelOld false false false true (some (5, .degraded)) none = .hybrid := rfl
-
-/-- `expandedSearch`'s return. `agg` = aggregation query. -/
-def expandedOld (agg : Bool) (limit : Nat) (merged : List α) : List α :=
-  merged.take (if agg then max limit 50 else limit)
-def expandedNew (limit : Nat) (merged : List α) : List α := merged.take limit
-
-/-- **Fixed code:** the returned list is capped at the caller's limit (#770 contract),
-for every merged list. -/
-theorem expanded_capped (limit : Nat) (merged : List α) : (expandedNew limit merged).length ≤ limit := by
-  simp [expandedNew]; omega
-
-/-- Non-vacuity: with enough candidates, exactly `limit` come back. -/
-theorem expanded_full (limit : Nat) (merged : List α) (h : limit ≤ merged.length) :
-    (expandedNew limit merged).length = limit := by simp [expandedNew]; omega
-
-/-- Replayed: pre-fix, an aggregation query with `limit = 5` over 80 candidates
-returned 50. -/
-theorem old_expanded_leaks : (expandedOld true 5 (List.range 80)).length = 50 := by decide
-
-end Labels
+This section modelled `recallAuto` (search-orchestrator.ts) and `expandedSearch`
+(query-expansion.ts). Both were removed from the product in 0.25.1, and the section went with
+them on 2026-12-10: a theorem about code that no longer exists is removed
+(`spec/guarantees/promises.yaml`). The finding and its replay stay in
+`spec/formal/findings/r2-retrieval.md` as history.
+-/
 
 /-! ## 4. Importer dry run predicts the real run (core-retrieval#10)
 

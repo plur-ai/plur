@@ -1,13 +1,13 @@
 diff --git a/packages/core/src/plur/learn.ts b/packages/core/src/plur/learn.ts
 --- a/packages/core/src/plur/learn.ts
 +++ b/packages/core/src/plur/learn.ts
-@@ -260,8 +260,7 @@
-         for (const t of wanted) {
-           const p = primaryRows.find(e => e.id === t)
-           if (p) {
--            if (p.commitment === 'locked') lockedSeen = true
--            else keep.push(t)
-+            keep.push(t) // MUTANT: no re-check under the store lock
-             continue
-           }
-           const seen = allEngrams.find(e => e.id === t) as (Engram & { _storeScope?: string; _pack?: string }) | undefined
+@@ -93,8 +93,7 @@
+   for (const t of wanted) {
+     const p = primaryRows.find(e => e.id === t)
+     if (p) {
+-      if (p.commitment === 'locked') lockedSeen = true
+-      else keep.push(t)
++      keep.push(t) // MUTANT: no re-check under the store lock
+       continue
+     }
+     const seen = allEngrams.find(e => e.id === t)

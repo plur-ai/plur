@@ -8,6 +8,9 @@
 import type { GlobalFlags } from '../plur.js'
 import { PostgresAdapter, detectPlurStorage, loadConfig } from '@plur-ai/core'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {} as const satisfies FlagSpec
 
 function usage(): never {
   exit(1, [
@@ -20,7 +23,8 @@ function usage(): never {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  if (args.includes('--help') || args.includes('-h')) usage()
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.includes('--help') || parsed.unknown.includes('-h')) usage()
 
   // Resolve exactly as the engine does (index.ts `_postgresUrl`): environment
   // first, then config.yaml, so a store configured only in config.yaml is found.

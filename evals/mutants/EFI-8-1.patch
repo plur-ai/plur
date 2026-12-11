@@ -1,7 +1,7 @@
-diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
---- a/packages/mcp/src/tools.ts
-+++ b/packages/mcp/src/tools.ts
-@@ -1110,7 +1110,7 @@
+diff --git a/packages/mcp/src/tools/session-state.ts b/packages/mcp/src/tools/session-state.ts
+--- a/packages/mcp/src/tools/session-state.ts
++++ b/packages/mcp/src/tools/session-state.ts
+@@ -267,7 +267,7 @@
    // A default the caller chose for this session is a destination too, while it holds.
    const chose = record !== undefined && (record.scope_adjusted === true
      || (record.default_scope_source === 'caller' && ws !== null && record.workspace_key === ws.key && record.workspace_scope === ws.scope))
@@ -9,4 +9,4 @@ diff --git a/packages/mcp/src/tools.ts b/packages/mcp/src/tools.ts
 +  if (!read && args.scope === null && !explicitDestinations && !chose && ws?.roots) throw new RootsDisagreeError(ws.roots)
    if (session !== NO_SESSION) {
      const own = plur.getSessionScope({ session })
-     if (record?.scope_adjusted) return session
+     if (record?.scope_adjusted) return { session }

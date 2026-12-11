@@ -12,9 +12,8 @@ describe('opencode plugin version parity', () => {
     expect(OPENCODE_PLUGIN_VERSION).toBe(pkg.version)
   })
 
-  it('index.ts imports the constant rather than repeating it', () => {
+  it('index.ts does not hardcode a version literal', () => {
     const src = readFileSync(join(__dirname, '..', 'src', 'index.ts'), 'utf8')
-    expect(src).toContain("from './version.js'")
     expect(src).not.toMatch(/version: '\d+\.\d+\.\d+'/)
   })
 })

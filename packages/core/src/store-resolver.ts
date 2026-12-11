@@ -2,6 +2,7 @@ import type { StoreEntry } from './schemas/config.js'
 import { personalStoreEntry } from './scope-target.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 import { scopeOrg } from './remote-recall.js'
+import { PlurError } from './errors.js'
 
 /**
  * Where a write to a scope goes. ONE answer, read by write routing,
@@ -23,11 +24,12 @@ export type ScopeTarget =
  * saved, and by the explicit-scope id lookups (forget, feedback, setPinned)
  * before any server is asked: `outcome` says what did not happen.
  */
-export class ScopeConflictError extends Error {
+export class ScopeConflictError extends PlurError {
   readonly scope: string
   readonly servers: string[]
   constructor(scope: string, servers: string[], outcome = 'nothing was saved') {
     super(
+      'scope_conflict',
       `Scope "${scope}" is claimed by two servers (${servers.join(', ')}); ${outcome}. ` +
       'Remove it from one of them in config.yaml.',
     )

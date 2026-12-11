@@ -1,9 +1,9 @@
 diff --git a/packages/core/src/plur/forget-rescope.ts b/packages/core/src/plur/forget-rescope.ts
 --- a/packages/core/src/plur/forget-rescope.ts
 +++ b/packages/core/src/plur/forget-rescope.ts
-@@ -362,7 +362,7 @@
-       }
-     }
+@@ -296,7 +296,7 @@
+       decide: probes => this._decideForgetProbes(id, probes, warnings),
+     })
      const logForget = (before: number, after: number, more: Record<string, unknown> = {}) => this._appendHistory({
 -      event: after === 0 ? 'engram_retired' : 'engram_decremented',
 +      event: 'engram_decremented', // MUTANT: a forget is never recorded as a retirement

@@ -14,6 +14,16 @@ import { askPinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { importStore } from '../lib/command-access.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  from: { flag: '--from', kind: 'string' },
+  file: { flag: '--file', kind: 'string' },
+  store: { flag: '--store', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  mapping: { flag: '--mapping', kind: 'string' },
+  dryRun: { flag: '--dry-run', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 async function usage(): Promise<string> {
   const implemented = (await listImportSources()).filter(s => s.implemented).map(s => s.name).join('|')
@@ -30,23 +40,9 @@ async function usage(): Promise<string> {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  let from: string | undefined
-  let file: string | undefined
-  let scope: string | undefined
-  let mappingPath: string | undefined
-  let dryRun = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--from' && i + 1 < args.length) { from = args[++i]; i++ }
-    else if (arg === '--file' && i + 1 < args.length) { file = args[++i]; i++ }
-    else if (arg === '--store' && i + 1 < args.length) { i += 2 } // read by importStore
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--mapping' && i + 1 < args.length) { mappingPath = args[++i]; i++ }
-    else if (arg === '--dry-run') { dryRun = true; i++ }
-    else { i++ }
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  const { from, file, scope, mapping: mappingPath, dryRun } = parsed.values
 
   if (!from || !file) {
     const hint = from && flags.path ? 'Name the input file with --file; --path is the PLUR store.\n\n' : ''

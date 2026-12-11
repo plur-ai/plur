@@ -10,9 +10,9 @@
  * serialisation.
  */
 import type { Engram } from '../schemas/engram.js'
-import type { AsyncPrimaryStore, PrimaryStoreKind } from './primary-store.js'
+import type { PrimaryStore, PrimaryStoreKind } from './primary-store.js'
 
-export class MemoryPrimaryStore implements AsyncPrimaryStore {
+export class MemoryPrimaryStore implements PrimaryStore {
   readonly kind: PrimaryStoreKind = 'memory'
   readonly location: string | null = null
   private engrams: Engram[] = []

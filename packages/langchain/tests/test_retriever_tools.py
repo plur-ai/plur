@@ -53,6 +53,11 @@ def test_feedback_works_with_a_cli_that_has_no_injection_ids(tools, stub):
     assert stub.read()["feedback"] == [["ENG-1", "negative", None]]
 
 
+def test_feedback_without_injection_id(tools, stub):
+    tools["plur_feedback"].invoke({"engram_id": "ENG-1", "signal": "negative"})
+    assert stub.read()["feedback"] == [["ENG-1", "negative", None]]
+
+
 def test_feedback_refuses_what_is_not_an_id(tools, stub):
     for args in ({"engram_id": "--batch"}, {"engram_id": "ENG-1", "injection_id": "--batch"}):
         assert "not a" in tools["plur_feedback"].invoke({"signal": "positive", **args})

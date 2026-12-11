@@ -14,28 +14,28 @@ import { tmpdir } from 'os'
 import { pathToFileURL } from 'url'
 import { execFileSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
-import { readCodexPlurMcpEntry } from '../src/mcp-config.js'
+import { readCodexEntry } from '../src/codex-config.js'
 import { isolatedHomeEnv } from './helpers/isolated-env.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const WIN32_PRELOAD = pathToFileURL(join(__dirname, 'helpers', 'win32-platform.mjs')).href
 const OLD_CMD = 'C:\\Users\\Test User\\.plur\\bin\\plur-mcp.cmd'
 
-describe('readCodexPlurMcpEntry', () => {
+describe('readCodexEntry', () => {
   it('reads a basic-string command with escaped backslashes', () => {
     const toml = `model = "o3"\n\n[mcp_servers.plur]\ncommand = "C:\\\\Users\\\\Test User\\\\.plur\\\\bin\\\\plur-mcp.cmd"\n\n[mcp_servers.other]\ncommand = "x"\n`
-    expect(readCodexPlurMcpEntry(toml)).toEqual({ command: OLD_CMD, args: [] })
+    expect(readCodexEntry(toml)).toEqual({ command: OLD_CMD, args: [] })
   })
 
   it('reads a literal-string command and an args array', () => {
     const toml = `[mcp_servers.plur]\ncommand = 'C:\\Program Files\\nodejs\\node.exe'\nargs = ['C:\\x\\index.js']\n`
-    expect(readCodexPlurMcpEntry(toml)).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\x\\index.js'] })
+    expect(readCodexEntry(toml)).toEqual({ command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\x\\index.js'] })
   })
 
   it('ignores other servers, commented tables and a missing table', () => {
-    expect(readCodexPlurMcpEntry('[mcp_servers.plurality]\ncommand = "a"\n')).toBeNull()
-    expect(readCodexPlurMcpEntry('# [mcp_servers.plur]\n# command = "a"\n')).toBeNull()
-    expect(readCodexPlurMcpEntry('')).toBeNull()
+    expect(readCodexEntry('[mcp_servers.plurality]\ncommand = "a"\n')).toBeNull()
+    expect(readCodexEntry('# [mcp_servers.plur]\n# command = "a"\n')).toBeNull()
+    expect(readCodexEntry('')).toBeNull()
   })
 })
 
@@ -93,7 +93,7 @@ describe('#1267 review follow-ups (spawned CLI, win32 stub, home with a space)',
     const calls = existsSync(log) ? readFileSync(log, 'utf-8') : ''
     expect(calls).not.toContain('mcp remove')
     expect(calls).not.toContain('mcp add')
-    const entry = readCodexPlurMcpEntry(readFileSync(join(home, '.codex', 'config.toml'), 'utf8'))!
+    const entry = readCodexEntry(readFileSync(join(home, '.codex', 'config.toml'), 'utf8'))!
     expect(entry.command).toBe(process.execPath)
     expect(entry.args[0]).toMatch(/index\.js$/)
     expect(entry.command).not.toContain('.cmd')

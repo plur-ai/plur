@@ -3,6 +3,7 @@ import { extensionFields } from '../lib/extension-output.js'
 import { hintsOption, takeHint } from '../lib/hints.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
 import { parseReaders, scopeArg } from '@plur-ai/core'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -10,7 +11,30 @@ import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../o
  * Flags this command accepts. Anything else is refused rather than silently
  * dropped.
  */
-export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '--rationale', '--tags', '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors', '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by', '--body', '--kind', '--outcome', '--hint']
+export const FLAG_SPEC = {
+  scope: { flag: '--scope', kind: 'string' },
+  type: { flag: '--type', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+  source: { flag: '--source', kind: 'string' },
+  rationale: { flag: '--rationale', kind: 'string' },
+  tags: { flag: '--tags', kind: 'string' },
+  visibility: { flag: '--visibility', kind: 'string' },
+  readers: { flag: '--readers', kind: 'string' },
+  abstract: { flag: '--abstract', kind: 'string' },
+  derivedFrom: { flag: '--derived-from', kind: 'string' },
+  knowledgeAnchors: { flag: '--knowledge-anchors', kind: 'string' },
+  dualCoding: { flag: '--dual-coding', kind: 'string' },
+  supersedes: { flag: '--supersedes', kind: 'string' },
+  license: { flag: '--license', kind: 'string' },
+  claimClass: { flag: '--claim-class', kind: 'string' },
+  assertedBy: { flag: '--asserted-by', kind: 'string' },
+  body: { flag: '--body', kind: 'string' },
+  kind: { flag: '--kind', kind: 'string' },
+  outcome: { flag: '--outcome', kind: 'string' },
+  hint: { flag: '--hint', kind: 'strings' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /**
  * How long `plur learn` waits for a team server before saving to the outbox,
@@ -18,153 +42,66 @@ export const FLAGS_WITH_VALUES = ['--scope', '--type', '--domain', '--source', '
  */
 export const REMOTE_WRITE_TIMEOUT_MS = 5_000
 
-export const FLAGS = [
-  '--scope', '--type', '--domain', '--source', '--rationale', '--tags',
-  '--visibility', '--readers', '--abstract', '--derived-from', '--knowledge-anchors',
-  '--dual-coding', '--supersedes', '--license', '--claim-class', '--asserted-by',
-  '--body', '--kind', '--outcome', '--hint',
-]
-
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  const v = parsed.values
 
   const hints: Record<string, unknown> = {}
-  let statement = ''
+  for (const h of v.hint) takeHint(h, hints)
+  let statement = parsed.positionals[0] ?? ''
   // No hardcoded scope: when --scope is absent the scope key is OMITTED
   // from the LearnContext entirely so it flows through the unscoped-routing logic
   // (_guardSensitiveScope → _resolveUnscopedScope → auto-route or unscoped_default,
   // default global). Passing scope:'global' here would bypass that.
-  let scope: string | undefined = undefined
-  let scopeProvided = false
-  let type: 'behavioral' | 'terminological' | 'procedural' | 'architectural' = 'behavioral'
-  let domain: string | undefined
-  let source: string | undefined
-  // Hermes writes through this CLI and sends these fields (bridge.py learn() →
-  // --tags/--rationale/--visibility/--knowledge-anchors/--dual-coding/
-  // --abstract/--derived-from). They are forwarded in the LearnContext so the
-  // CLI surface matches the MCP/Plur-class field set.
-  let rationale: string | undefined
-  let tags: string[] | undefined
-  let visibility: 'private' | 'public' | 'template' | undefined
-  let readers: string | undefined
-  let abstract: string | undefined
-  let derivedFrom: string | undefined
-  let knowledgeAnchors: Array<{ path: string; relevance?: string; snippet?: string }> | undefined
-  let dualCoding: { example?: string; analogy?: string } | undefined
-  // Engram IDs this statement intentionally replaces (comma-separated).
-  let supersedes: string[] | undefined
-  // Provenance: who is answerable for the engram, whether a person stated it
-  // or a model worked it out, and which licence governs reuse.
-  let license: string | undefined
-  let claimClass: 'observed' | 'documented' | 'structural' | 'asserted' | 'inferred' | 'revised' | undefined
-  let assertedBy: string | undefined
-  // The structured form — body (when / do / why / pitfalls / anchors),
-  // kind and a stated outcome. Validated in core.
-  let body: string | undefined
-  let kind: string | undefined
-  let outcome: string | undefined
+  const scope = v.scope
+  const scopeProvided = v.scope !== undefined
+  const domain = v.domain
+  const source = v.source
+  const rationale = v.rationale
+  const tags = v.tags !== undefined ? v.tags.split(',').map(t => t.trim()).filter(Boolean) : undefined
+  const readers = v.readers
+  const abstract = v.abstract
+  const derivedFrom = v.derivedFrom
+  const supersedes = v.supersedes !== undefined ? v.supersedes.split(',').map(t => t.trim()).filter(Boolean) : undefined
+  const body = v.body
+  const outcome = v.outcome
 
-  /** Reject `--license --claim-class observed`, where the value is the next flag. */
-  const value = (flag: string, raw: string | undefined): string => {
-    if (raw === undefined || /^--[A-Za-z]/.test(raw)) {
-      exit(1, `${flag} needs a value, but the next argument was ${raw ?? '(nothing)'}.`)
-    }
-    return raw
-  }
-
-  // Parse a value as JSON, exiting 1 with a clear message on malformed input
-  // (a bad --dual-coding/--knowledge-anchors fails loudly rather than dropping
-  // the field).
   const parseJsonFlag = <T>(flag: string, raw: string): T => {
     try {
       return JSON.parse(raw) as T
     } catch {
       exit(1, `Error: ${flag} expects valid JSON, got: ${raw}`)
-      throw new Error('unreachable') // exit() terminates; satisfies the type
+      throw new Error('unreachable')
     }
   }
+  const oneOf = <T extends string>(flag: string, raw: string | undefined, allowed: readonly T[]): T | undefined => {
+    if (raw === undefined) return undefined
+    if (!(allowed as readonly string[]).includes(raw)) exit(1, `Unknown ${flag} "${raw}". One of: ${allowed.join(', ')}.`)
+    return raw as T
+  }
 
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; scopeProvided = true; i++ }
-    else if (arg === '--type' && i + 1 < args.length) {
-      const v = args[++i]
-      const allowed = ['behavioral', 'terminological', 'procedural', 'architectural']
-      if (!allowed.includes(v)) {
-        exit(1, `Unknown --type "${v}". One of: ${allowed.join(', ')}.`)
-      }
-      type = v as typeof type; i++
-    }
-    else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
-    else if (arg === '--source' && i + 1 < args.length) { source = args[++i]; i++ }
-    else if (arg === '--rationale' && i + 1 < args.length) { rationale = args[++i]; i++ }
-    else if (arg === '--tags' && i + 1 < args.length) {
-      tags = args[++i].split(',').map(t => t.trim()).filter(Boolean); i++
-    }
-    else if (arg === '--visibility' && i + 1 < args.length) {
-      const v = args[++i]
-      // Validate before writing: an unknown value would fail schema validation
-      // on every later read, quarantining the engram (invisible to list and
-      // recall) after a success message.
-      const allowed = ['private', 'public', 'template']
-      if (!allowed.includes(v)) {
-        exit(1, `Unknown --visibility "${v}". One of: ${allowed.join(', ')}.`)
-      }
-      visibility = v as typeof visibility; i++
-    }
-    else if (arg === '--readers' && i + 1 < args.length) { readers = value('--readers', args[++i]); i++ }
-    else if (arg === '--abstract' && i + 1 < args.length) { abstract = args[++i]; i++ }
-    else if (arg === '--derived-from' && i + 1 < args.length) { derivedFrom = args[++i]; i++ }
-    else if (arg === '--knowledge-anchors' && i + 1 < args.length) {
-      knowledgeAnchors = parseJsonFlag('--knowledge-anchors', args[++i]); i++
-    }
-    else if (arg === '--dual-coding' && i + 1 < args.length) {
-      dualCoding = parseJsonFlag('--dual-coding', args[++i]); i++
-    }
-    else if (arg === '--supersedes' && i + 1 < args.length) {
-      supersedes = args[++i].split(',').map(t => t.trim()).filter(Boolean); i++
-    }
-    else if (arg === '--license' && i + 1 < args.length) {
-      const v = value('--license', args[++i]).trim()
-      // An empty or blank licence is a typo, not a choice. Accepting it would
-      // write the schema default and report `chosen: false` to an operator who
-      // did supply a value.
-      if (!v) exit(1, '--license needs a licence identifier, for example cc-by-4.0.')
-      license = v; i++
-    }
-    else if (arg === '--asserted-by' && i + 1 < args.length) {
-      const v = value('--asserted-by', args[++i]).trim()
-      if (!v) exit(1, '--asserted-by needs a name, for example local:maintainer.')
-      assertedBy = v; i++
-    }
-    else if (arg === '--claim-class' && i + 1 < args.length) {
-      const v = args[++i]
-      const allowed = ['observed', 'documented', 'structural', 'asserted', 'inferred', 'revised']
-      // Reject rather than drop. A silently ignored claim class is worse than
-      // an error: the engram is written looking complete and is not.
-      if (!allowed.includes(v)) {
-        exit(1, `Unknown --claim-class "${v}". One of: ${allowed.join(', ')}.`)
-      }
-      claimClass = v as typeof claimClass; i++
-    }
-    else if (arg === '--body' && i + 1 < args.length) { body = value('--body', args[++i]); i++ }
-    else if (arg === '--kind' && i + 1 < args.length) {
-      const v = args[++i]
-      const allowed = ['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson']
-      if (!allowed.includes(v)) exit(1, `Unknown --kind "${v}". One of: ${allowed.join(', ')}.`)
-      kind = v; i++
-    }
-    else if (arg === '--outcome' && i + 1 < args.length) { outcome = value('--outcome', args[++i]); i++ }
-    // `--` ends flag parsing: the next token is the statement, verbatim, even
-    // when it starts with `-`.
-    else if (arg === '--') {
-      if (!statement && i + 1 < args.length) statement = args[i + 1]
-      break
-    }
-    else if (!statement) { statement = arg; i++ }
-    else { i++ }
+  const type = oneOf('--type', v.type, ['behavioral', 'terminological', 'procedural', 'architectural'] as const) ?? 'behavioral'
+  const visibility = oneOf('--visibility', v.visibility, ['private', 'public', 'template'] as const)
+  const claimClass = oneOf('--claim-class', v.claimClass, ['observed', 'documented', 'structural', 'asserted', 'inferred', 'revised'] as const)
+  const kind = oneOf('--kind', v.kind, ['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson'] as const)
+  const knowledgeAnchors = v.knowledgeAnchors !== undefined
+    ? parseJsonFlag<Array<{ path: string; relevance?: string; snippet?: string }>>('--knowledge-anchors', v.knowledgeAnchors)
+    : undefined
+  const dualCoding = v.dualCoding !== undefined
+    ? parseJsonFlag<{ example?: string; analogy?: string }>('--dual-coding', v.dualCoding)
+    : undefined
+
+  let license: string | undefined
+  if (v.license !== undefined) {
+    license = v.license.trim()
+    if (!license) exit(1, '--license needs a licence identifier, for example cc-by-4.0.')
+  }
+  let assertedBy: string | undefined
+  if (v.assertedBy !== undefined) {
+    assertedBy = v.assertedBy.trim()
+    if (!assertedBy) exit(1, '--asserted-by needs a name, for example local:maintainer.')
   }
 
   if (!statement && !process.stdin.isTTY) {

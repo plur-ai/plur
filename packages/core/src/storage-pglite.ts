@@ -1,17 +1,14 @@
 /**
- * PGLiteAdapter (ADR-0001): WASM Postgres + pgvector + Apache AGE as a
+ * PGLiteAdapter (ADR-0001): WASM Postgres + pgvector as a
  * rebuildable index; YAML on disk is the source of truth.
  * - Write order (invariant): caller writes YAML, then calls syncFromYaml();
  *   if the sync fails, YAML still wins on the next `plur sync`.
  * - Vectors: `vector(N)`/`halfvec(N)`, or BYTEA + JS cosine without pgvector.
  * - Concurrency: PGLite is single-writer; an async mutex serializes writes.
- * - AGE graph is initialized if available; the public surface is relational + vector.
  */
 import { existsSync, statSync, readFileSync } from 'fs'
 import { createHash } from 'crypto'
 import type { Engram } from './schemas/engram.js'
-import { EngramSchemaPassthrough } from './schemas/engram.js'
-import { normalizeEngramInput } from './normalize-engram.js'
 import { resolveDuplicateIds } from './engrams.js'
 import { loadPrimaryRows, outboxPathFor } from './outbox-store.js'
 import { withoutRemoteOnlyQueued } from './remote-only-rows.js'
@@ -24,7 +21,7 @@ import type {
   VectorIndexStrategy,
   VectorSearchHit,
 } from './storage-adapter.js'
-import { escapeLikePattern } from './storage-adapter.js'
+import { buildPgFilterClause, parsePgEngramRow, readPgEmbeddingColumnInfo } from './storage-pg-shared.js'
 
 /** Vector dimension used by the default BGE-small-en-v1.5 model. */
 const DEFAULT_VECTOR_DIM = 384
@@ -62,16 +59,6 @@ async function loadPgliteVector(): Promise<unknown | null> {
     return (mod as { vector: unknown }).vector
   } catch (err) {
     logger.debug(`[pglite] vector extension unavailable: ${(err as Error).message}`)
-    return null
-  }
-}
-
-async function loadPgliteAge(): Promise<unknown | null> {
-  try {
-    const mod = await import('@electric-sql/pglite/age')
-    return (mod as { age: unknown }).age
-  } catch (err) {
-    logger.debug(`[pglite] AGE extension unavailable: ${(err as Error).message}`)
     return null
   }
 }
@@ -155,7 +142,6 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
   private db: any = null
   private initialized = false
   private hasVector = false
-  private hasAge = false
   private mutex = new AsyncMutex()
 
   constructor(yamlPath: string, dbPath: string, opts?: PGLiteAdapterOptions) {
@@ -173,14 +159,11 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
       const extensions: Record<string, unknown> = {}
       const vector = await loadPgliteVector()
       if (vector) extensions.vector = vector
-      const age = await loadPgliteAge()
-      if (age) extensions.age = age
       // PGLite persists to a filesystem directory when given a path; falls
       // back to in-memory when called with no path.
       this.db = new PGlite(`file://${this.dbPath}`, { extensions })
       await this.db.waitReady
       this.hasVector = !!vector
-      this.hasAge = !!age
     }
     if (!this.initialized) {
       await this.initSchema()
@@ -197,16 +180,6 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
       } catch (err) {
         logger.debug(`[pglite] CREATE EXTENSION vector failed: ${(err as Error).message}`)
         this.hasVector = false
-      }
-    }
-    if (this.hasAge) {
-      try {
-        await db.exec('CREATE EXTENSION IF NOT EXISTS age')
-        await db.exec("LOAD 'age'")
-        await db.exec('SET search_path = ag_catalog, public')
-      } catch (err) {
-        logger.debug(`[pglite] AGE init failed: ${(err as Error).message}`)
-        this.hasAge = false
       }
     }
     // Engram table: mirrors YAML rows for fast filtered reads.
@@ -263,35 +236,6 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
         v TEXT NOT NULL
       );
     `)
-    // AGE engram graph: created here so the schema is ready; no edges are
-    // written yet.
-    if (this.hasAge) {
-      try {
-        const exists = await db.query("SELECT 1 FROM ag_catalog.ag_graph WHERE name = 'engram_graph'")
-        if (exists.rows.length === 0) {
-          await db.exec("SELECT create_graph('engram_graph')")
-        }
-      } catch (err) {
-        logger.debug(`[pglite] AGE graph init skipped: ${(err as Error).message}`)
-      }
-    }
-  }
-
-  /**
-   * Read the actual type + dim of engram_embeddings.embedding from the
-   * catalog: format_type() returns "vector(N)" or "halfvec(N)".
-   */
-  private async readEmbeddingColumnInfo(db: any): Promise<{ type: 'vector' | 'halfvec'; dim: number } | null> {
-    const res = await db.query(
-      `SELECT format_type(a.atttypid, a.atttypmod) AS t
-       FROM pg_attribute a
-       JOIN pg_class c ON c.oid = a.attrelid
-       WHERE c.relname = 'engram_embeddings' AND a.attname = 'embedding' AND a.attnum > 0`,
-    )
-    if (res.rows.length === 0) return null
-    const m = String(res.rows[0].t).match(/^(vector|halfvec)\((\d+)\)$/i)
-    if (!m) return null
-    return { type: m[1].toLowerCase() as 'vector' | 'halfvec', dim: Number(m[2]) }
   }
 
   /**
@@ -305,7 +249,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
    * - Failure is non-fatal: activeVecType keeps tracking the on-disk column.
    */
   private async ensureColumnPrecision(db: any): Promise<void> {
-    const info = await this.readEmbeddingColumnInfo(db)
+    const info = await readPgEmbeddingColumnInfo(db)
     if (!info) return // BYTEA fallback or exotic column — nothing to manage
     this.activeVecType = info.type
     // Track the on-disk dim so writes are enforced against reality
@@ -359,80 +303,15 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
     }
   }
 
-  /**
-   * Apply a filter to a SELECT query.
-   *
-   * `opts.alias` qualifies every column (the join in searchVector needs
-   * `e.status`, not a bare `status`); `opts.startIndex` is the first free
-   * placeholder number so the clause can be spliced into a query that already
-   * bound `$1` (the query vector).
-   */
   private buildFilterClause(
     filter: StorageFilter,
     opts?: { alias?: string; startIndex?: number },
   ): { where: string; params: any[]; nextIndex: number } {
-    const col = opts?.alias ? `${opts.alias}.` : ''
-    const conditions: string[] = []
-    const params: any[] = []
-    let i = opts?.startIndex ?? 1
-    if (filter.status) {
-      conditions.push(`${col}status = $${i++}`)
-      params.push(filter.status)
-    }
-    if (filter.scopes !== undefined) {
-      // Permitted-scope allow-list pushdown. EXACT membership — no
-      // hierarchy expansion, no personal-family pass-through: the caller has
-      // already resolved identity to a complete set of permitted scopes, so
-      // widening it here would grant access the authorization layer did not.
-      //
-      // An EMPTY array must match NOTHING: `= ANY(ARRAY[]::text[])` is false
-      // for every row, which is exactly right — a principal with no permitted
-      // scopes sees nothing. This is why the guard is `!== undefined` and not
-      // a truthiness/length test; `[]` is a real filter, not an absent one.
-      conditions.push(`${col}scope = ANY($${i++}::text[])`)
-      params.push(filter.scopes)
-    }
-    if (filter.scope) {
-      // Read-side scope filter, three parts OR'd:
-      //  (1) personal-family pass-through: every non-shared scope (SQL form of
-      //      isPersonalScope; keep in sync with SHARED_SCOPE_PREFIXES). The
-      //      family prefix is case-folded like isSharedScope, or `Group:x`
-      //      would pass as personal (Postgres LIKE is case-sensitive).
-      //  (2) the requested scope or a descendant on a real `:`/`/` delimiter,
-      //      never a sibling prefix.
-      //  (3) mounted-scope grants: VISIBILITY ONLY, never widening the `scopes`
-      //      authorization clause. SQL twin of makeVisibilityPredicate
-      //      (scope-util.ts); keep all four arms in lockstep.
-      let clause =
-        `((NOT (lower(${col}scope) LIKE 'group:%' OR lower(${col}scope) LIKE 'project:%' OR lower(${col}scope) LIKE 'space:%' OR lower(${col}scope) LIKE 'team:%' OR lower(${col}scope) LIKE 'org:%' OR lower(${col}scope) = 'public' OR lower(${col}scope) LIKE 'public:%' OR lower(${col}scope) LIKE 'public/%'))`
-        + ` OR ${col}scope = $${i++} OR ${col}scope LIKE $${i++} || ':%' ESCAPE '\\' OR ${col}scope LIKE $${i++} || '/%' ESCAPE '\\'`
-      // Escaped for the same reason as the Postgres copy — these two clauses
-      // must stay identical; drift between them is an authorization bypass.
-      params.push(filter.scope, escapeLikePattern(filter.scope), escapeLikePattern(filter.scope))
-      for (const g of filter.visibilityGrants ?? []) {
-        clause += ` OR ${col}scope = $${i++} OR ${col}scope LIKE $${i++} || ':%' ESCAPE '\\' OR ${col}scope LIKE $${i++} || '/%' ESCAPE '\\'`
-        params.push(g, escapeLikePattern(g), escapeLikePattern(g))
-      }
-      conditions.push(clause + ')')
-    }
-    if (filter.domain) {
-      conditions.push(`${col}domain LIKE $${i++} || '%' ESCAPE '\\'`)
-      params.push(escapeLikePattern(filter.domain))
-    }
-    const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    return { where, params, nextIndex: i }
+    return buildPgFilterClause(filter, opts)
   }
 
-  /**
-   * Parse a `data` row (JSONB) back to an Engram, normalising and validating
-   * like `storage-postgres.ts`'s `parseRow` (e.g. missing `associations`,
-   * legacy `reference_count` → `write_count`).
-   * An unparseable row is returned as-is, never silently dropped.
-   */
   private parseRow(row: { data: any }): Engram {
-    const raw = typeof row.data === 'string' ? JSON.parse(row.data) : row.data
-    const parsed = EngramSchemaPassthrough.safeParse(normalizeEngramInput(raw))
-    return parsed.success ? (parsed.data as Engram) : (raw as Engram)
+    return parsePgEngramRow(row)
   }
 
   async loadFiltered(filter: StorageFilter): Promise<Engram[]> {
@@ -823,7 +702,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
   async getVectorColumnDim(): Promise<number | null> {
     const db = await this.getDb()
     if (!this.hasVector) return null
-    const info = await this.readEmbeddingColumnInfo(db)
+    const info = await readPgEmbeddingColumnInfo(db)
     return info?.dim ?? null
   }
 
@@ -831,7 +710,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
   async getVectorColumnType(): Promise<'vector' | 'halfvec' | null> {
     const db = await this.getDb()
     if (!this.hasVector) return null
-    const info = await this.readEmbeddingColumnInfo(db)
+    const info = await readPgEmbeddingColumnInfo(db)
     return info?.type ?? null
   }
 

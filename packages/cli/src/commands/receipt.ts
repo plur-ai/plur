@@ -1,6 +1,12 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText } from '../output.js'
 import type { Receipt } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  days: { flag: '--days', kind: 'string' },
+  session: { flag: '--session', kind: 'string' },
+} as const satisfies FlagSpec
 
 const n = (x: number) => x.toLocaleString('en-US')
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -117,19 +123,20 @@ export function renderReceipt(r: Receipt, notes: Record<string, string> = {}): s
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const daysIdx = args.indexOf('--days')
+  const parsed = parseFlags(args, FLAG_SPEC, { rejectFlagAsValue: false })
+  if (parsed.errorFlag === '--days') throw new Error('--days requires a whole number of days (1 or more)')
+  if (parsed.errorFlag === '--session') throw new Error('--session requires a session id')
   let days: number | undefined
-  if (daysIdx >= 0) {
-    const raw = Number(args[daysIdx + 1])
+  if (parsed.values.days !== undefined) {
+    const raw = Number(parsed.values.days)
     if (!Number.isFinite(raw) || raw < 1) {
       throw new Error('--days requires a whole number of days (1 or more)')
     }
     days = Math.floor(raw)
   }
 
-  const sessionIdx = args.indexOf('--session')
-  const session_id = sessionIdx >= 0 ? args[sessionIdx + 1] : undefined
-  if (sessionIdx >= 0 && !session_id) throw new Error('--session requires a session id')
+  const session_id = parsed.values.session
+  if (session_id !== undefined && !session_id) throw new Error('--session requires a session id')
 
   const plur = createPlur(flags)
   const receipt = await plur.receipt({ ...(days ? { days } : {}), ...(session_id ? { session_id } : {}) })

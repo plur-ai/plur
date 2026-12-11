@@ -90,11 +90,11 @@ function weightPct(count: number, peak: number): number {
 /** The recall-weight cell: the page's one piece of visual editorialising. */
 function weightCell(count: number, peak: number, hot: boolean, t: ReturnType<typeof strings>): string {
   if (count === 0) {
-    return `<span class="weight"><span class="weight-bar"></span><span class="weight-n zero" title="Never recalled">0</span></span>`
+    return `<span class="weight"><span class="weight-bar"></span><span class="weight-n zero" title="${htmlEscape(t.neverRecalled)}">0</span></span>`
   }
   // `hot` is set for the single busiest engram on the page and nowhere else.
   const cls = hot ? 'weight-fill hot' : 'weight-fill'
-  return `<span class="weight" title="${htmlEscape(count === 0 ? t.neverRecalled : fill(t.recalledTimes, { n: count }))}"><span class="weight-bar"><i class="${cls}" style="width:${weightPct(count, peak)}%"></i></span><span class="weight-n">${count}</span></span>`
+  return `<span class="weight" title="${htmlEscape(fill(t.recalledTimes, { n: count }))}"><span class="weight-bar"><i class="${cls}" style="width:${weightPct(count, peak)}%"></i></span><span class="weight-n">${count}</span></span>`
 }
 
 /** Engrams written per day, over the trailing month. */

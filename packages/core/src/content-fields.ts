@@ -38,6 +38,7 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   valid_from: 'control',
   valid_until: 'control',
   session: 'control',
+  defaultScope: 'control',
   // Persisted in sources[].session_id, so it is text on the engram.
   session_id: 'content',
   domain: 'content',

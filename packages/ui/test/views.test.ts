@@ -58,6 +58,9 @@ describe('renderBrowse', () => {
   it('mutes a zero recall count and accents a non-zero one', () => {
     const zero = browse([row({ activation: { frequency: 0 } })])
     expect(zero).toContain('title="Never recalled"')
+    const zhZero = renderBrowse({ rows: [row({ activation: { frequency: 0 } })], query: {}, mode: 'all', lang: 'zh', now: new Date('2026-08-14T12:00:00Z') })
+    expect(zhZero).toContain('title="从未召回"')
+    expect(zhZero).not.toContain('title="Never recalled"')
     const some = browse([row({ activation: { frequency: 7 } })])
     expect(some).toContain('>7<')
   })

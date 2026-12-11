@@ -1,4 +1,5 @@
 import { configFileStamp, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
+import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
 import { DISCOVERY_FUTURE_SKEW_MS, DISCOVERY_MAX_AGE_MS } from '../git-origin.js'
 import { Plur } from '../index.js'
 import { decodeJwtExpiry, decodeJwtPayload } from '../jwt.js'
@@ -13,279 +14,107 @@ import { acceptDiscoveredScopes } from '../server-discovery.js'
 import { isSafeScopeName, safeOrigin, withCompatScope } from '../store-expand.js'
 import type { MeResponse } from '../store/remote-store.js'
 import { classifyRemoteFailure, isAuthFailure } from '../remote-failure.js'
-import { normalizeEndpointUrl, RemoteHttpError, RemoteStore, tokenEnvUnsetMessage } from '../store/remote-store.js'
+import { normalizeEndpointUrl, RemoteHttpError, tokenEnvUnsetMessage } from '../store/remote-store.js'
 import { checkOwnerTerminal } from '../owner-gate.js'
 import { acceptedClaims, heldClaims, mountWaiting, splitGranted, withAccepted, type HeldServerClaims } from '../server-claims.js'
 import { RemoteConfigurationError, RemoteRequestError } from '../store/authenticated-fetch.js'
 import { checkStoreWrite, StoreWriteConflictError, type StoreWriteAuthority } from '../store-additions.js'
 import { type PinActor, PinDeniedError } from '../pin-policy.js'
 import { DISCOVERY_SNAPSHOT_KEYS, discoveryChanged, isEnterpriseServerEntry, isPlainObject, outboxEntryKeys, sanitizeForbidCategories, scopesServedElsewhere, serverCredential, stableJson, stringList } from './helpers.js'
-import { type CheckResult, type RegisterDiscoveredResult, type RemoteHealth, type RemoteScopeDiscovery, type ServerDiscoveryOutcome, type ServerStoreCheck, type StoreSummary } from './types.js'
+import {
+  type CheckResult, type OfferableScopesResult, type RegisterDiscoveredResult,
+  type RegisterScopeResult, type RemoteEndpointTokenGroup, type RemoteHealth,
+  type RemoteScopeDiscovery, type RemoteTokenExpiry, type ServerDiscoveryOutcome,
+  type ServerStoreCheck, type StoreSummary,
+} from './types.js'
 
 export interface DiscoveryMethods {
-  /** Build the primary-store summary row. Shared by listStores +
-   * listStoresAsync to keep them in lockstep. */
   /** @internal */
   _primaryStoreRow(): Promise<StoreSummary>
 
-  /**
-   * @deprecated Use {@link listStoresAsync} for accurate remote engram counts.
-   * The sync variant reads only the remote drivers' in-memory peek cache,
-   * which does not self-populate: a remote store's engram_count stays 0 on
-   * EVERY call until something explicitly warms the cache
-   * (`warmRemoteCaches()`, e.g. via session_start). Retained for callers
-   * that cannot await.
-   */
+  /** @deprecated Use {@link listStoresAsync} for accurate remote counts (reads in-memory remote peek cache only). */
   listStores(): Promise<Array<StoreSummary>>
 
-  /**
-   * List all configured stores with accurate remote engram counts. Awaits
-   * remote driver loads with a 5s per-store timeout so a single slow or
-   * unreachable remote can never hang the entire call.
-   *
-   * Use for `plur_stores_list` and CLI diagnostics where freshness matters
-   * more than latency.
-   */
+  /** List all configured stores with live remote counts (5s per-store timeout so a slow remote never hangs). */
   listStoresAsync(): Promise<Array<StoreSummary>>
 
-  /**
-   * Pre-load all remote store caches so subsequent sync reads see data.
-   * Call once before injection to avoid the cold-start race.
-   *
-   * Each remote load races against a 5-second timeout — a single hung or
-   * slow remote must not block session_start indefinitely. Same pattern as
-   * listStoresAsync. clearTimeout on the success path prevents
-   * accumulating dangling timers in the long-lived MCP server process.
-   */
+  /** Pre-load all remote store caches before injection (5s per-store timeout). */
   warmRemoteCaches(): Promise<void>
 
-  /** Return writable remote store scopes for AI caller guidance. */
+  /** Return writable remote store scopes for caller guidance. */
   getWritableRemoteScopes(): Array<{ scope: string; url: string }>
 
-  /**
-   * One entry per distinct remote URL (keyed by {@link normalizeEndpointUrl},
-   * first configured spelling reported) with its first token. First-token-wins
-   * is safe only for identity probes (`/me`, health); recall dialing groups by
-   * (url, token) via `_remoteRecallHosts`.
-   */
+  /** Distinct remote URLs (normalized) with their first configured token. */
   _distinctRemoteEndpoints(): Array<{ url: string; token?: string }>
 
-  /** All store entries registered against `url` under ANY spelling of that
-   *  endpoint — the identity-normalized counterpart of
-   *  `stores.filter(s => s.url === url)`. Public for the remote-recall leg's
-   *  callers and tests. */
+  /** All store entries registered against `url` under any spelling. */
   _storesForEndpoint(url: string): StoreEntry[]
 
-  /**
-   * Distinct (url, token) groups among the configured remote stores —
-   * the AUTH-identity counterpart of {@link _distinctRemoteEndpoints}. Same
-   * `::` composite key as `_remoteRecallHosts`: two entries on one URL
-   * with DIFFERENT tokens are two distinct credentials with independent
-   * validity, so token-status surfaces must report them separately rather
-   * than letting first-token-wins mask a dead second token. URL identity is
-   * normalized ({@link normalizeEndpointUrl}); the first-configured spelling
-   * is reported. `scopes` lists the group's registered scopes in config order.
-   */
-  remoteEndpointTokenGroups(): Array<{ url: string; token?: string; scopes: string[]; tokenEnv?: string }>
+  /** Distinct `(url, token)` credential groups across configured remote stores (normalized URL identity). */
+  remoteEndpointTokenGroups(): RemoteEndpointTokenGroup[]
 
-  /**
-   * Discover which scopes each remote token is authorized for (`GET /api/v1/me`)
-   * and which are not yet registered locally. Read-only; each call is
-   * timeout-raced and failures are per URL, so one bad endpoint never sinks the
-   * rest. `opts.url` restricts it to one URL.
-   */
+  /** Discover scopes authorized by each remote token via `GET /api/v1/me` and which are unregistered locally. */
   discoverRemoteScopes(opts?: { url?: string; timeoutMs?: number }): Promise<RemoteScopeDiscovery[]>
 
-  /**
-   * One `GET /api/v1/me` on this url's cached driver, raced against a timeout.
-   * Shared by {@link discoverRemoteScopes}, {@link checkRemoteHealth} and
-   * {@link refreshServerScopes}. Throws the driver's error (a
-   * {@link RemoteHttpError} for a non-2xx answer) or a timeout error.
-   */
   /** @internal */
   _probeMe(url: string, token: string | undefined, timeoutMs: number, scope?: string): Promise<MeResponse>
 
-  /**
-   * Refresh server entries (`scopes` + `enterprise`) from `GET /api/v1/me` into config.yaml,
-   * in parallel. {@link acceptDiscoveredScopes} decides: a failed or degraded answer never
-   * replaces a non-empty cache. Never writes `pinned_scopes`, and of `enterprise` only `accepted` (server-claims.ts); `scope_settings`
-   * only via {@link persistScopeMetadata}. Timestamp-only changes are written at most daily;
-   * raw read-modify-write under the config lock, keeping unknown keys.
-   */
-  /** Endpoints {@link refreshServerScopes} probes (file only, no network), so each is refreshed or probed, never neither. */
+  /** Endpoints {@link refreshServerScopes} probes (config-only, no network). */
   _serverDiscoveryEndpoints(): Map<string, { url: string; status?: string; checked_at?: string }>
 
+  /**
+   * Refresh server entries (`scopes` + `enterprise`) from `GET /api/v1/me` under the config lock.
+   * A failed or degraded answer never replaces a non-empty cached scope list.
+   */
   refreshServerScopes(opts?: { url?: string; timeoutMs?: number; onConfigWrite?: (before: string | null, after: string) => void }): Promise<ServerDiscoveryOutcome[]>
 
-  /** What team servers claim beyond what the owner accepted at sign-in (server-claims.ts). Reads config.yaml only.
-   *  `scopes` is filled only where unscoped saves may be routed to a shared scope at all. */
+  /** Server claims beyond what the owner accepted at sign-in (config.yaml only, no network). */
   heldServerClaims(): HeldServerClaims[]
 
-  /** Accept exactly the claims the owner was shown. The caller runs the owner check (owner-gate.ts). */
+  /** Accept the shown server claims (caller runs the owner gate). */
   acceptServerClaims(shown: readonly HeldServerClaims[]): void
 
-  /** The raw `stores` array of config.yaml as on disk ([] when absent or unreadable). */
   /** @internal */
   _readRawStores(strict?: boolean): unknown[]
 
-  /**
-   * Read-modify-write of the raw `stores` array under the config lock, written
-   * atomically only when `mutate` reports a change; every other top-level key
-   * and every untouched entry is kept. Same discipline as
-   * {@link persistDismissedScopes}: a read error other than ENOENT aborts.
-   */
   /** @internal */
   _updateRawStores(mutate: (rawStores: unknown[]) => boolean, authority: StoreWriteAuthority, onConfigWrite?: (before: string | null, after: string) => void): void
 
-  /** Observational diagnostics: never refresh grants, change permissions or flush saves. */
+  /** Observational server store diagnostics; never refreshes grants, changes permissions, or flushes saves. */
   checkServerStores(opts?: { timeoutMs?: number }): Promise<ServerStoreCheck[]>
 
   /** @internal */
   _enterpriseRecoveryEndpoint(url: string): boolean
 
-  /**
-   * Local-only read of each configured remote token's JWT expiry. No
-   * network. Returns one entry per distinct remote URL; `expiresInDays`/`expired`
-   * are null/false for opaque (non-JWT) keys. Used by session_start to warn
-   * about imminent/past expiry without a round-trip.
-   */
-  remoteTokenExpiries(now?: number): Array<{ url: string; scopes: string[]; enterprise?: boolean; expiresAt: string | null; expiresInDays: number | null; expired: boolean }>
+  /** Local-only JWT expiry read per distinct remote URL (no network; null/false for opaque keys). */
+  remoteTokenExpiries(now?: number): RemoteTokenExpiry[]
 
-  /**
-   * Probe each remote credential via `GET /api/v1/me` (timeout-raced) plus a
-   * local JWT-expiry read: 'auth_expired' (reauth) vs 'unreachable'. Read-only;
-   * per (url, token) group ({@link remoteEndpointTokenGroups}), since each token
-   * expires independently. Powers `plur_doctor` and `plur login --status`. JWT
-   * claims are display-only and unverified; `/me` fields are server-confirmed.
-   */
+  /** Probe each `(url, token)` group via `/me` plus local JWT expiry for `plur doctor` and `plur login --status`. */
   checkRemoteHealth(opts?: { timeoutMs?: number }): Promise<RemoteHealth[]>
 
   /**
-   * Register every authorized-but-unregistered scope discovered for the
-   * configured remote URL(s). One token → all the user's team scopes in
-   * a single action. Relies on URL+scope dedup so multiple scopes coexist
-   * under one URL. Scopes the user has dismissed are respected — the
-   * batch path skips them; only the per-scope {@link registerScope}
-   * overrides a dismissal.
-   *
-   * Returns per-URL what was newly `added` vs `already_registered`. A URL whose
-   * `/me` failed yields `ok:false` and registers nothing.
-   *
-   * Each new scope is a new store, so it follows {@link addStore}'s policy
-   * for `actor` (else this instance's default actor): under
-   * `pinning.agents` request/deny a restricted caller is refused with
-   * PinDeniedError before anything new is written.
+   * Register all authorized-but-unregistered shared scopes (skipping dismissed scopes).
+   * Follows {@link addStore}'s store-registration pin policy for `actor`.
    */
   registerDiscoveredScopes(opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<RegisterDiscoveredResult[]>
 
+  /** Authorized shared scopes neither registered nor dismissed, plus per-URL discovery failures. */
+  offerableScopes(opts?: { url?: string; timeoutMs?: number }): Promise<OfferableScopesResult>
+
   /**
-   * Single source of truth for the "authorized but unregistered" offer (CLI
-   * `plur scopes` and the session-start hint): shared-family scopes the token
-   * may use that are neither registered nor dismissed, deduped, with
-   * descriptions. Personal scopes are excluded (not registrable). `failures`
-   * lets callers tell "nothing to offer" from "could not reach the server".
+   * Register one authorized shared scope via {@link addStore} (overrides dismissals; rejects personal scopes).
+   * Follows {@link addStore}'s store-registration pin policy for `actor`.
    */
-  offerableScopes(opts?: { url?: string; timeoutMs?: number }): Promise<{
-    scopes: Array<{ scope: string; url: string; description?: string }>
-    failures: Array<{ url: string; error?: string }>
-  }>
+  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<RegisterScopeResult>
 
   /**
-   * Register a SINGLE authorized-but-unregistered shared scope — the
-   * per-scope counterpart to {@link registerDiscoveredScopes} (all-or-nothing).
-   * Discovers which configured remote authorizes `scope`, then adds one store
-   * entry via the same url+scope-idempotent {@link addStore} path.
-   *
-   * Rejects personal-family scopes (`user:*`/`global`/…) — same guard as
-   * the batch path: a `/me`-advertised personal scope must never become a
-   * routing target for the user's default/unscoped writes. Throws if no
-   * configured remote authorizes the scope. A new scope follows
-   * {@link addStore}'s store-registration policy for `actor`.
-   */
-  registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }>
-
-  /**
-   * Dismiss a scope from the "authorized but unregistered" offer. It is
-   * remembered in config (`dismissed_scopes`) and excluded from
-   * discoverRemoteScopes().unregistered + the session-start hint until
-   * {@link reofferScopes}. No-op if already dismissed.
-   */
-  dismissScope(scope: string): void
-
-  /** Lowercased `dismissed_scopes` for case-insensitive membership tests.
-   *  The stored values keep their original case. */
-  /** @internal */
-  _dismissedScopeKeys(): Set<string>
-
-  /** Clear all dismissals — dismissed scopes are offered again. */
-  reofferScopes(): void
-
-  /** The scopes currently dismissed from the offer. */
-  getDismissedScopes(): string[]
-
-  /**
-   * Persist `dismissed_scopes` to config.yaml, preserving every other top-level
-   * key, then refresh the in-memory config + mtime. Mirrors {@link persistStores}:
-   * a config that exists but cannot be read aborts rather than truncating,
-   * and the read-modify-write runs under the config lock
-   * ({@link updateConfigFile}) so a concurrent config persist path can't be
-   * last-writer-wins'd away. Dedup is case-insensitive (first spelling wins)
-   * so case variants of one scope never accumulate.
-   */
-  /** @internal */
-  persistDismissedScopes(list: string[]): void
-
-  /** @internal The dismissed list, changed from what is on disk now; `null` from `next` writes nothing. */
-  _updateDismissedScopes(next: (current: string[]) => string[] | null): void
-
-  /**
-   * Sync server scope metadata (covers/description/sensitivity) from /me into
-   * matching local store entries, so suggestScope() works for remote scopes.
-   * Skips personal-family scopes; writes nothing when the persisted result is unchanged.
-   * TRUST RULE: remote sensitivity may only TIGHTEN the leak guard. A remote
-   * `allow` is never persisted (it would let a hostile endpoint disarm the guard);
-   * only `forbid` is, sanitized to SENSITIVITY_CATEGORIES and only ADDED to the local effective forbid (union), never replacing it. A hand-edited local
-   * `allow` is kept. Changed `forbid` scopes are passed to persistStores
-   * (`serverSensitivityScopes`) so the writeback merge does not discard them.
+   * Sync server scope metadata (`covers`/`description`/`sensitivity`) from `/me` into local entries.
+   * Trust rule: remote sensitivity may only tighten the leak guard — remote `allow` is never persisted.
    */
   persistScopeMetadata(discoveries: RemoteScopeDiscovery[], onConfigWrite?: (before: string | null, after: string) => void): void
 
-  /** Registered shared scopes whose server sends `covers` and whose entry here has none: an unscoped save cannot be matched to them (#1173). */
+  /** Registered shared scopes whose server advertises `covers` but whose local entry has none. */
   scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[]
-
-  /**
-   * Set the session default scope used by learn/learnRouted when none is given.
-   * Without `session` it sets the process-wide slot (CLI, one-session MCP).
-   * A `Plur` serving concurrent sessions MUST pass `session` and thread the same
-   * key through `LearnContext.session`, or one session decides where another's
-   * write lands. `null` for a keyed session means "no scope" (auto-route), unlike
-   * an unregistered key, which inherits the process slot.
-   */
-  setSessionScope(scope: string | null, opts?: { session?: string }): void
-
-  /**
-   * Adjust the session default scope MID-session: `setSessionScope` plus a
-   * `session_scope_changed` history event, so the active scope can be
-   * reconstructed later. `setSessionScope` stays the silent primitive for
-   * bootstrap. Same keying rules (ADR-0004). Returns previous and new scope.
-   */
-  adjustSessionScope(scope: string | null, opts?: { session?: string; reason?: string; trigger?: 'set' | 'clear' }): { previous: string | null; next: string | null }
-
-  /**
-   * Get the session-level default scope for `opts.session`, or the process-wide
-   * one when no session is named. Returns null if not set.
-   */
-  getSessionScope(opts?: { session?: string }): string | null
-
-  /**
-   * Forget a session's scope registration. Call on session end: a long-lived
-   * deployment would otherwise retain one entry per session it has ever served.
-   * Omitting `session` clears the process-wide slot.
-   */
-  clearSessionScope(opts?: { session?: string }): void
-
-  /** Session keys with their own scope registration. Diagnostic / test seam. */
-  trackedSessionScopes(): string[]
 }
 
 export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
@@ -340,21 +169,13 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         try {
           const driver = this._getRemoteDriver({ url: s.url, token: s.token, scope: s.scope })
           // Race driver.load() against a timeout — a hung remote must not
-          // hang the listing call. On timeout, count stays 0. The clearTimeout
-          // in finally is critical: in a long-lived MCP server, uncleaned
-          // timers per remote × per call would keep the event loop active.
-          let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-          const loadWithTimeout = Promise.race([
-            driver.load().finally(() => { if (timeoutHandle) clearTimeout(timeoutHandle) }),
-            new Promise<never>((_, reject) => {
-              timeoutHandle = setTimeout(
-                () => reject(new Error(`remote load timeout (${REMOTE_LOAD_TIMEOUT_MS}ms)`)),
-                REMOTE_LOAD_TIMEOUT_MS,
-              )
-            }),
-          ])
-          const engrams = await loadWithTimeout
-          count = engrams.filter(e => e.status !== 'retired').length
+          // hang the listing call. On timeout, count stays 0.
+          const load = driver.load()
+          load.catch(() => {})
+          const engrams = await withDeadline(load, REMOTE_LOAD_TIMEOUT_MS)
+          if (engrams !== DEADLINE_MISSED) {
+            count = engrams.filter(e => e.status !== 'retired').length
+          }
         } catch { /* network/auth failure or timeout — report 0, don't crash */ }
       } else if (s.path) {
         try { count = (await this._loadCached(s.path)).filter(e => e.status !== 'retired').length } catch {}
@@ -383,16 +204,10 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     await Promise.all(
       remoteStores.map(s => {
         const driver = this._getRemoteDriver({ url: s.url!, token: s.token, scope: s.scope })
-        let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-        return Promise.race([
-          driver.load().finally(() => { if (timeoutHandle) clearTimeout(timeoutHandle) }),
-          new Promise<never>((_, reject) => {
-            timeoutHandle = setTimeout(
-              () => reject(new Error(`remote warm timeout (${REMOTE_LOAD_TIMEOUT_MS}ms)`)),
-              REMOTE_LOAD_TIMEOUT_MS,
-            )
-          }),
-        ]).catch(() => { /* errors logged inside RemoteStore; timeout swallowed */ })
+        const load = driver.load()
+        load.catch(() => {})
+        return withDeadline(load, REMOTE_LOAD_TIMEOUT_MS)
+          .catch(() => { /* errors logged inside RemoteStore; timeout swallowed */ })
       }),
     )
   },
@@ -418,8 +233,8 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return (this.config.stores ?? []).filter(s => s.url !== undefined && normalizeEndpointUrl(s.url) === key)
   },
 
-  remoteEndpointTokenGroups(): Array<{ url: string; token?: string; scopes: string[]; tokenEnv?: string }> {
-    const groups = new Map<string, { url: string; token?: string; scopes: string[]; tokenEnv?: string }>()
+  remoteEndpointTokenGroups(): RemoteEndpointTokenGroup[] {
+    const groups = new Map<string, RemoteEndpointTokenGroup>()
     for (const s of this.config.stores ?? []) {
       if (!s.url) continue
       const key = `${normalizeEndpointUrl(s.url)}::${s.token ?? ''}`
@@ -480,13 +295,11 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
 
   async _probeMe(url: string, token: string | undefined, timeoutMs: number, scope = ''): Promise<MeResponse> {
     const driver = this._getRemoteDriver({ url, token, scope })
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined
-    return Promise.race([
-      driver.me().finally(() => { if (timeoutHandle) clearTimeout(timeoutHandle) }),
-      new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => reject(new Error(`/me timeout (${timeoutMs}ms)`)), timeoutMs)
-      }),
-    ])
+    const req = driver.me()
+    req.catch(() => {})
+    const res = await withDeadline(req, timeoutMs)
+    if (res === DEADLINE_MISSED) throw new Error(`/me timeout (${timeoutMs}ms)`)
+    return res
   },
 
   _serverDiscoveryEndpoints(): Map<string, { url: string; status?: string; checked_at?: string }> {
@@ -785,7 +598,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       const secrets = [token ?? '', entry.url, normalizeEndpointUrl(entry.url), endpoint.username, endpoint.password, ...endpoint.searchParams.values(), endpoint.hash.slice(1)]
       const scrub = (text: string) => secrets.reduce((s, secret) => secret ? redactToken(s, secret) : s, text)
       const add = (name: ServerStoreCheck['checks'][number]['name'], result: CheckResult, detail: string) => checks.push({ name, result, detail: scrub(detail) })
-      const driver = new RemoteStore(entry.url, token ?? '', typeof entry.scope === 'string' ? entry.scope : '', { tokenEnv })
+      const driver = this._runtime.storeRouter.createTransientDriver(entry.url, token ?? '', typeof entry.scope === 'string' ? entry.scope : '', { tokenEnv })
       const signal = AbortSignal.timeout(timeoutMs)
       let me: MeResponse | undefined
       if (!token) {
@@ -845,7 +658,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return entries.length > 0 && entries.every(isEnterpriseServerEntry)
   },
 
-  remoteTokenExpiries(now: number = Date.now()): Array<{ url: string; scopes: string[]; enterprise?: boolean; expiresAt: string | null; expiresInDays: number | null; expired: boolean }> {
+  remoteTokenExpiries(now: number = Date.now()): RemoteTokenExpiry[] {
     return this._distinctRemoteEndpoints().map(({ url, token }) => {
       const scopes = this._storesForEndpoint(url).map(s => s.scope)
       const exp = decodeJwtExpiry(token, now)
@@ -983,10 +796,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return results
   },
 
-  async offerableScopes(opts?: { url?: string; timeoutMs?: number }): Promise<{
-    scopes: Array<{ scope: string; url: string; description?: string }>
-    failures: Array<{ url: string; error?: string }>
-  }> {
+  async offerableScopes(opts?: { url?: string; timeoutMs?: number }): Promise<OfferableScopesResult> {
     const discoveries = await this.discoverRemoteScopes(opts)
     const seen = new Set<string>()
     const scopes: Array<{ scope: string; url: string; description?: string }> = []
@@ -1006,7 +816,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
     return { scopes, failures }
   },
 
-  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<{ url: string; status: 'added' | 'already_registered' | 'updated' | 'overwritten' | 'token_rotated' }> {
+  async registerScope(scope: string, opts?: { url?: string; timeoutMs?: number; actor?: PinActor }): Promise<RegisterScopeResult> {
     if (!isSharedScope(scope)) {
       throw new Error(`refusing to register non-shared scope "${scope}" — only shared-family scopes (group:/project:/space:/team:/org:/public) can be registered from discovery; add a personal-backed store explicitly with \`plur stores add\``)
     }
@@ -1031,53 +841,6 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       this.persistDismissedScopes((this.config.dismissed_scopes ?? []).filter(s => s.toLowerCase() !== scope.toLowerCase()))
     }
     return { url: match.url, status }
-  },
-
-  dismissScope(scope: string): void {
-    // Added to the list as it is on disk now, under the config lock, so
-    // another instance's dismissal is kept. Case-insensitive membership:
-    // dismissing `Group:x` when `group:x` is already recorded stays a no-op.
-    this._updateDismissedScopes(current => (current.some(s => s.toLowerCase() === scope.toLowerCase()) ? null : [...current, scope]))
-  },
-
-  _dismissedScopeKeys(): Set<string> {
-    return new Set((this.config.dismissed_scopes ?? []).map(s => s.toLowerCase()))
-  },
-
-  reofferScopes(): void {
-    this.persistDismissedScopes([])
-  },
-
-  getDismissedScopes(): string[] {
-    return [...(this.config.dismissed_scopes ?? [])]
-  },
-
-  persistDismissedScopes(list: string[]): void {
-    this._updateDismissedScopes(() => list)
-  },
-
-  _updateDismissedScopes(next: (current: string[]) => string[] | null): void {
-    // Through the one config writer: the list is changed from what is on disk
-    // now, and config.yaml is replaced atomically, so a crash mid-write leaves
-    // the previous complete config.
-    updateConfigFile(this.paths.config, (configData) => {
-      const onDisk = Array.isArray(configData.dismissed_scopes)
-        ? (configData.dismissed_scopes as unknown[]).filter((s): s is string => typeof s === 'string')
-        : []
-      const list = next(onDisk)
-      if (list === null) return false
-      const seen = new Set<string>()
-      const deduped: string[] = []
-      for (const s of list) {
-        const key = s.toLowerCase()
-        if (seen.has(key)) continue
-        seen.add(key)
-        deduped.push(s)
-      }
-      configData.dismissed_scopes = deduped.sort()
-    })
-    this.config = this._loadConfig()
-    this.configStamp = configFileStamp(this.paths.config)
   },
 
   scopesMissingCovers(discoveries: RemoteScopeDiscovery[]): string[] {
@@ -1157,39 +920,5 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
       if (!(err instanceof StoreWriteConflictError)) throw err
       logger.warning('[plur:scope-metadata] config.yaml changed while scope metadata was being saved; the metadata was not written this time')
     }
-  },
-
-  setSessionScope(scope: string | null, opts?: { session?: string }): void {
-    this._sessionScopes.set(scope, opts?.session)
-  },
-
-  adjustSessionScope(scope: string | null, opts?: { session?: string; reason?: string; trigger?: 'set' | 'clear' }): { previous: string | null; next: string | null } {
-    const previous = this._sessionScopes.get(opts?.session)
-    this._sessionScopes.set(scope, opts?.session)
-    this._appendHistory({
-      event: 'session_scope_changed',
-      engram_id: '', // session-level event — no engram (see HistoryEvent doc)
-      timestamp: this._now().toISOString(),
-      data: {
-        previous,
-        next: scope,
-        ...(opts?.trigger ? { trigger: opts.trigger } : {}),
-        ...(opts?.reason ? { reason: opts.reason } : {}),
-        ...(opts?.session ? { session_id: opts.session } : {}),
-      },
-    })
-    return { previous, next: scope }
-  },
-
-  getSessionScope(opts?: { session?: string }): string | null {
-    return this._sessionScopes.get(opts?.session)
-  },
-
-  clearSessionScope(opts?: { session?: string }): void {
-    this._sessionScopes.clear(opts?.session)
-  },
-
-  trackedSessionScopes(): string[] {
-    return this._sessionScopes.trackedSessions
   },
 }

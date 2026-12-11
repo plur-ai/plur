@@ -44,19 +44,19 @@ describe('embeddings opt-out', () => {
         join(dir, 'config.yaml'),
         'embeddings:\n  enabled: false\n',
       )
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const _plur = new Plur({ path: dir })
-      const status = embedderStatus()
+      const plur = new Plur({ path: dir })
+      const status = plur.embedderStatus()
       expect(status.disabled).toBe(true)
       expect(status.disabledReason).toContain('config.yaml')
       expect(status.available).toBe(false)
+      // Process-global state is not clobbered by a single instance's config.yaml
+      expect(embedderStatus().disabled).toBe(false)
     })
 
     it('leaves embeddings enabled when config has no embeddings section', () => {
       // No config.yaml at all — defaults apply
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const _plur = new Plur({ path: dir })
-      const status = embedderStatus()
+      const plur = new Plur({ path: dir })
+      const status = plur.embedderStatus()
       expect(status.disabled).toBe(false)
       expect(status.disabledReason).toBeNull()
     })
@@ -66,9 +66,8 @@ describe('embeddings opt-out', () => {
         join(dir, 'config.yaml'),
         'embeddings:\n  enabled: true\n',
       )
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const _plur = new Plur({ path: dir })
-      const status = embedderStatus()
+      const plur = new Plur({ path: dir })
+      const status = plur.embedderStatus()
       expect(status.disabled).toBe(false)
     })
   })
