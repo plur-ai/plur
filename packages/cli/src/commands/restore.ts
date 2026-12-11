@@ -12,6 +12,17 @@ import yaml from 'js-yaml'
 import { detectPlurStorage, listBackups, loadConfig, pinDecision, planRestore, restoreBackup, checkOwnerTerminal, confirmOwner, resolveFolderPolicy, RemoteOnlyWriteError, type PinActor, type RestorePlan } from '@plur-ai/core'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  list: { flag: '--list', kind: 'boolean' },
+  yes: { flag: '--yes', kind: 'boolean' },
+  force: { flag: '--force', kind: 'boolean' },
+  keepForgotten: { flag: '--keep-forgotten', kind: 'boolean' },
+  bringBackForgotten: { flag: '--bring-back-forgotten', kind: 'boolean' },
+  queue: { flag: '--queue', kind: 'boolean' },
+  date: { flag: '--date', kind: 'string' },
+} as const satisfies FlagSpec
 
 /** Ids of the rows in force as pins (present, active, pinned) in a store file; empty for a file that does not read. */
 function livePinIds(file: string): Set<string> {
@@ -74,26 +85,11 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const root = paths.root
   const storePath = paths.engrams
 
-  let list = false
-  let confirm = false
-  let force = false
-  let keepForgotten = false
-  let bringBack = false
-  let queue = false
-  let date: string | undefined
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--list') list = true
-    else if (arg === '--yes') confirm = true
-    else if (arg === '--force') force = true
-    else if (arg === '--keep-forgotten') keepForgotten = true
-    else if (arg === '--bring-back-forgotten') bringBack = true
-    else if (arg === '--queue') queue = true
-    else if (arg === '--date' && i + 1 < args.length) date = args[++i]
-    else if (arg === '--help' || arg === '-h') usage()
-    else usage()
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.length > 0 || parsed.positionals.length > 0 || parsed.error) usage()
+  const { list, yes: confirm, force, keepForgotten, date } = parsed.values
+  let bringBack = parsed.values.bringBackForgotten
+  let queue = parsed.values.queue
 
   if (keepForgotten && bringBack) return exit(1, '--keep-forgotten and --bring-back-forgotten exclude each other.')
 

@@ -13,7 +13,7 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { isIPv6 } from 'node:net'
 import { resolveLang, strings } from './i18n.js'
-import { renderBrowse, renderPage } from './views.js'
+import { htmlEscape, renderBrowse, renderPage } from './views.js'
 import type { EngramRow } from './query.js'
 
 /** Where to send people who want to help. */
@@ -218,9 +218,7 @@ function cookieValue(header: string | undefined): string | undefined {
 
 /** Minimal HTML error page. Escaped: a store path is not trusted markup. */
 function errorPage(message: string, reason = 'PLUR could not read the store.'): string {
-  const safe = message
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+  const safe = htmlEscape(message)
   return renderPage({
     title: 'PLUR Memory — error',
     body: `<header class="hero"><h1 class="hero-title">Memory unavailable</h1>

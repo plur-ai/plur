@@ -155,7 +155,7 @@ async function change(plur: Plur, scope: string, key: string, text: string | nul
   for (const { id } of old) {
     if (id === keep) continue
     try {
-      await plur.forget(id, undefined, { force: true, scope: 'primary' })
+      await plur.forget(id, undefined, { force: true, store: 'primary' })
     } catch (err) {
       // Another writer may have removed it first.
       if ((await rowsIn(plur, scope)).some(r => r.id === id)) throw err
@@ -170,7 +170,7 @@ async function save(plur: Plur, scope: string, key: string, text: string): Promi
   if (own && saved.scope === scope) return saved.id
   // PLUR moves text that looks sensitive out of a project scope. The digest
   // makes the statement this item's own, so it can go.
-  if (own) await plur.forget(saved.id, undefined, { force: true, scope: 'primary' })
+  if (own) await plur.forget(saved.id, undefined, { force: true, store: 'primary' })
   throw new Error(`PLUR did not keep this value as given in ${scope} (memory ${saved.id}, scope ${saved.scope}, ${saved.delivery})`)
 }
 

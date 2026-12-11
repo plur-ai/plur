@@ -1,6 +1,7 @@
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { summariseProvenance, renderProvenanceSummary } from '@plur-ai/core'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /**
  * Where a memory came from.
@@ -10,7 +11,12 @@ import { summariseProvenance, renderProvenanceSummary } from '@plur-ai/core'
  * an explicit "not recorded" reads as the truth.
  */
 /** Flags this command accepts. */
-export const FLAGS = ['--record', '--write']
+export const FLAG_SPEC = {
+  record: { flag: '--record', kind: 'boolean' },
+  write: { flag: '--write', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** Trim to a length in CHARACTERS, so an emoji is never cut in half. */
 function clip(text: string, max: number): string {
@@ -19,11 +25,12 @@ function clip(text: string, max: number): string {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const query = args.find(a => !a.startsWith('-'))
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const query = parsed.positionals[0]
   // --json is the repo-wide "machine output" flag. --record asks for the
   // JSON-LD document itself, which is a different thing.
-  const wantsRecord = args.includes('--record')
-  const write = args.includes('--write')
+  const wantsRecord = parsed.values.record
+  const write = parsed.values.write
 
   /** Report a failure the way the caller asked, and exit non-zero. */
   const fail = (message: string, extra: Record<string, unknown> = {}): never => {

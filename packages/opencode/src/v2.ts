@@ -2,10 +2,10 @@ import type { Plugin } from '@opencode/plugin'
 import { resolve } from 'node:path'
 import {
   Plur, allowBackgroundModelLoad, renderMemoryBlock, folderAskOnce,
-  findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteSuppressedNotice, projectRemoteWithheldNotice,
+  findProjectConfigPath, readProjectConfigFromPath, resolveProjectRemoteFromConfig, projectRemoteRefusalNotice, projectRemoteSuppressedNotice, projectRemoteWithheldNotice,
   sessionSettings, skippedStoreNotice, semanticSearchNotice, loadConfig, withDeadline, DEADLINE_MISSED,
 } from '@plur-ai/core'
-import { folderPolicy, resolveTrustedScope, projectRemoteRefusalNotice } from './scope.js'
+import { folderPolicy, resolveTrustedScope } from './scope.js'
 import { learnFromTurn, learnFromUserText } from './learn.js'
 import { folderAskReminder, plurOnPath, PLUR_CLI_MISSING } from './ask.js'
 import { INJECT_TIMEOUT_MS } from './timeout.js'

@@ -18,9 +18,18 @@ import { exit, outputJson, outputText, shouldOutputJson } from '../output.js'
 import { installExtension } from '../lib/extension-install.js'
 import { askOwner, type AskOwner } from '../lib/extension-owner.js'
 import { resolveLlmOrExit } from '../lib/llm-bridge.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
-export const FLAGS = ['--kind', '--partition', '--limit', '--name', '--job', '--scope']
-export const FLAGS_WITH_VALUES = FLAGS
+export const FLAG_SPEC = {
+  kind: { flag: '--kind', kind: 'string' },
+  partition: { flag: '--partition', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  name: { flag: '--name', kind: 'string' },
+  job: { flag: '--job', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE = `Usage:
   plur extensions list
@@ -72,13 +81,10 @@ export function approvalText({ manifest, hash, files, policies, previous }: Appr
 }
 
 export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = askOwner): Promise<void> {
-  const values: Record<string, string> = {}
-  const words: string[] = []
-  for (let i = 0; i < args.length; i++) {
-    if (FLAGS.includes(args[i])) values[args[i]] = args[++i] ?? ''
-    else words.push(args[i])
-  }
-  const [sub = 'list', target, ...rest] = words
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) return exit(1, `${parsed.error}\n${USAGE}`)
+  const values = parsed.values
+  const [sub = 'list', target, ...rest] = parsed.positionals
   const json = shouldOutputJson(flags)
   const root = resolve(plurRoot(flags.path))
   const fail = (message: string): never => {
@@ -116,12 +122,12 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
     const llm = resolveLlmOrExit({})
     const plur = createPlur(flags, llm ? { extensionLlm: llm.llm } : {})
     const jobs = await plur.runExtensionJobs({
-      ...(values['--name'] !== undefined ? { name: values['--name'] } : {}),
-      ...(values['--job'] !== undefined ? { job: values['--job'] } : {}),
-      ...(values['--scope'] !== undefined ? { scopes: [values['--scope']] } : {}),
+      ...(values.name !== undefined ? { name: values.name } : {}),
+      ...(values.job !== undefined ? { job: values.job } : {}),
+      ...(values.scope !== undefined ? { scopes: [values.scope] } : {}),
     })
     const problems = plur.extensionProblems()
-    if (jobs.some(j => j.status === 'failed') || (jobs.length === 0 && (values['--name'] ?? values['--job']) !== undefined)) process.exitCode = 1
+    if (jobs.some(j => j.status === 'failed') || (jobs.length === 0 && (values.name ?? values.job) !== undefined)) process.exitCode = 1
     if (json) return outputJson({ jobs, ...(problems.length ? { problems } : {}) })
     for (const p of problems) process.stderr.write(`${plain(p)}\n`)
     if (jobs.length === 0) outputText('No jobs to run here. An extension runs only when approved, and only in a folder where memory is on (plur folders).')
@@ -195,17 +201,17 @@ export async function run(args: string[], flags: GlobalFlags, ask: AskOwner = as
 
   if (sub === 'records') {
     const streams = recordStreams(root, target)
-    const kind = values['--kind']
+    const kind = values.kind
     if (kind === undefined) {
       if (json) return outputJson({ extension: target, streams })
       outputText(streams.length ? `Records of ${target}:` : `${target} has no records.`)
       for (const s of streams) outputText(`  --kind ${s.kind}${s.partition !== undefined ? ` --partition ${JSON.stringify(s.partition)}` : ''}`)
       return
     }
-    const limit = values['--limit'] === undefined ? 50 : Number(values['--limit'])
+    const limit = values.limit === undefined ? 50 : Number(values.limit)
     if (!Number.isInteger(limit) || limit < 1) return fail('--limit needs a whole number of 1 or more.')
-    const records = await extensionRecords(new FileAppendLog(extensionsDir(root)), target, {}, values['--partition']).list(kind, { limit })
-    if (json) return outputJson({ extension: target, kind, partition: values['--partition'] ?? null, records })
+    const records = await extensionRecords(new FileAppendLog(extensionsDir(root)), target, {}, values.partition).list(kind, { limit })
+    if (json) return outputJson({ extension: target, kind, partition: values.partition ?? null, records })
     for (const r of records) outputText(`${r.timestamp} ${JSON.stringify(r.data)}`)
     return
   }

@@ -18,7 +18,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as realFs from 'node:fs'
-import { join, dirname } from 'node:path'
+import { join, dirname, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -559,14 +559,46 @@ describe('no config writer bypasses it', () => {
     // registerEnterpriseServer's own POSIX chmod is replaced by writeConfigFile's (one rule).
     expect(read('index.ts')).not.toMatch(/chmodSync\(this\.paths\.config/)
   })
-  it('the Plur class (index.ts and src/plur/*.ts) has no atomicWrite(this.paths.config call left, and no owner-only step of its own', () => {
-    const plurFiles = ['index.ts', ...realFs.readdirSync(join(SRC, 'plur')).filter((f: string) => f.endsWith('.ts')).map((f: string) => join('plur', f))]
-    expect(plurFiles.length).toBeGreaterThan(10)
-    for (const f of plurFiles) {
-      expect(read(f), f).not.toMatch(/atomicWrite\(this\.paths\.config/)
-      // registerEnterpriseServer's own POSIX chmod is replaced by writeConfigFile's (one rule).
-      expect(read(f), f).not.toMatch(/chmodSync\(this\.paths\.config/)
+  /** Every `.ts` file under src/, as a path relative to it. Read whole, so code that moves to another file stays covered. */
+  const sourceFiles = (dir = SRC): string[] => realFs.readdirSync(dir, { withFileTypes: true }).flatMap((e: { name: string; isDirectory(): boolean }) =>
+    e.isDirectory() ? sourceFiles(join(dir, e.name)) : e.name.endsWith('.ts') ? [relative(SRC, join(dir, e.name))] : [])
+  /**
+   * Every call (TypeScript parser) that writes a file or sets its mode and whose FIRST argument is
+   * config.yaml's path: `<anything>.paths.config` (the Plur instance, as `this` or under any other
+   * name) or a `configPath`. The one function that may do that is writeConfigFile.
+   */
+  const directConfigWrites = (src: string): string[] => {
+    const found: string[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && n.arguments.length > 0
+        && /(^|\.)(atomicWrite|writeFileSync|appendFileSync|chmodSync)$/.test(n.expression.getText(file).replace(/\s+/g, ''))
+        && /(\.paths\.config|(^|\.)configPath)$/.test(n.arguments[0].getText(file).replace(/\s+/g, ''))) found.push(n.getText(file))
+      ts.forEachChild(n, visit)
     }
+    const file = ts.createSourceFile('x.ts', src, ts.ScriptTarget.Latest, true)
+    visit(file)
+    return found
+  }
+  it('the guard sees a direct write whatever the Plur instance is called, and ignores the config path anywhere but first', () => {
+    expect(directConfigWrites('atomicWrite(this.paths.config, text)')).toHaveLength(1)
+    expect(directConfigWrites('atomicWrite(plur.paths.config, yaml.dump(data), { durable: true })')).toHaveLength(1)
+    expect(directConfigWrites('fs.writeFileSync(state.plur.paths.config, text)')).toHaveLength(1)
+    expect(directConfigWrites('chmodSync(this.paths.config, 0o600)')).toHaveLength(1)
+    expect(directConfigWrites('atomicWrite(configPath, text)')).toHaveLength(1)
+    expect(directConfigWrites('writeConfigFile(this.paths.config, text)')).toHaveLength(0)
+    expect(directConfigWrites('atomicWrite(journalPath, JSON.stringify({ config: resolve(configPath) }))')).toHaveLength(0)
+    expect(directConfigWrites('readFileSync(this.paths.config, "utf8")')).toHaveLength(0)
+  })
+  it('no source file writes config.yaml or sets its mode itself: the Plur class, wherever its code lives, goes through writeConfigFile', () => {
+    const files = sourceFiles()
+    // The rule has a subject only while the shared writer is where the exclusion below says, and the
+    // code that knows config.yaml's path is among the files read.
+    expect(read('config-file.ts')).toMatch(/export function writeConfigFile\b/)
+    const knowThePath = files.filter(f => /\.paths\.config\b/.test(read(f)))
+    expect(knowThePath.length, 'no source file mentions <instance>.paths.config: this test would check nothing').toBeGreaterThan(0)
+    const offenders = files.filter(f => f !== 'config-file.ts')
+      .flatMap(f => directConfigWrites(read(f)).map(call => `${f}: ${call.replace(/\s+/g, ' ').slice(0, 80)}`))
+    expect(offenders).toEqual([])
   })
   /** Every `atomicWrite(...)` call (TypeScript parser) whose arguments name CONFIG_FILE_MODE. */
   const callsWithConfigMode = (src: string): string[] => {

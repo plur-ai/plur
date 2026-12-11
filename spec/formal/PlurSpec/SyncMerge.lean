@@ -29,6 +29,14 @@ Assumptions and limits, not tied to code:
 
 Replayed on real code by `sync-steps.test.ts` (stopped at every step), `sync-gaps.test.ts`,
 `sync-large-store.test.ts`, `sync-marks.test.ts`, `sync-join.test.ts`, `sync-two-devices-offline.test.ts`.
+
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `sync.ts` and
+`sync-merge.ts` changed only their `isPlainObject` import from `plain-object.ts` to
+`canonical-json.ts`; no merge or sync branch changed.
+
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `sync.ts` and
+`sync-join.ts` changed only `SyncStoreUnreadableError` and `SyncJoinNeededError` to
+extend `PlurError`; no merge or sync branch changed.
 -/
 
 namespace PlurSpec.SyncMerge

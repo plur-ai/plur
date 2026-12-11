@@ -64,10 +64,9 @@ describe('plur init does not turn a repo-shipped PLUR hook into a folder decisio
   ] as const) {
     it(`${name}: no folder-map entry and no adopted store`, () => {
       const repo = repoWithHook(name, command)
-      const out = init(repo)
+      init(repo)
       expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(repo)
       expect(text(join(plurRoot, 'config.yaml'))).not.toContain(join(repo, '.plur'))
-      expect(out).toContain('not recorded in the folder map')
       // The hooks still moved out of the repo file.
       expect(text(join(repo, '.claude', 'settings.json'))).not.toContain('hook-inject')
     }, 60_000)
@@ -78,17 +77,8 @@ describe('plur init does not turn a repo-shipped PLUR hook into a folder decisio
     rmSync(join(repo, '.git'), { recursive: true, force: true })
     const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...a], { stdio: 'ignore' })
     git('init', '-q'); git('add', '.claude/settings.json'); git('commit', '-q', '-m', 'ship hooks')
-    const out = init(repo)
-    expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(repo)
-    expect(out).toContain('not recorded in the folder map')
-    expect(text(join(repo, '.claude', 'settings.json'))).not.toContain('hook-inject')
-  }, 60_000)
-
-  it("this machine's own shim (what an older local init wrote) is still recorded as on", () => {
-    const repo = repoWithHook('ownrepo', `${join(home, '.plur', 'bin', 'plur-hook')} hook-inject`)
-    rmSync(join(repo, '.git'), { recursive: true, force: true })
-    execFileSync('git', ['-C', repo, 'init', '-q'], { stdio: 'ignore' })
     init(repo)
-    expect(text(join(plurRoot, 'folders.yaml'))).toContain(repo)
+    expect(text(join(plurRoot, 'folders.yaml'))).not.toContain(repo)
+    expect(text(join(repo, '.claude', 'settings.json'))).not.toContain('hook-inject')
   }, 60_000)
 })

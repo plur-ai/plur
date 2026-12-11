@@ -39,10 +39,10 @@ describe('hook input and output', () => {
         return false
       }
     `)
-    const r = run(['hook-correction-detect'], JSON.stringify({ prompt: 'no, from now on always use pnpm', cwd: dir }), ['--import', pathToFileURL(preload).href])
+    const r = run(['hook-session-remind'], JSON.stringify({ cwd: dir }), ['--import', pathToFileURL(preload).href])
     expect(r.stderr).toContain('thrown after the write')
     expect(r.status).toBe(0)
-    expect(JSON.parse(r.stdout).hookSpecificOutput.hookEventName).toBe('UserPromptSubmit')
+    expect(JSON.parse(r.stdout).hookSpecificOutput.hookEventName).toBe('SessionStart')
   }, 90_000)
 
   it('hook-observe prints nothing', () => {
@@ -54,8 +54,7 @@ describe('hook input and output', () => {
     }
   }, 90_000)
 
-  it.each(['hook-inject', 'hook-session-guard', 'hook-session-mark', 'hook-session-end', 'hook-learn-check', 'hook-observe',
-    'hook-correction-detect', 'hook-revert-detect'])('%s: a payload that is not an object is an empty payload, not an error', hook => {
+  it.each(['hook-inject', 'hook-session-guard', 'hook-session-mark', 'hook-session-end', 'hook-learn-check', 'hook-observe'])('%s: a payload that is not an object is an empty payload, not an error', hook => {
     for (const input of ['null', '[]', '"text"', '7', '{broken', '']) {
       const r = run([hook], input)
       expect(r.stderr, `${hook} ${input}`).not.toContain('failed:')

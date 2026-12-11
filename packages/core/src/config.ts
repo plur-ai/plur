@@ -8,6 +8,7 @@ import { logger } from './logger.js'
 import { withLock } from './file-lock.js'
 import { writeConfigFile } from './config-file.js'
 import { isServerStoreEntry, expandServerEntry, serverEntryIdentities, EXPANDED_FROM, safeOrigin } from './store-expand.js'
+import { PlurError } from './errors.js'
 
 /**
  * Something in config.yaml that was not used as written. `key` is the path of
@@ -328,19 +329,17 @@ export function loadConfig(configPath: string): PlurConfig {
 }
 
 /** config.yaml exists but could not be read or parsed, so nothing was written over it. */
-export class ConfigUnreadableError extends Error {
-  code?: string
+export class ConfigUnreadableError extends PlurError {
   constructor(configPath: string, problem: string, code?: string) {
-    super(`cannot update ${configPath}: it ${problem}. Nothing was changed.`)
+    super(code ?? 'config_unreadable', `cannot update ${configPath}: it ${problem}. Nothing was changed.`)
     this.name = 'ConfigUnreadableError'
-    if (code) this.code = code
   }
 }
 
 /** A change to config.yaml that would make a setting or a store entry unusable. Nothing was written. */
-export class ConfigInvalidError extends Error {
+export class ConfigInvalidError extends PlurError {
   constructor(configPath: string, readonly issues: ConfigIssue[]) {
-    super(`refusing to write ${configPath}: the change would leave ${issues.map(i => `${i.key} unusable (${i.reason})`).join('; ')}. Nothing was changed.`)
+    super('config_invalid', `refusing to write ${configPath}: the change would leave ${issues.map(i => `${i.key} unusable (${i.reason})`).join('; ')}. Nothing was changed.`)
     this.name = 'ConfigInvalidError'
   }
 }

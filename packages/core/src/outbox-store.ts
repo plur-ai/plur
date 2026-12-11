@@ -222,9 +222,9 @@ function cancelsDelivery(inStore: Engram, queued: Engram): boolean {
 }
 
 /**
- * The queued rows among the stored ones, each before the first row saved after
- * it: where they were while both lived in one file. Duplicate and recurrence
- * checks take the first match, so the order decides which memory is credited.
+ * Interleave queued outbox rows into stored rows by creation timestamp so
+ * duplicate and recurrence checks credit the earliest saved memory regardless
+ * of which file holds it.
  */
 function inSavedOrder(stored: Engram[], waiting: Engram[]): Engram[] {
   if (waiting.length === 0) return stored

@@ -188,6 +188,20 @@ describe('#1048 review findings', () => {
 // ── The call sites, asserted as call sites ──────────────────────────────────
 
 describe('#1048 is wired into the paths that actually write', () => {
+  const readMcpToolsSource = async () => {
+    const { readdirSync, readFileSync } = await import('node:fs')
+    const { fileURLToPath } = await import('node:url')
+    const { dirname, join: j } = await import('node:path')
+    const root = j(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+    const toolsDir = j(root, 'packages/mcp/src/tools')
+    const src = readdirSync(toolsDir)
+      .filter(f => f.endsWith('.ts'))
+      .sort()
+      .map(f => readFileSync(j(toolsDir, f), 'utf8'))
+      .join('\n')
+    return { root, src }
+  }
+
   it('MCP, CLI and claw all pass session_id into LearnContext', async () => {
     // THE DEFECT THIS GUARDS: every unit test passed while
     // `sources[].session_id` was null on every shipping path, because the MCP
@@ -196,12 +210,13 @@ describe('#1048 is wired into the paths that actually write', () => {
     // had zero non-test callers. That is not a logic bug any unit test can see;
     // only an assertion about the call sites can.
     const { readFileSync } = await import('node:fs')
-    const { fileURLToPath } = await import('node:url')
-    const { dirname, join: j } = await import('node:path')
-    const root = j(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
+    const { join: j } = await import('node:path')
+    const { root, src: mcpSrc } = await readMcpToolsSource()
+
+    expect(mcpSrc, 'packages/mcp/src/tools/*.ts must thread session_id into the learn context')
+      .toMatch(/session_id: _resolveInjectionSession\(args\)/)
 
     const cases: Array<[string, RegExp]> = [
-      ['packages/mcp/src/tools.ts', /session_id: _resolveInjectionSession\(args\)/],
       ['packages/cli/src/commands/learn.ts', /session_id: process\.env\.PLUR_SESSION_ID/],
       ['packages/claw/src/context-engine.ts', /session_id: sessionDigest\(sessionKey\)/], // a digest, not the raw OpenClaw key (0.23 audit, finding 20)
     ]
@@ -212,11 +227,7 @@ describe('#1048 is wired into the paths that actually write', () => {
   })
 
   it('plur_learn_batch attributes its writes too', async () => {
-    const { readFileSync } = await import('node:fs')
-    const { fileURLToPath } = await import('node:url')
-    const { dirname, join: j } = await import('node:path')
-    const root = j(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-    const src = readFileSync(j(root, 'packages/mcp/src/tools.ts'), 'utf8')
+    const { src } = await readMcpToolsSource()
     // Two occurrences: the single-write handler and the batch handler.
     expect(src.match(/session_id: _resolveInjectionSession\(args\)/g)?.length ?? 0)
       .toBeGreaterThanOrEqual(2)

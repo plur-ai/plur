@@ -6,6 +6,7 @@ import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { folderReadContext } from '../lib/folder-gate.js'
 import { extensionFields, extensionLines } from '../lib/extension-output.js'
 import { hintsOption, takeHint } from '../lib/hints.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /**
  * Flags this command accepts.
@@ -14,9 +15,18 @@ import { hintsOption, takeHint } from '../lib/hints.js'
  * as filters. `--type` is not declared: core recall has no filter for it, so
  * the argv check refuses it instead of ignoring it.
  */
-export const FLAGS_WITH_VALUES = ['--as', '--roles', '--limit', '--scope', '--domain', '--tags', '--hint']
+export const FLAG_SPEC = {
+  as: { flag: '--as', kind: 'string' },
+  roles: { flag: '--roles', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+  tags: { flag: '--tags', kind: 'string' },
+  hint: { flag: '--hint', kind: 'strings' },
+  includeReplaced: { flag: '--include-replaced', kind: 'boolean' },
+} as const satisfies FlagSpec
 
-export const FLAGS = ['--limit', '--scope', '--domain', '--tags', '--hint', '--include-replaced', '--as', '--roles']
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /**
  * Whether this process has already asked for a remote recall. The
@@ -29,31 +39,18 @@ let warmUpSpent = false
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, parsed.error)
+  const v = parsed.values
 
-  let query = ''
-  let limit = 10
-  let scope: string | undefined
-  let domain: string | undefined
-  let tags: string[] | undefined
+  const query = parsed.positionals[0] ?? ''
+  const limit = v.limit !== undefined ? parseInt(v.limit, 10) : 10
+  const scope = v.scope
+  const domain = v.domain
+  const tags = v.tags !== undefined ? v.tags.split(',').map(t => t.trim()).filter(Boolean) : undefined
   const hints: Record<string, unknown> = {}
-  let include_replaced = false
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--limit' && i + 1 < args.length) { limit = parseInt(args[++i], 10); i++ }
-    else if ((arg === '--as' || arg === '--roles') && i + 1 < args.length) i += 2
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else if (arg === '--tags' && i + 1 < args.length) { tags = args[++i].split(',').map(t => t.trim()).filter(Boolean); i++ }
-    else if (arg === '--hint') { takeHint(args[++i], hints); i++ }
-    else if (arg === '--include-replaced') { include_replaced = true; i++ }
-    // `--` ends flag parsing: the next token is the query, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!query && i + 1 < args.length) query = args[i + 1]; break }
-    else if (!query) { query = arg; i++ }
-    else { i++ }
-  }
+  for (const h of v.hint) takeHint(h, hints)
+  const include_replaced = v.includeReplaced
 
   if (!query) {
     exit(1, 'Usage: plur recall <query> [--limit <n>] [--scope <scope>] [--domain <prefix>] [--tags a,b] [--include-replaced] [--hint key=value]')

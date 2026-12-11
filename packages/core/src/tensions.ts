@@ -127,10 +127,20 @@ export interface TemporalGateOptions {
   now?: string
 }
 
+const CONTRADICTION_DEFINITION =
+  'Two statements CONTRADICT when one asserts X is true and the other asserts X is false, different, or mutually exclusive.\n' +
+  'Do NOT flag as contradictions: different topics in the same domain, complementary facts, or unrelated statements that happen to share keywords.'
+
+const TEMPORAL_EVOLUTION_GUIDANCE =
+  'consider whether the difference reflects a genuine contradiction about the same claim, or temporal evolution of a changing situation — statements that were each true when recorded, describing how events unfolded over time, do NOT contradict.'
+
+function formatDaysApart(days: number): string {
+  return days === 0 ? 'on the same day' : `${days} day${days === 1 ? '' : 's'} apart`
+}
+
 function temporalGuidance(dateA: string, dateB: string): string {
-  const days = daysApart(dateA, dateB)
-  const apart = days === 0 ? 'on the same day' : `${days} day${days === 1 ? '' : 's'} apart`
-  return `The statements were recorded ${apart} (A: ${dateA}, B: ${dateB}). Consider whether the difference reflects a genuine contradiction about the same claim, or temporal evolution of a changing situation — statements that were each true when recorded, describing how events unfolded over time, do NOT contradict.`
+  const apart = formatDaysApart(daysApart(dateA, dateB))
+  return `The statements were recorded ${apart} (A: ${dateA}, B: ${dateB}). C${TEMPORAL_EVOLUTION_GUIDANCE.slice(1)}`
 }
 
 export function buildContradictionPrompt(
@@ -148,8 +158,7 @@ ${label(a, 'A')}
 ${label(b, 'B')}
 "${b.statement}"
 
-Two statements CONTRADICT when one asserts X is true and the other asserts X is false, different, or mutually exclusive.
-Do NOT flag as contradictions: different topics in the same domain, complementary facts, or unrelated statements that happen to share keywords.
+${CONTRADICTION_DEFINITION}
 ${bothDated ? `${temporalGuidance(a.date!, b.date!)}\n` : ''}
 Respond in this EXACT format:
 CONTRADICTS: yes|no
@@ -190,9 +199,8 @@ export function buildBatchContradictionPrompt(
   const blocks = pairs
     .map(([a, b], i) => {
       const bothDated = Boolean(a.date && b.date)
-      const apart = bothDated ? daysApart(a.date!, b.date!) : undefined
       const header = bothDated
-        ? `PAIR ${i + 1} (recorded ${apart === 0 ? 'on the same day' : `${apart} day${apart === 1 ? '' : 's'} apart`}):`
+        ? `PAIR ${i + 1} (recorded ${formatDaysApart(daysApart(a.date!, b.date!))}):`
         : `PAIR ${i + 1}:`
       const dateTag = (s: JudgeStatement) => (bothDated ? ` (${s.date})` : '')
       return `${header}
@@ -205,14 +213,11 @@ B [${b.id}]${dateTag(b)}: "${b.statement}"`
     .map((_, i) => `PAIR_${i + 1}: CONTRADICTS: yes|no | CONFIDENCE: 0.0-1.0 | REASON: <one sentence>`)
     .join('\n')
 
-  const temporalNote = anyDated
-    ? '\nFor dated pairs, consider whether the difference reflects a genuine contradiction about the same claim, or temporal evolution of a changing situation — statements that were each true when recorded, describing how events unfolded over time, do NOT contradict.'
-    : ''
+  const temporalNote = anyDated ? `\nFor dated pairs, ${TEMPORAL_EVOLUTION_GUIDANCE}` : ''
 
   return `You are a memory consistency checker. For each numbered pair of statements below, determine whether the two statements CONTRADICT each other.
 
-Two statements CONTRADICT when one asserts X is true and the other asserts X is false, different, or mutually exclusive.
-Do NOT flag as contradictions: different topics in the same domain, complementary facts, or unrelated statements that happen to share keywords.
+${CONTRADICTION_DEFINITION}
 Judge each pair independently.${temporalNote}
 
 ${blocks}

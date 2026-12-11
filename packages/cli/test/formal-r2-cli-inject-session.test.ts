@@ -6,7 +6,7 @@ import { spawn } from 'child_process'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
 import { acquireInjectLock } from '../src/commands/hook-inject.js'
-import { hookSessionKeys } from '../src/lib/session-key.js'
+import { hookSessionKeys } from '@plur-ai/core'
 import { ticketCounter } from '../src/lib/codex-hook-io.js'
 
 /**

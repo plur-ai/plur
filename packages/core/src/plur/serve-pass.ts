@@ -7,7 +7,6 @@
  */
 import type { Plur } from '../index.js'
 import type { RankingInfo } from '../hybrid-search.js'
-import { embedderStatus } from '../embeddings.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { generateInjectionId } from '../history.js'
 import { getPackMetadata, isInjectVisible } from '../inject.js'
@@ -105,7 +104,7 @@ export class ServePass {
     const { plur } = this
     const found = new Map<string, Engram>()
     for (const row of await plur._rowsByIds(ids)) if (ids.includes(row.id) && !found.has(row.id)) found.set(row.id, row)
-    const asker = { scope: options?.scope, scopes: this.plan.scopes && [...this.plan.scopes], requester: options?.requester, session: sessionOf(options) }
+    const asker = { scope: options?.scope, scopes: this.plan.scopes && [...this.plan.scopes], requester: options?.requester, session: sessionOf(options), defaultScope: options?.defaultScope }
     const decide = compileServe({ ...plur._serveRequest('automatic', asker), options: {} })
     const current = new Set((await plur._withoutReplaced([...found.values()], asker)).map(e => e.id))
     let rows = ids.flatMap(id => found.get(id) ?? []).filter(e => decide(e as ServableEngram).serve && current.has(e.id) && this.matches(e))
@@ -131,7 +130,7 @@ export class ServePass {
   /** `mode` is the search's own report; an empty map counts only while the model works. */
   private embedderRan(closeness: ReadonlyMap<string, number> | undefined, mode?: string): boolean {
     if (closeness?.size) return true
-    return (mode === undefined ? closeness !== undefined : mode === 'hybrid') && embedderStatus().available
+    return (mode === undefined ? closeness !== undefined : mode === 'hybrid') && this.plur.embedderStatus().available
   }
 
   async afterServe(items: readonly ServedItem[], closeness: ReadonlyMap<string, number> | undefined, mode?: string): Promise<ExtensionContextBlock[]> {

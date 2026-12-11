@@ -1,0 +1,99 @@
+import * as fs from 'fs'
+import * as yaml from 'js-yaml'
+import type { Engram } from '../schemas/engram.js'
+import { PackManifestSchema, type PackManifest } from '../schemas/pack.js'
+import { logger } from '../logger.js'
+import { loadEngrams } from '../engrams.js'
+
+/**
+ * Pack manifest and engram loading (`loadPack`, `loadAllPacks`,
+ * `isTransientPackDir`, split from engrams.ts).
+ */
+
+export interface LoadedPack {
+  manifest: PackManifest
+  engrams: Engram[]
+  /** The directory's name under the packs directory, when the pack was loaded from there. */
+  dir?: string
+  /** The licence the manifest itself names; `manifest.license` falls back to a default nobody chose. */
+  statedLicense?: string
+}
+
+function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
+  const content = fs.readFileSync(filePath, 'utf8')
+  const match = content.match(/^---\n([\s\S]*?)\n---/)
+  if (!match) throw new Error(`No frontmatter found in ${filePath}`)
+  return yaml.load(match[1]) as Record<string, any>
+}
+
+export function loadPack(packDir: string): LoadedPack {
+  const skillMdPath = `${packDir}/SKILL.md`
+  const manifestYamlPath = `${packDir}/manifest.yaml`
+  const engramsPath = `${packDir}/engrams.yaml`
+
+  // SKILL.md is the canonical manifest. manifest.yaml is DEPRECATED: it still
+  // loads (with a warning) and installPack auto-upgrades the installed copy to
+  // SKILL.md, so existing manifest.yaml packs keep working.
+  let rawManifest: Record<string, any>
+  if (fs.existsSync(skillMdPath)) {
+    rawManifest = parseSkillMdFrontmatter(skillMdPath)
+  } else if (fs.existsSync(manifestYamlPath)) {
+    logger.warning(
+      `[plur:packs] ${packDir} ships a manifest.yaml — deprecated; use SKILL.md frontmatter. ` +
+      `It is read for now and auto-upgraded to SKILL.md on install.`,
+    )
+    rawManifest = yaml.load(fs.readFileSync(manifestYamlPath, 'utf8')) as Record<string, any>
+  } else {
+    throw new Error(`No SKILL.md found in ${packDir} — a knowledge pack must ship a SKILL.md (manifest.yaml is deprecated)`)
+  }
+
+  // Validate the frontmatter, not just its presence: a SKILL.md with no
+  // (or an invalid) manifest must fail with a clear error, not load empty.
+  const result = PackManifestSchema.safeParse(rawManifest)
+  if (!result.success) {
+    const why = result.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
+    throw new Error(`Invalid pack manifest in ${packDir} — SKILL.md frontmatter failed validation: ${why}`)
+  }
+
+  const manifest = result.data
+  const engrams = loadEngrams(engramsPath)
+  return { manifest, engrams, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
+}
+
+/**
+ * A directory an install creates next to the live pack and removes again
+ * (`<dest>.installing-<pid>-<ms>` while staging, `<dest>.replacing-<pid>-<ms>`
+ * during the swap). A crash can leave one behind. It is never a pack in its
+ * own right — it carries the same manifest name as the pack it shadows — so
+ * nothing that walks the packs directory may treat it as one.
+ */
+export function isTransientPackDir(entry: string): boolean {
+  return /\.(installing|replacing)-\d+-\d+$/.test(entry)
+}
+
+export function loadAllPacks(packsDir: string): LoadedPack[] {
+  if (!fs.existsSync(packsDir)) return []
+  const packs: LoadedPack[] = []
+  for (const entry of fs.readdirSync(packsDir)) {
+    // An install's staging / displaced copy is not a pack: it shares the live
+    // pack's manifest name and would load its engrams twice.
+    if (isTransientPackDir(entry)) continue
+    const packDir = `${packsDir}/${entry}`
+    // An entry can vanish between readdir and stat — the registry lock file
+    // released by a concurrent install or migration, or a staging directory
+    // renamed into place. That is not an error in this listing.
+    let isDir: boolean
+    try { isDir = fs.statSync(packDir).isDirectory() } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw err
+    }
+    if (!isDir) continue
+    if (!fs.existsSync(`${packDir}/SKILL.md`) && !fs.existsSync(`${packDir}/manifest.yaml`)) continue
+    try {
+      packs.push({ ...loadPack(packDir), dir: entry })
+    } catch (err) {
+      logger.warning(`Failed to load pack ${entry}: ${err}`)
+    }
+  }
+  return packs
+}

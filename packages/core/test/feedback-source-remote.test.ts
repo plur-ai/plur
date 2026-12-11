@@ -141,9 +141,9 @@ describe('remote feedback source (#1310)', () => {
 
   it('a capability learned from an earlier /me (session start) costs no further call', async () => {
     server.setMe({ capabilities: [FEEDBACK_SOURCE_CAPABILITY] })
-    await new RemoteStore(baseUrl, TOKEN, SCOPE).me()
-    server.meCalls = 0
     const plur = new Plur({ path: dir })
+    await plur._getRemoteDriver({ url: baseUrl, token: TOKEN, scope: SCOPE }).me()
+    server.meCalls = 0
     await plur.feedback(serverId, 'positive', SCOPE, { source: 'auto' })
     expect(server.meCalls).toBe(0)
     expect(server.feedbackBodies).toEqual([{ signal: 'positive', source: 'auto' }])

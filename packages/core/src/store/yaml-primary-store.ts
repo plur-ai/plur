@@ -6,7 +6,7 @@
 import * as fs from 'fs'
 import { loadEngrams, saveEngrams } from '../engrams.js'
 import type { Engram } from '../schemas/engram.js'
-import type { AsyncPrimaryStore, PrimaryStoreKind, SaveOptions } from './primary-store.js'
+import type { PrimaryStore, PrimaryStoreKind, SaveOptions } from './primary-store.js'
 
 /**
 /**
@@ -20,7 +20,7 @@ import type { AsyncPrimaryStore, PrimaryStoreKind, SaveOptions } from './primary
  */
 export const AVG_YAML_BYTES_PER_ENGRAM = 2400
 
-export class YamlPrimaryStore implements AsyncPrimaryStore {
+export class YamlPrimaryStore implements PrimaryStore {
   readonly kind: PrimaryStoreKind = 'yaml'
 
   /**

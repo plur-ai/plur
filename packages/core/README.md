@@ -64,15 +64,13 @@ Search is fully local: BM25 over enriched text + BGE-small-en-v1.5 embeddings + 
 
 ## Search modes
 
-Five modes, from fastest to most accurate:
+Three modes, from fastest to most accurate:
 
 | Method | Speed | API calls | Best for |
 |--------|-------|-----------|----------|
 | `recall(query)` | Instant | None | Quick keyword lookup |
 | `recallSemantic(query)` | ~200ms | None | Meaning-based search (local embeddings) |
 | `recallHybrid(query)` | ~200ms | None | **Best default** — BM25 + embeddings via RRF |
-| `recallAsync(query, { llm })` | ~1s | 1 LLM call | LLM-assisted semantic filtering |
-| `recallExpanded(query, { llm })` | ~3s | 3-5 LLM calls | Query expansion for exhaustive retrieval |
 
 ## Full API
 
@@ -82,8 +80,6 @@ Five modes, from fastest to most accurate:
 | `recall(query, options?)` | BM25 keyword search — instant, zero cost |
 | `recallHybrid(query, options?)` | BM25 + embeddings merged via RRF — best default |
 | `recallSemantic(query, options?)` | Embedding-only search — meaning over keywords |
-| `recallAsync(query, { llm })` | LLM-assisted semantic filtering |
-| `recallExpanded(query, { llm })` | Query expansion + hybrid + RRF merge |
 | `inject(task, options?)` | Select engrams for a task within a token budget |
 | `feedback(id, signal)` | Rate an engram — trains injection relevance over time |
 | `forget(id, reason?)` | Retire an engram (history preserved) |

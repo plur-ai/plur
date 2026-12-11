@@ -4,4 +4,4 @@
  * config.yaml and maps the folder in folders.yaml; nothing is written to the
  * folder itself.
  */
-export { run } from './remote.js'
+export { run, FLAG_SPEC, FLAGS, FLAGS_WITH_VALUES } from './remote.js'

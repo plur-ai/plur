@@ -1,6 +1,5 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
-import { dirname } from 'path'
 import { isPlurHookCommand } from './lib/hook-command.js'
+import { readJsonObject, writeJsonConfig } from './lib/hook-config-io.js'
 
 /**
  * Support for Cursor's `.cursor/hooks.json`. Structurally different from
@@ -90,19 +89,11 @@ export function mergeCursorHooks(config: CursorHooksConfig, additions: Record<st
 }
 
 export function readCursorHooksConfig(path: string): CursorHooksConfig {
-  if (!existsSync(path)) return { version: 1, hooks: {} }
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { version: 1, hooks: {} }
-    // Spread first: unknown top-level keys survive the round trip, as in the
-    // codex writer.
-    return { ...parsed, version: parsed.version ?? 1, hooks: parsed.hooks ?? {} }
-  } catch {
-    return { version: 1, hooks: {} }
-  }
+  const parsed = readJsonObject(path)
+  // Spread first: unknown top-level keys survive the round trip.
+  return { ...parsed, version: (parsed.version as number | undefined) ?? 1, hooks: (parsed.hooks as Record<string, CursorHookEntry[]> | undefined) ?? {} }
 }
 
 export function writeCursorHooksConfig(path: string, config: CursorHooksConfig): void {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(config, null, 2) + '\n')
+  writeJsonConfig(path, config)
 }

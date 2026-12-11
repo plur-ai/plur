@@ -58,7 +58,7 @@ if (args[0] === '--') {
     : "`--` goes after the command, not before it: plur <command> -- <value>. Run 'plur --help' for usage.")
 }
 const command = args[0]
-const commandArgs = separatedArgs(command, args.slice(1))
+const rawCommandArgs = args.slice(1)
 
 const COMMANDS: Record<string, string> = {
   learn: './commands/learn.js',
@@ -131,8 +131,6 @@ const COMMANDS: Record<string, string> = {
   'hook-session-mark': './commands/hook-session-mark.js',
   'hook-session-remind': './commands/hook-session-remind.js',
   'hook-session-resume': './commands/hook-session-resume.js',
-  'hook-correction-detect': './commands/hook-correction-detect.js',
-  'hook-revert-detect': './commands/hook-revert-detect.js',
   'hook-cursor-session-start': './commands/hook-cursor-session-start.js',
   'hook-cursor-guard': './commands/hook-cursor-guard.js',
   'hook-cursor-post-tool': './commands/hook-cursor-post-tool.js',
@@ -175,31 +173,6 @@ async function drainPendingIndexWork(): Promise<void> {
   } catch { /* derived index — never fail a command over it */ }
 }
 
-/**
- * `--` for the commands that do not parse it themselves.
- *
- * The global parser passes `--` through so a command can see where values
- * start. Eight commands read it (below); every other one would take `--` as
- * its first positional (`plur trust -- <dir>` would trust a directory named
- * `--`). For those the separator is dropped and the values after it stay
- * positional. They parse
- * any `-…` token as one of their own flags, so a value that begins with `-`
- * after `--` is refused rather than silently read as a flag.
- */
-function separatedArgs(cmd: string | undefined, rest: string[]): string[] {
-  const SEPARATOR_AWARE = new Set([
-    'learn', 'recall', 'inject', 'forget', 'capture', 'timeline', 'similarity-search', 'ingest',
-  ])
-  const at = rest.indexOf('--')
-  if (!cmd || at === -1 || SEPARATOR_AWARE.has(cmd) || cmd.startsWith('hook-')) return rest
-  const values = rest.slice(at + 1)
-  const dashed = values.find(v => v.startsWith('-'))
-  if (dashed !== undefined) {
-    exit(1, `plur ${cmd} cannot take a value that begins with "-" (got ${JSON.stringify(dashed)}), even after \`--\`.`)
-  }
-  return [...rest.slice(0, at), ...values]
-}
-
 if (!command || !COMMANDS[command]) {
   exit(1, `Unknown command: ${command}. Run 'plur --help' for usage.`)
 }
@@ -208,17 +181,17 @@ if (!command || !COMMANDS[command]) {
 if (command.startsWith('hook-')) setCliActor('agent')
 
 // The folder decision, before the command is loaded (lib/command-access.ts).
-refuseWhereMemoryIsOff(command, commandArgs, flags)
+refuseWhereMemoryIsOff(command, rawCommandArgs, flags)
 
 try {
   const mod = await import(COMMANDS[command])
   // A hook takes whatever its editor passes.
   if (!command.startsWith('hook-')) {
     const { flags: known, values } = flagsOf(command, mod)
-    const complaint = unknownFlagMessage(commandArgs, known, values, command)
+    const complaint = unknownFlagMessage(rawCommandArgs, known, values, command)
     if (complaint) exit(1, complaint)
   }
-  await mod.run(commandArgs, flags)
+  await mod.run(rawCommandArgs, flags)
   // Drain background index work (the PGLite initial sync when that backend
   // is opted into, and the Postgres auto-embed pass — both tracked on
   // waitForIndex()). Abandoning it on every exit would restart and kill a

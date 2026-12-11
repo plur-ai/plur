@@ -1,6 +1,5 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
-import { dirname } from 'path'
 import { isPlurHookCommand } from './lib/hook-command.js'
+import { hasPlurNestedHooks, mergeNestedHooks, readJsonObject, writeJsonConfig } from './lib/hook-config-io.js'
 
 /**
  * Support for Codex's `~/.codex/hooks.json` — structurally identical to Claude Code's
@@ -111,32 +110,8 @@ function isPlurCodexHookSpec(spec: CodexHookSpec): boolean {
   return typeof spec?.command === 'string' && isPlurHookCommand(spec.command)
 }
 
-function entryIsPlurOwned(entry: CodexHookEntry): boolean {
-  return (entry?.hooks ?? []).some(isPlurCodexHookSpec)
-}
-
 export function hasPlurCodexHooks(config: CodexHooksConfig): boolean {
-  return Object.values(config.hooks ?? {}).some(entries => (entries ?? []).some(entryIsPlurOwned))
-}
-
-/**
- * Drop PLUR's own entries, preserving everything else — including a
- * user-authored hook that happens to sit in the same event array, and a
- * mixed entry where only some specs are ours.
- */
-function stripPlurCodexHooks(config: CodexHooksConfig): CodexHooksConfig {
-  const hooks: Record<string, CodexHookEntry[]> = {}
-  for (const [event, entries] of Object.entries(config.hooks ?? {})) {
-    const kept: CodexHookEntry[] = []
-    for (const entry of entries ?? []) {
-      const specs = (entry?.hooks ?? []).filter(s => !isPlurCodexHookSpec(s))
-      // An entry whose specs were ALL ours disappears; one that still has
-      // foreign specs survives with only those.
-      if (specs.length > 0) kept.push({ ...entry, hooks: specs })
-    }
-    if (kept.length > 0) hooks[event] = kept
-  }
-  return { ...config, hooks }
+  return hasPlurNestedHooks(config.hooks, isPlurCodexHookSpec)
 }
 
 /** Idempotent — strips existing PLUR entries before adding the current set (upgrade-safe). */
@@ -144,30 +119,19 @@ export function mergeCodexHooks(
   config: CodexHooksConfig,
   additions: Record<string, CodexHookEntry[]>,
 ): CodexHooksConfig {
-  const clean = stripPlurCodexHooks(config)
-  const hooks = { ...(clean.hooks ?? {}) }
-  for (const [event, entries] of Object.entries(additions)) {
-    hooks[event] = [...(hooks[event] ?? []), ...entries]
-  }
-  return { ...clean, hooks }
+  return { ...config, hooks: mergeNestedHooks(config.hooks, additions, isPlurCodexHookSpec) }
 }
 
 export function readCodexHooksConfig(path: string): CodexHooksConfig {
-  if (!existsSync(path)) return { hooks: {} }
-  try {
-    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<CodexHooksConfig>
-    return { ...parsed, hooks: parsed.hooks ?? {} }
-  } catch {
-    return { hooks: {} }
-  }
+  const parsed = readJsonObject(path) as Partial<CodexHooksConfig>
+  return { ...parsed, hooks: parsed.hooks ?? {} }
 }
 
 export function writeCodexHooksConfig(path: string, config: CodexHooksConfig): void {
-  mkdirSync(dirname(path), { recursive: true })
   const out: CodexHooksConfig = {
     ...config,
     description: config.description
       ?? 'Hook configuration (PLUR memory hooks managed by `plur init --codex`)',
   }
-  writeFileSync(path, JSON.stringify(out, null, 2) + '\n')
+  writeJsonConfig(path, out)
 }

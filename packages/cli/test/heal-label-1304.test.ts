@@ -79,10 +79,9 @@ describe('plur init on the win32 stub prints the heal it did (#1304)', { timeout
   beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'plur-1304-init-')) })
   afterEach(() => { rmSync(home, { recursive: true, force: true }) })
 
-  it('an old plur-mcp.cmd entry in Claude Code settings', () => {
-    mkdirSync(join(home, '.claude'), { recursive: true })
+  it('an old plur-mcp.cmd entry in Claude Code user config', () => {
     const shim = join(home, '.plur', 'bin', 'plur-mcp.cmd')
-    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ mcpServers: { plur: { command: shim, args: [] } } }))
+    writeFileSync(join(home, '.claude.json'), JSON.stringify({ mcpServers: { plur: { command: shim, args: [] } } }))
     const out = execFileSync(process.execPath, ['--import', WIN32_PRELOAD, CLI, 'init', '--global', '--no-desktop', '--no-codex', '--no-antigravity', '--no-opencode', '--no-prompt'], {
       encoding: 'utf-8', timeout: 30000, cwd: home, env: isolatedHomeEnv(home),
     })

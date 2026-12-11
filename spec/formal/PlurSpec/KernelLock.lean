@@ -10,6 +10,10 @@ and §4 shows a trace with two holders, or a stuck lock, for each one switched o
 
 Covers `store/kernel-lock.ts`, `store/async-lock.ts` (`LockAttempt`, `takeOver`), `file-lock.ts`.
 
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `store/async-lock.ts`
+changed only `LockLostError` to extend `PlurError` (preserving its class name, message, and
+`instanceof` checks); no lock acquisition, takeover, or release branch changed.
+
 How the model reads the code:
 * One number is one acquisition (one token), not one process. A process may make many; each is
   used once. Letting attempts die one by one allows more behaviour than a process dying does.

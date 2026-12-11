@@ -82,7 +82,6 @@ body {
 a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
 /* ── hero ─────────────────────────────────────────────────────────────────
    The headline is a sentence with the store's real numbers set inside it,
@@ -179,7 +178,6 @@ a:hover { text-decoration: underline; }
    unbalanced the whole row against the sparse chart beside it. */
 .top-row { display: grid; grid-template-columns: 1fr auto; gap: var(--sp-3); align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .top-row:last-child { border-bottom: none; margin-bottom: auto; }
-.card > .top-row:last-of-type { margin-bottom: auto; }
 .top-stmt { font-size:15px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-n { font-family: var(--font-mono); font-size:13.5px; color: var(--accent); font-variant-numeric: tabular-nums; }
 
@@ -265,7 +263,6 @@ details.rec[open] .rec-stmt { color: var(--text); }
 .empty { padding: var(--sp-8); text-align: center; color: var(--text-tertiary); font-size:16px; }
 .pager { display: flex; justify-content: space-between; align-items: center; margin-top: var(--sp-4); font-size:15px; }
 .pager .off { color: var(--muted); }
-footer { margin-top: var(--sp-8); padding-top: var(--sp-4); border-top: 1px solid var(--line); font-size:13.5px; color: var(--muted); }
 
 /* ── header aside, footer ─────────────────────────────────────────────── */
 .open-folder { display: inline; margin: 0; }

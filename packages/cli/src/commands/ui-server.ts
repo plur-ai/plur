@@ -12,7 +12,17 @@
 import { isIPv6 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { canonicalHostName, isLoopbackName, isUnspecifiedName } from '@plur-ai/ui/server'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 export { createUiServer, LINKS, type UiServerOptions } from '@plur-ai/ui/server'
+
+export const FLAG_SPEC = {
+  port: { flag: '--port', kind: 'string' },
+  host: { flag: '--host', kind: 'string' },
+  allowHost: { flag: '--allow-host', kind: 'strings' },
+  noOpen: { flag: '--no-open', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** Options accepted by `plur ui`. */
 export interface UiArgs {
@@ -69,40 +79,31 @@ export function parseHostValue(raw: string | undefined, flag: string): string {
  *   bare hostname or IP literal.
  */
 export function parseUiArgs(args: readonly string[]): UiArgs {
+  const parsed = parseFlags(args, FLAG_SPEC, { rejectFlagAsValue: false })
+  if (parsed.errorFlag === '--port') throw new Error(`--port must be a number between 1 and 65535, got ${String(parsed.errorRaw)}`)
+  if (parsed.errorFlag === '--host' || parsed.errorFlag === '--allow-host') throw new Error(`${parsed.errorFlag} needs a value`)
+  if (parsed.error) throw new Error(parsed.error)
+
   let port = DEFAULT_PORT
+  if (parsed.values.port !== undefined) {
+    const n = Number(parsed.values.port)
+    if (!Number.isInteger(n) || n < 1 || n > 65535) {
+      throw new Error(`--port must be a number between 1 and 65535, got ${String(parsed.values.port)}`)
+    }
+    port = n
+  }
   // Loopback by default, and only widened explicitly: this serves an entire
   // memory store, so binding 0.0.0.0 by default would
   // hand it to anyone on the network.
-  let host = '127.0.0.1'
-  const allowHosts: string[] = []
-  let open = true
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]
-    if (arg === '--no-open') { open = false; continue }
-    if (arg === '--port') {
-      const raw = args[++i]
-      const parsed = Number(raw)
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65535) {
-        throw new Error(`--port must be a number between 1 and 65535, got ${String(raw)}`)
-      }
-      port = parsed
-      continue
-    }
-    if (arg === '--host') {
-      host = parseHostValue(args[++i], '--host')
-      continue
-    }
-    if (arg === '--allow-host') {
-      const name = parseHostValue(args[++i], '--allow-host')
-      // No client can carry the unspecified address in Host: a browser will
-      // not navigate to it, and the server has nothing to match it against.
-      if (isUnspecifiedName(name)) throw new Error(`--allow-host: "${name}" is the unspecified address, not a name a client can use`)
-      allowHosts.push(name)
-      continue
-    }
-  }
-  return { port, host, allowHosts, open }
+  const host = parsed.values.host !== undefined ? parseHostValue(parsed.values.host, '--host') : '127.0.0.1'
+  const allowHosts = parsed.values.allowHost.map(raw => {
+    const name = parseHostValue(raw, '--allow-host')
+    // No client can carry the unspecified address in Host: a browser will
+    // not navigate to it, and the server has nothing to match it against.
+    if (isUnspecifiedName(name)) throw new Error(`--allow-host: "${name}" is the unspecified address, not a name a client can use`)
+    return name
+  })
+  return { port, host, allowHosts, open: !parsed.values.noOpen }
 }
 
 /** What `plur ui` does with its flags: the socket, the URL, the allowlist. */

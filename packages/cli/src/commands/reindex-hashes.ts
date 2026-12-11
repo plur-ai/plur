@@ -9,6 +9,11 @@
  */
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  apply: { flag: '--apply', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 function usage(): never {
   exit(1, [
@@ -22,8 +27,9 @@ function usage(): never {
 }
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  if (args.includes('--help') || args.includes('-h')) usage()
-  const apply = args.includes('--apply')
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.includes('--help') || parsed.unknown.includes('-h')) usage()
+  const apply = parsed.values.apply
 
   // `readonly: true` without `--apply` is not cosmetic: it makes the reporting
   // mode structurally incapable of writing, so a scan cannot be the thing that

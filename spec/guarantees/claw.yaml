@@ -15,7 +15,7 @@ anchors:
     kind: guarantee
     rule: "The setup run at plugin registration is idempotent: an already configured install is left as it is."
     tests: ["packages/claw/test/setup.test.ts::is idempotent when fully configured"]
-  packages/claw/src/index.ts#plugin.requiredScopes:
+  packages/claw/src/index.ts#registerMemorySlashCommands.requiredScopes:
     kind: guarantee
     rule: >-
       /recall declares a gateway scope so OpenClaw reports who is the owner; a non-owner sees only a count of matches,
@@ -25,37 +25,33 @@ anchors:
         packages/claw/test/slash-command-authority.test.ts::/recall through OpenClaw: owner sees text, non-owner never
         does
       - packages/claw/test/slash-command-authority.test.ts::/recall shows only a count to a non-owner
-  packages/claw/src/setup.ts#configShapeProblem:
+  packages/claw/src/setup/config-patch.ts#configShapeProblem:
     kind: guarantee
     rule: "Setup and repair refuse to write rather than replace a config value that is not an object, and name the key to fix."
     lean: ["PlurSpec/R2Integrations.lean:user_value_never_discarded"]
     tests: ["packages/claw/test/formal-r2-integrations-claw.test.ts::setup leaves the file untouched when plugins is", "packages/claw/test/formal-r2-integrations-claw.test.ts::repair leaves the file untouched when plugins is"]
-  packages/claw/src/setup.ts#currentEntry:
+  packages/claw/src/setup/config-patch.ts#existing:
     kind: guarantee
-    rule: "Repair never re-grants conversation access the user explicitly turned off."
-    none: "no repair-mode test sets allowConversationAccess to false and checks it is kept"
-  packages/claw/src/setup.ts#existing:
-    kind: guarantee
-    rule: "Setup only adds or updates its own plugin entry and never removes or rewrites another plugin's entry."
+    rule: "Setup and repair only add or update their own plugin entry and never remove or rewrite another plugin's entry."
     tests: ["packages/claw/test/setup.test.ts::preserves a third-party entry (and its credentials) when its extension dir is absent"]
-  packages/claw/src/setup.ts#existingHooks:
+  packages/claw/src/setup/config-patch.ts#existingHooks:
     kind: guarantee
-    rule: "Setup grants conversation access only when the user has not set it, and never overrides an explicit false."
+    rule: "Setup and repair grant conversation access only when the user has not set it, and never override an explicit false."
     tests: ["packages/claw/test/setup.test.ts::does not re-grant allowConversationAccess when the user set it false"]
-  packages/claw/src/setup.ts#hooksMissing:
+  packages/claw/src/setup/repair.ts#hooksMissing:
     kind: guarantee
     rule: "Repair treats only an absent conversation-access setting as missing, so an explicit false is never re-granted."
     none: "no repair-mode test covers an explicit false"
-  packages/claw/src/setup.ts#orphanedEntriesStep:
+  packages/claw/src/setup/doctor.ts#orphanedEntriesStep:
     kind: guarantee
     rule: "The orphaned-entries check only warns and never deletes or changes config, and runs only from doctor."
     tests: ["packages/claw/test/setup.test.ts::warns (does NOT delete) a genuinely-orphaned third-party entry and its API key"]
-  packages/claw/src/setup.ts#runRepair:
+  packages/claw/src/setup/repair.ts#runRepair:
     kind: guarantee
     rule: "Repair never discards a config value it cannot read as an object; the file is left untouched."
     lean: ["PlurSpec/R2Integrations.lean:user_value_never_discarded"]
     tests: ["packages/claw/test/formal-r2-integrations-claw.test.ts::repair leaves the file untouched when plugins is"]
-  packages/claw/src/setup.ts#tmp:
+  packages/claw/src/setup/config-patch.ts#writeConfig:
     kind: guarantee
-    rule: "The config is written atomically through a temp file and rename, so a crash never leaves it truncated."
+    rule: "The config is written atomically through core's atomicWrite (temp file, fsync, rename), so a crash never leaves it truncated."
     none: "no test interrupts a config write"

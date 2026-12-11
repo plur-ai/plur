@@ -7,13 +7,12 @@ import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { MeasuredUnderSchema, type MeasuredUnder } from '../schemas/engram.js'
-import { type ScopeMetadata, type SensitivityCategory } from '../schemas/scope-metadata.js'
+import { type ScopeMetadata } from '../schemas/scope-metadata.js'
 import { decideAutoRoute, rankScopes, SCOPE_MATCH_THRESHOLD, type AutoRouteDecision, type ScopeCandidate, type ScopeSignals, type ScopeSource } from '../scope-routing.js'
 import { isStoredPrivate } from '../visibility.js'
 import { isSharedScope } from '../scope-util.js'
 import { operatorScopeProblem } from '../scope-target.js'
 import type { SecretMatch } from '../secrets.js'
-import { detectSensitive, SCAN_TRUNCATED, sensitivityCategory } from '../secrets.js'
 import { admitWrite, refusalError, type WriteAdmission, type WriteAdmitted, type WriteChange, type WriteRequest } from '../write-gate.js'
 import type {
     LearnContext
@@ -25,283 +24,109 @@ import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
 
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
+
+type RoutedScopeMarker = { scope: string; confidence: number; reason: string }
+type UnscopedScopeResolution = { scope: string; routed: RoutedScopeMarker | null; refusedShared: RoutedScopeMarker | null }
+type SensitiveScopeGuardResult = {
+  scope: string
+  context: LearnContext | undefined
+  demotion: { from: string; to: string; patterns: string } | null
+  routed: RoutedScopeMarker | null
+  refusedShared: RoutedScopeMarker | null
+  scopeSource: ScopeSource
+}
+
 export interface ScopeGuardsMethods {
-  /**
-   * Resolve self-describing metadata for a scope from the loaded config.
-   * Metadata is carried on a `stores` entry: the first entry whose `scope`
-   * matches and that declares any metadata field (`description`/`covers`/
-   * `sensitivity`) is materialized into a {@link ScopeMetadata}. Returns
-   * `undefined` when the scope is unknown or declares no metadata — callers
-   * (notably the leak guard) treat that as "fall back to default behavior".
-   */
+  /** Resolve self-describing metadata (`description`/`covers`/`sensitivity`) for `scope`, or undefined. */
   getScopeMetadata(scope: string): ScopeMetadata | undefined
 
-  /**
-   * All registered scopes that declare self-describing metadata, materialized
-   * via {@link getScopeMetadata}. Deduplicated on scope (first declaration
-   * wins, matching getScopeMetadata's find-first semantics). Drives discovery
-   * surfacing and the {@link suggestScope} ranker. Additive — does not touch
-   * routing.
-   */
+  /** All registered scopes declaring self-describing metadata, deduplicated (first declaration wins). */
   listScopeMetadata(): ScopeMetadata[]
 
-  /**
-   * Registered scopes eligible as an AUTO-ROUTE target: those declaring
-   * metadata, minus readonly stores. Shared by the write path and
-   * {@link previewAutoRoute} so the two cannot rank different candidate sets.
-   */
   /** @internal */
   _writableScopeMetadata(): ScopeMetadata[]
 
-  /**
-   * What a genuinely-unscoped write of these signals WOULD do.
-   *
-   * `suggestScope` ranks; this decides. Both the write path and this preview
-   * go through `decideAutoRoute`, so a suggestion surface reports the real
-   * outcome instead of an approximation of it.
-   */
+  /** Preview the exact auto-route decision an unscoped write with these signals would take. */
   previewAutoRoute(input: ScopeSignals): AutoRouteDecision
 
-  /**
-   * Suggest registered scopes for an engram, ranked by fit. Deterministic, no
-   * LLM or network: scores statement keywords, `domain` and `tags` against each
-   * scope's `covers[]` (weights: {@link rankScopes}). ADVISORY ONLY — routing is
-   * {@link previewAutoRoute}. `options.minConfidence` (else
-   * `scope_routing.min_confidence`, else 0) floors this suggestion list only;
-   * the auto-route gate `scope_routing.match_threshold` is independent.
-   * Sorted by confidence descending; empty means no match above the floor.
-   */
+  /** Rank registered scopes by fit against `covers[]` (deterministic, advisory only; see {@link previewAutoRoute}). */
   suggestScope(input: ScopeSignals, options?: { minConfidence?: number }): ScopeCandidate[]
 
-  /**
-   * Read-only view of the `scope_routing` config block. Lets display
-   * surfaces (the MCP `plur_suggest_scope` handler) resolve the configured
-   * suggestion floor without reaching into the private config — precedence at
-   * that surface is: explicit tool arg > this config value >
-   * SUGGEST_DISPLAY_MIN_CONFIDENCE.
-   */
+  /** Read-only view of the `scope_routing` config block. */
   getScopeRoutingConfig(): Readonly<ScopeRoutingConfig>
 
-  /**
-   * Single source of truth for "does this content carry sensitivity that
-   * `scope` forbids?" — returns the offending hits, or `[]`. Used by
-   * `_guardSensitiveScope` and every mutation-path guard.
-   * Only SHARED or REMOTE-backed scopes are checked; purely local scopes return
-   * `[]` (content never leaves the machine). Hits from `detectSensitive` are kept
-   * unless the scope's `sensitivity` policy allows them (by category or pattern
-   * name) or does not forbid their category; the default forbids secrets and infra.
-   */
   /** @internal */
   _offendingHitsForScope(statement: string, scope: string): SecretMatch[]
 
-  /**
-   * Everything on an engram, apart from its statement, for the explicit-update /
-   * meta / outbox-reguard / rescope leak scan.
-   *
-   * Serialises the whole engram (see `engramContentFields` for the one
-   * deliberate exclusion) rather than a hand-kept field list, so a field that
-   * reaches the engram by any route is scanned by construction.
-   */
   /** @internal */
   _engramContextFields(engram: Engram): Record<string, unknown> | undefined
 
-  /**
-   * Leak guard for explicit updates (`updateEngram`/`updateEngramAsync`).
-   * Remote-resident: a forbidden hit THROWS (an engram on another server cannot
-   * be silently re-scoped). Local-resident: it DEMOTES in place (scope 'local',
-   * visibility 'private') and warns, returning the override; `null` when clean.
-   * Scans `statement` plus `contextFields` so credentials in context are caught;
-   * size is bounded inside `detectSensitive`.
-   */
   /** @internal */
   _guardExplicitUpdate(statement: string, scope: string, isRemote: boolean, contextFields?: Record<string, unknown>): { scope: string; visibility: 'private' } | null
 
-  /**
-   * Resolve the scope for a genuinely UNSCOPED write (no explicit scope, no
-   * session/`.plur.yaml` default). With `config.auto_route_scope` (default true)
-   * run {@link suggestScope}: a full domain-prefix match routes deterministically
-   * (a lone domain match squashes to exactly the 0.5 threshold, so it bypasses
-   * the gate); weaker matches must pass the threshold. Otherwise fall to
-   * `config.unscoped_default`. Inert until scopes declare `covers`. This is an
-   * organizational default, not a leak control; the sensitivity guard runs after.
-   * `routed` is null on the fall-through, so a default `global` is never labelled routed.
-   */
   /** @internal */
-  _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<{ scope: string; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null }>
+  _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<UnscopedScopeResolution>
 
-  /**
-   * Write-time leak guard, called by both `learn()` and `learnRouted()` so every
-   * client is covered. If the target scope is SHARED (`isSharedScope`) or
-   * REMOTE-backed (`_hasUrlStoreForScope`) and the content trips
-   * `detectSensitive`, DEMOTE to a private local scope and warn. Purely-local
-   * scopes are exempt. A scope's `sensitivity` metadata decides via
-   * {@link _offendingHitsForScope}; the default policy (`forbid: ['secrets','infra']`)
-   * demotes on any hit.
-   */
   /** @internal */
-  _guardSensitiveScope(statement: string, context?: LearnContext): Promise<{ scope: string; context: LearnContext | undefined; demotion: { from: string; to: string; patterns: string } | null; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null; scopeSource: ScopeSource }>
+  _guardSensitiveScope(statement: string, context?: LearnContext): Promise<SensitiveScopeGuardResult>
 
-  /**
-   * `measured_under` as it may be persisted: validated against
-   * MeasuredUnderSchema, or absent. The MCP tool passes the LLM's object
-   * through as a bare cast, and a non-string dimension written to disk makes
-   * the loader quarantine the WHOLE engram on the next read — the field that
-   * was meant to add context would silently remove the memory. Refusing at
-   * write time keeps the store loadable; the caller gets a TypeError naming
-   * the field instead of a warning in a log they may never see.
-   */
   /** @internal */
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined
 
-  /**
-   * Ask the write gate (`write-gate.ts`) about a write without making it:
-   * the normalised text and what was repaired, or why it is refused. Reads
-   * the current `allow_secrets` and the scope's sensitivity policy. An
-   * importer's dry run and a tool's "check everything first" loop use it, so
-   * what they predict is what the save then does.
-   */
+  /** Dry-run the write gate (`write-gate.ts`): normalises text and reports repairs or refusals (empty, >4,096 B, secrets, scope sensitivity). */
   admitWrite(request: WriteRequest): WriteAdmission
 
-  /**
-   * The write gate for a path that is about to store: {@link admitWrite},
-   * throwing the refusal. Every way of saving calls this (or `learn`, which
-   * does) before it touches a store. Extension write hooks attach right after
-   * this call, so a hook sees normalised text.
-   */
-  /** @internal */
+  /** @internal Write gate: normalises text and refuses empty, oversized (>4,096 B), or secret-bearing saves before touching a store. */
   _admitWrite(request: WriteRequest): WriteAdmitted
 
-  /**
-   * The input check both `learn()` and `learnRouted()` run before touching a
-   * store (learnRouted's remote route never enters learn()): the shape of the
-   * context (a known type, a valid pin tier and priority), then the write
-   * gate. Idempotent. Returns the normalised statement and context, which
-   * every later step and the content hash see, and what the gate repaired.
-   */
   /** @internal */
   _validateLearnInput(fn: 'learn' | 'learnRouted', statement: string, context?: LearnContext): { statement: string; context: LearnContext | undefined; changes: WriteChange[] }
 
-  /** learn()'s delegation test — the capability SET, see learn(). */
   /** @internal */
   _learnCanDelegate(): boolean
 
-  /** learn()'s same-scope content-hash dedup: the store seam first (a primary
-   *  match wins), then the in-memory scan. One implementation for learn(),
-   *  learnRouted(), learnAsync's hash step and {@link wouldDeduplicate}.
-   *
-   *  "Always store my write": only a hit the writer can persist absorbs the
-   *  write (`hashMatch`). A match held only where the writer cannot persist
-   *  it — a pack, a readonly store, another scope's remote cache — comes back
-   *  as `foreign`: the caller stores a new row and records the recurrence
-   *  against it in history only. */
   /** @internal */
   _learnHashMatch(statement: string, scope: string, canDelegate: boolean, allEngrams: Engram[], readers?: string): Promise<{ primaryHashMatch: Engram | null; hashMatch: Engram | null; foreign: Engram | null }>
 
-  /** Is a stored memory the same as this statement? Active memories only:
-   *  saving a forgotten statement again makes a new memory. With `scope`, only
-   *  in that scope: the same statement elsewhere is a recurrence. Null when the
-   *  statement has no hashable content: all such statements share one hash, and
-   *  a missed duplicate costs a row where a false one costs the memory. */
   /** @internal */
   _hashDedupPredicate(statement: string, scope?: string, readers?: string): ((e: Engram) => boolean) | null
 
-  /** The readers a save stores: checked, with its author among them. Undefined for everyone in the scope. */
   /** @internal */ _readersOf(context: LearnContext | undefined): Readers | undefined
-
-  /** `readersKey` for a save: a save and a stored memory are the same one only when they are for the same people. */
   /** @internal */ _readersKeyOf(context: LearnContext | undefined): string
-  /** Did this save mark its memory private, or a draft? */
   /** @internal */ _heldBack(context: LearnContext | undefined): boolean
 
-  /** Is a stored memory the same statement in another scope? Null as for
-   *  {@link _hashDedupPredicate}; a false match would be worse here, because a
-   *  hit can widen the memory's scope and settle it. */
   /** @internal */
   _crossScopePredicate(statement: string, scope: string): ((e: Engram) => boolean) | null
 
-  /**
-   * Where a dedup hit lives, as far as a writer to `scope` is concerned.
-   * `primary` and a writable `secondary` path store are the writer's own;
-   * `own-remote` is the cache of a writable URL store for exactly `scope`,
-   * whose server decides about a duplicate; `pack`, `readonly` and another scope's `remote-cache`
-   * are not. Every non-primary row carries the loader's `_storeScope` or
-   * `_pack` stamp (`_loadSecondaryAndPacks`), so an unstamped row is primary.
-   */
   /** @internal */
   _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'>
 
-  /** The first candidate matching `pred` that the writer can persist (`hit`),
-   *  and the first one it cannot (`foreign`), in corpus order. */
   /** @internal */
   _firstPersistableHit(candidates: Engram[], pred: ((e: Engram) => boolean) | null, scope: string | undefined): Promise<{ hit: Engram | null; foreign: Engram | null }>
 
-  /** learnAsync's dedup candidates: keep only rows the writer
-   *  can persist (`_hitHolder` of the row in its own scope). */
   /** @internal */
   _persistableCandidates(rows: Engram[]): Promise<Engram[]>
 
-  /** Cross-scope match over `allEngrams`, split into persistable and foreign like
-   *  {@link _learnHashMatch}. Nothing when `_crossScopeRecurrenceApplies`
-   *  says a cross-scope hit may not absorb a write into `scope`. */
   /** @internal */
   _crossScopeMatch(statement: string, allEngrams: Engram[], scope: string, opts?: { creditOnly?: boolean; inferred?: boolean; heldBack?: boolean }): Promise<{ hit: Engram | null; foreign: Engram | null }>
 
-  /**
-   * The write was stored as `storedAs` although its statement was
-   * already held by `hit`, which the writer cannot persist (pack, readonly
-   * store, another scope's remote cache). The hit is NOT mutated — not on disk
-   * and not in memory; the recurrence is recorded in history only.
-   */
   /** @internal */
   _noteUnpersistableRecurrence(hit: Engram, scope: string, storedAs: string): Promise<void>
 
-  /**
-   * Would `learn(statement, context)` resolve to an EXISTING engram instead of
-   * writing? Returns its id, or null; writes nothing. Uses learn()'s scope
-   * resolution and dedup (incl. excluding the primary store on delegating
-   * backends), so an importer's dry run predicts the real run on every backend.
-   * A hit the writer cannot persist (pack, readonly, another scope's remote
-   * cache) answers null. Secret refusal is the caller's own check.
-   */
+  /** Predict whether `learn(statement, context)` would deduplicate to an existing persistable engram ID, or null (read-only). */
   wouldDeduplicate(statement: string, context?: LearnContext): Promise<string | null>
 
-  /**
-   * The scope learn() would write `statement` into (after the sensitive-scope
-   * guard and routing), and whether learn()'s dedup there also matches a row
-   * of ANOTHER scope in the primary store. False on a
-   * delegating store (Postgres/PGLite: scopes are a permission boundary, see
-   * learn()) and for a writable-remote scope (`_crossScopeRecurrenceApplies`).
-   * Writes nothing. The importer's dry run keys its in-file duplicate map with
-   * it, so two records of one file in different scopes are predicted as the
-   * real run treats them.
-   */
+  /** Predict the scope `learn()` would write to and whether cross-scope dedup applies there (read-only). */
   dedupScopeFor(statement: string, context?: LearnContext): Promise<{ scope: string; acrossScopes: boolean }>
 }
 
 export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   getScopeMetadata(scope: string): ScopeMetadata | undefined {
-    const entry = (this.config.stores ?? []).find(
-      s => s.scope === scope &&
-        (s.description !== undefined || s.covers !== undefined || s.sensitivity !== undefined),
-    )
-    if (!entry) return undefined
-    return {
-      scope,
-      description: entry.description ?? '',
-      covers: entry.covers ?? [],
-      ...(entry.sensitivity ? { sensitivity: entry.sensitivity } : {}),
-    }
+    return this._runtime.scopeGuard.getScopeMetadata(scope, this.config.stores ?? [])
   },
 
   listScopeMetadata(): ScopeMetadata[] {
-    const seen = new Set<string>()
-    const out: ScopeMetadata[] = []
-    for (const s of this.config.stores ?? []) {
-      if (seen.has(s.scope)) continue
-      const md = this.getScopeMetadata(s.scope)
-      if (md) { out.push(md); seen.add(s.scope) }
-    }
-    return out
+    return this._runtime.scopeGuard.listScopeMetadata(this.config.stores ?? [])
   },
 
   // Synchronous: it does no async work.
@@ -317,20 +142,12 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
 
   previewAutoRoute(input: ScopeSignals): AutoRouteDecision {
     this.reloadConfigIfChanged()
-    if (this.config.auto_route_scope === false) {
-      return { action: 'no-match', scope: null, candidate: null, refusedShared: null }
-    }
-    const cfg = this.config.scope_routing ?? {}
-    const candidates = rankScopes(
+    return this._runtime.scopeGuard.previewAutoRoute(
       input,
+      this.config,
       this._writableScopeMetadata(),
-      cfg.weight_tag !== undefined ? { weightTag: cfg.weight_tag } : undefined,
+      this.config.stores ?? [],
     )
-    return decideAutoRoute(candidates, {
-      matchThreshold: cfg.match_threshold ?? SCOPE_MATCH_THRESHOLD,
-      allowSharedScope: cfg.allow_shared_auto_route === true,
-      refuseScope: s => this._refuseRemotePersonalAutoRoute(s),
-    })
   },
 
   suggestScope(input: ScopeSignals, options?: { minConfidence?: number }): ScopeCandidate[] {
@@ -346,35 +163,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   _offendingHitsForScope(statement: string, scope: string): SecretMatch[] {
-    // Guard runs when data can leave the machine: a SHARED scope (others read it)
-    // OR a REMOTE-backed scope (routes to a remote store). A scope that is neither
-    // — `global`/`local`/a local-file store — stays on this machine, so there is
-    // nothing to leak and the demotion target (local) is where it lives anyway.
-    // "Remote-backed" here is ANY url store with this exact scope, not the
-    // personal-store selection: callers that PATCH or push to a concrete url
-    // entry rely on this scan.
-    if (!isSharedScope(scope) && !this._hasUrlStoreForScope(scope)) return []
-    const hits = detectSensitive(statement)
-    if (hits.length === 0) return []
-    const policy = this.getScopeMetadata(scope)?.sensitivity
-    // An EMPTY forbid list means "not configured", not "forbid nothing".
-    // Omitting the block already says "forbid nothing", and a layer that
-    // normalises a partial policy may fill absent keys with empty arrays; an
-    // explicit `[]` must not switch this scope's scan off while making it look
-    // more governed than a scope with no policy. Length check rather than `??`,
-    // so both shapes default.
-    const forbid = new Set<SensitivityCategory>(
-      policy?.forbid && policy.forbid.length > 0 ? policy.forbid : ['secrets', 'infra'],
-    )
-    const allow = new Set<string>(policy?.allow ?? [])
-    return hits.filter(h => {
-      // Fail-closed: a truncated-scan signal is always offending — the
-      // unscanned tail can't be certified clean, and no scope policy may allow it.
-      if (h.pattern === SCAN_TRUNCATED) return true
-      const category = sensitivityCategory(h.pattern)
-      if (allow.has(category) || allow.has(h.pattern)) return false
-      return forbid.has(category)
-    })
+    return this._runtime.scopeGuard.offendingHitsForScope(statement, scope, this.config.stores ?? [])
   },
 
   _engramContextFields(engram: Engram): Record<string, unknown> | undefined {
@@ -382,30 +171,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   _guardExplicitUpdate(statement: string, scope: string, isRemote: boolean, contextFields?: Record<string, unknown>): { scope: string; visibility: 'private' } | null {
-    // Scan statement + context fields (mirrors _guardSensitiveScope). Omit the
-    // context join entirely when there are no fields so a clean-statement scan
-    // reads exactly the statement.
-    const scanText = contextFields
-      ? `${statement}\n${JSON.stringify(contextFields)}`
-      : statement
-    const offending = this._offendingHitsForScope(scanText, scope)
-    if (offending.length === 0) return null
-    const patterns = [...new Set(offending.map(h => h.pattern))].join(', ')
-    if (isRemote) {
-      throw new Error(
-        `Cannot update a shared/remote engram with sensitive content: ${patterns}. ` +
-        `Use a local scope or config.allow_secrets.`,
-      )
-    }
-    logger.warning(
-      `[plur] sensitive content (${patterns}) held back from shared scope "${scope}" — ` +
-      `demoted to local/private so it is not written to a shared store. ` +
-      `Re-scope deliberately if this is a false positive.`,
-    )
-    return { scope: 'local', visibility: 'private' }
+    return this._runtime.scopeGuard.guardExplicitUpdate(statement, scope, isRemote, this.config.stores ?? [], contextFields)
   },
 
-  async _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<{ scope: string; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null }> {
+  async _resolveUnscopedScope(statement: string, context?: LearnContext): Promise<UnscopedScopeResolution> {
     // Pick up out-of-process config edits, so a scope registered (or covers
     // synced) by another process after startup is visible to auto-routing.
     // Cheap: one statSync, reload only on an actual mtime change.
@@ -460,7 +229,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     return { scope: fallback, routed: null, refusedShared }
   },
 
-  async _guardSensitiveScope(statement: string, context?: LearnContext): Promise<{ scope: string; context: LearnContext | undefined; demotion: { from: string; to: string; patterns: string } | null; routed: { scope: string; confidence: number; reason: string } | null; refusedShared: { scope: string; confidence: number; reason: string } | null; scopeSource: ScopeSource }> {
+  async _guardSensitiveScope(statement: string, context?: LearnContext): Promise<SensitiveScopeGuardResult> {
     // Every egress decision below reads the CURRENT config, so an
     // explicit-scope write in a long-running process is not guarded against a
     // `sensitivity` policy another process has since tightened. One statSync;
@@ -489,7 +258,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     // The session scope is resolved for THIS call's session (`context.session`),
     // not read off a shared field, so one session's `setSessionScope` cannot
     // decide another session's write. See `session-scopes.ts`.
-    const sessionScope = this._sessionScopes.get(context?.session) ?? this._gitFolderScope()
+    const sessionScope = this._sessionScopes.get(context?.session, context?.defaultScope) ?? this._gitFolderScope()
     let routed: { scope: string; confidence: number; reason: string } | null = null
     let refusedShared: { scope: string; confidence: number; reason: string } | null = null
     let scope: string

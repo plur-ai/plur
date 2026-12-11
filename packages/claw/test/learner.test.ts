@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extractLearnings, isCorrection } from '../src/learner.js'
+import { extractLearnings, isCorrection } from '@plur-ai/core'
 
 describe('learner', () => {
   it('detects corrections', () => {

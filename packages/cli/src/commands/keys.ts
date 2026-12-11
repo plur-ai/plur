@@ -11,11 +11,19 @@ import { homedir } from 'os'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText } from '../output.js'
 import { initActorKey, registerPublicKey, loadKeysRegistry, keyFingerprint, keysDirFor } from '@plur-ai/core'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  identity: { flag: '--identity', kind: 'string' },
+  // --keys-dir is answered by the command: use PLUR_KEYS_DIR.
+  keysDir: { flag: '--keys-dir', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const subcommand = args[0]
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const subcommand = parsed.positionals[0]
 
-  if (!subcommand || subcommand === '--help' || subcommand === 'help') {
+  if (!subcommand || parsed.unknown.includes('--help') || subcommand === 'help') {
     outputText('plur keys — manage per-actor Ed25519 signing keys')
     outputText('')
     outputText('Subcommands:')
@@ -29,12 +37,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (subcommand === 'list') {
-    await runList(args.slice(1), flags)
+    await runList(args.slice(args.indexOf('list') + 1), flags)
     return
   }
 
   if (subcommand === 'init') {
-    await runInit(args.slice(1), flags)
+    await runInit(args.slice(args.indexOf('init') + 1), flags)
     return
   }
 
@@ -43,11 +51,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 }
 
 async function runInit(args: string[], flags: GlobalFlags): Promise<void> {
-  let identityOverride: string | undefined
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--identity' && args[i + 1]) { identityOverride = args[++i]; continue }
-  }
-  if (args.includes('--keys-dir')) {
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const identityOverride = parsed.values.identity
+  if (parsed.values.keysDir) {
     outputText('plur keys init: --keys-dir is not supported.')
     outputText('  Set PLUR_KEYS_DIR instead: keys init, plur checkpoint and session end all read it,')
     outputText('  so the key made is the key that signs. Without it, keys live in <store-root>/keys.')

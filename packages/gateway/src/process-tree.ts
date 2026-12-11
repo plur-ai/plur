@@ -1,5 +1,12 @@
 import { spawnSync, type ChildProcess } from 'child_process'
-import { windowsSystemRoot } from '@plur-ai/core'
+
+/** The only SystemRoot trusted: `<drive>:\\Windows`, matching core's owner-only check without depending on @plur-ai/core. */
+const WIN_SYSTEM_ROOT = /^[A-Za-z]:\\Windows$/i
+
+function windowsSystemRoot(env: NodeJS.ProcessEnv): string | null {
+  const root = env.SystemRoot
+  return typeof root === 'string' && WIN_SYSTEM_ROOT.test(root) ? root : null
+}
 
 /**
  * Stop a process the CLI started AND everything it started: doctor's server

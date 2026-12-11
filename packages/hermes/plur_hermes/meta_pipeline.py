@@ -40,6 +40,10 @@ class MetaPipelineState:
 
 _STATE_TTL_SECONDS = 86400  # 24 hours total
 _STAGE_TTL_SECONDS = 600    # 10 minutes per stage before auto-reset
+_MUST_CALL_MSG = (
+    "You MUST call plur_meta_submit_analysis({'responses': [...]}) within this turn to proceed. "
+    "Skipping this call will cause the pipeline to reset after 10 minutes."
+)
 
 
 class MetaPipeline:
@@ -80,13 +84,20 @@ class MetaPipeline:
     def _cleanup_state(self, session_id: str):
         self._state_path(session_id).unlink(missing_ok=True)
 
+    def _complete_empty(self, session_id: str, message: str) -> dict:
+        self._cleanup_state(session_id)
+        return {
+            "status": "complete",
+            "meta_engrams": [],
+            "count": 0,
+            "saved": 0,
+            "failed": 0,
+            "message": message,
+        }
+
     def start_extraction(self, session_id: str, dry_run: bool = False) -> dict:
         existing = self._load_state(session_id)
         if existing and existing.stage > 0:
-            # Stage 5 with preserved meta_engrams is a retry-pending state,
-            # not a normal resume. The caller has no prompts to process — they
-            # must call submit_analysis with an empty body to re-attempt the
-            # previously-failed saves.
             if existing.stage == 5 and existing.meta_engrams and not existing.pending_prompts:
                 return {
                     "status": "retry_pending",
@@ -105,33 +116,28 @@ class MetaPipeline:
                 "prompts": existing.pending_prompts,
             }
 
-        result = self._bridge.list_engrams()
-        engrams = result.get("engrams", [])
-
+        engrams = self._bridge.list_engrams().get("engrams", [])
         if len(engrams) < 5:
             return {
                 "status": "insufficient_data",
                 "message": f"Need at least 5 engrams for meta-extraction, found {len(engrams)}.",
             }
 
-        prompts = []
-        for engram in engrams:
-            prompts.append(
-                f"Extract relational triples from this engram:\n"
-                f"ID: {engram['id']}\n"
-                f"Statement: {engram['statement']}\n"
-                f"Domain: {engram.get('domain', 'unknown')}\n\n"
-                f"Return JSON: {{\"id\": \"{engram['id']}\", \"subject\": \"...\", "
-                f"\"predicate\": \"...\", \"object\": \"...\", \"outcome\": \"...\"}}"
-            )
-
+        prompts = [
+            f"Extract relational triples from this engram:\n"
+            f"ID: {engram['id']}\n"
+            f"Statement: {engram['statement']}\n"
+            f"Domain: {engram.get('domain', 'unknown')}\n\n"
+            f"Return JSON: {{\"id\": \"{engram['id']}\", \"subject\": \"...\", "
+            f"\"predicate\": \"...\", \"object\": \"...\", \"outcome\": \"...\"}}"
+            for engram in engrams
+        ]
         state = MetaPipelineState(
             session_id=session_id, stage=1, engrams=engrams,
             pending_prompts=prompts, dry_run=dry_run,
         )
         self._save_state(state)
         logger.info("meta-pipeline %s started at stage 1 (%d engrams)", session_id, len(engrams))
-
         return {
             "status": "prompts_ready",
             "stage": 1,
@@ -145,6 +151,94 @@ class MetaPipeline:
             ),
         }
 
+    def _collect_responses(self, state: MetaPipelineState, responses: list[str] | None) -> None:
+        """Append deduplicated responses unless in retry-only stage 5."""
+        if state.stage == 5:
+            if responses:
+                logger.warning(
+                    "meta_pipeline: stage-5 submit_analysis received %d response(s); "
+                    "ignoring (stage 5 is retry-only, operates on preserved engrams)",
+                    len(responses),
+                )
+            return
+        seen = set(state.collected_responses)
+        for r in (responses or []):
+            if r not in seen:
+                seen.add(r)
+                state.collected_responses.append(r)
+
+    def _advance_stage_1(self, state: MetaPipelineState) -> dict:
+        state.stage = 2
+        clusters = self._cluster_triples(state.collected_responses)
+        state.clusters = clusters
+        state.collected_responses = []
+        if not clusters:
+            return self._complete_empty(state.session_id, "No clusters found.")
+
+        prompts = [
+            f"Find the common relational skeleton across these engrams:\n"
+            f"{chr(10).join(f'- {m}' for m in cluster.get('members', []))}\n\n"
+            f"Return JSON: {{\"cluster_id\": {i}, \"skeleton\": \"...\", "
+            f"\"systematicity\": <1-5>, \"alignment_scores\": [...]}}"
+            for i, cluster in enumerate(clusters)
+        ]
+        state.stage = 3
+        state.pending_prompts = prompts
+        state.stage_updated_at = time.time()
+        self._save_state(state)
+        logger.info("meta-pipeline %s advanced to stage 3 (%d clusters)", state.session_id, len(clusters))
+        return {
+            "status": "prompts_ready",
+            "stage": 3,
+            "stage_name": "structural_alignment",
+            "prompts": prompts,
+            "message": f"Process these {len(prompts)} alignment prompts. " + _MUST_CALL_MSG,
+        }
+
+    def _advance_stage_3(self, state: MetaPipelineState) -> dict:
+        state.stage = 4
+        aligned = self._filter_alignments(state.collected_responses)
+        state.collected_responses = []
+        if not aligned:
+            return self._complete_empty(state.session_id, "No alignments passed quality gate.")
+
+        prompts = [
+            f"Formulate a meta-engram from this alignment:\n"
+            f"Skeleton: {alignment}\n\n"
+            f"Return JSON: {{\"statement\": \"...\", \"falsification\": \"...\", "
+            f"\"domains\": [...], \"confidence\": <0-1>}}"
+            for alignment in aligned
+        ]
+        state.pending_prompts = prompts
+        state.stage_updated_at = time.time()
+        self._save_state(state)
+        logger.info("meta-pipeline %s advanced to stage 4 (%d alignments)", state.session_id, len(aligned))
+        return {
+            "status": "prompts_ready",
+            "stage": 4,
+            "stage_name": "formulation",
+            "prompts": prompts,
+            "message": f"Process these {len(prompts)} formulation prompts. " + _MUST_CALL_MSG,
+        }
+
+    def _advance_stage_4(self, state: MetaPipelineState) -> dict:
+        state.stage = 5
+        meta_engrams = self._parse_meta_engrams(state.collected_responses)
+        state.meta_engrams = meta_engrams
+        state.collected_responses = []
+        if not meta_engrams:
+            return self._complete_empty(state.session_id, "No meta-engrams passed formulation.")
+        return self._save_and_finalize(state, meta_engrams, retry_round=False)
+
+    def _advance_stage_5(self, state: MetaPipelineState) -> dict:
+        if not state.meta_engrams:
+            self._cleanup_state(state.session_id)
+            return {
+                "status": "error",
+                "message": "Stage-5 retry called but no failed engrams preserved.",
+            }
+        return self._save_and_finalize(state, state.meta_engrams, retry_round=True)
+
     def submit_analysis(self, session_id: str, responses: list[str] | None) -> dict:
         state = self._load_state(session_id)
         if not state:
@@ -153,177 +247,84 @@ class MetaPipeline:
                 "message": "No extraction in progress. Call plur_extract_meta first.",
             }
 
-        # Stage 5 = retry-pending. Ignore any responses passed in; the retry
-        # operates on `state.meta_engrams` (the preserved failed engrams), not
-        # on response data. Don't pollute collected_responses with garbage.
-        if state.stage == 5:
-            if responses:
-                logger.warning(
-                    "meta_pipeline: stage-5 submit_analysis received %d response(s); "
-                    "ignoring (stage 5 is retry-only, operates on preserved engrams)",
-                    len(responses),
-                )
-        else:
-            # Dedup responses against what's already collected (idempotent
-            # resubmit safety) AND guard against None for MCP wrappers that
-            # pass None instead of [].
-            seen = set(state.collected_responses)
-            for r in (responses or []):
-                if r not in seen:
-                    seen.add(r)
-                    state.collected_responses.append(r)
-
-        _must_call_msg = (
-            "You MUST call plur_meta_submit_analysis({'responses': [...]}) within this turn to proceed. "
-            "Skipping this call will cause the pipeline to reset after 10 minutes."
-        )
-
-        if state.stage == 1:
-            state.stage = 2
-            clusters = self._cluster_triples(state.collected_responses)
-            state.clusters = clusters
-            state.collected_responses = []
-
-            if len(clusters) == 0:
-                self._cleanup_state(session_id)
-                return {
-                    "status": "complete",
-                    "meta_engrams": [],
-                    "count": 0,
-                    "saved": 0,
-                    "failed": 0,
-                    "message": "No clusters found.",
-                }
-
-            prompts = []
-            for i, cluster in enumerate(clusters):
-                members = "\n".join(f"- {m}" for m in cluster.get("members", []))
-                prompts.append(
-                    f"Find the common relational skeleton across these engrams:\n"
-                    f"{members}\n\n"
-                    f"Return JSON: {{\"cluster_id\": {i}, \"skeleton\": \"...\", "
-                    f"\"systematicity\": <1-5>, \"alignment_scores\": [...]}}"
-                )
-            state.stage = 3
-            state.pending_prompts = prompts
-            state.stage_updated_at = time.time()
-            self._save_state(state)
-            logger.info("meta-pipeline %s advanced to stage 3 (%d clusters)", session_id, len(clusters))
-            return {
-                "status": "prompts_ready",
-                "stage": 3,
-                "stage_name": "structural_alignment",
-                "prompts": prompts,
-                "message": f"Process these {len(prompts)} alignment prompts. " + _must_call_msg,
-            }
-
-        elif state.stage == 3:
-            state.stage = 4
-            aligned = self._filter_alignments(state.collected_responses)
-            state.collected_responses = []
-
-            if len(aligned) == 0:
-                self._cleanup_state(session_id)
-                return {
-                    "status": "complete",
-                    "meta_engrams": [],
-                    "count": 0,
-                    "saved": 0,
-                    "failed": 0,
-                    "message": "No alignments passed quality gate.",
-                }
-
-            prompts = []
-            for alignment in aligned:
-                prompts.append(
-                    f"Formulate a meta-engram from this alignment:\n"
-                    f"Skeleton: {alignment}\n\n"
-                    f"Return JSON: {{\"statement\": \"...\", \"falsification\": \"...\", "
-                    f"\"domains\": [...], \"confidence\": <0-1>}}"
-                )
-            state.pending_prompts = prompts
-            state.stage_updated_at = time.time()
-            self._save_state(state)
-            logger.info("meta-pipeline %s advanced to stage 4 (%d alignments)", session_id, len(aligned))
-            return {
-                "status": "prompts_ready",
-                "stage": 4,
-                "stage_name": "formulation",
-                "prompts": prompts,
-                "message": f"Process these {len(prompts)} formulation prompts. " + _must_call_msg,
-            }
-
-        elif state.stage == 4:
-            state.stage = 5
-            meta_engrams = self._parse_meta_engrams(state.collected_responses)
-            state.meta_engrams = meta_engrams
-            state.collected_responses = []
-
-            if len(meta_engrams) == 0:
-                self._cleanup_state(session_id)
-                return {
-                    "status": "complete",
-                    "meta_engrams": [],
-                    "count": 0,
-                    "saved": 0,
-                    "failed": 0,
-                    "message": "No meta-engrams passed formulation.",
-                }
-
-            return self._save_and_finalize(state, meta_engrams, retry_round=False)
-
-        elif state.stage == 5:
-            # Retry path: caller is re-submitting after partial-save failure.
-            # state.meta_engrams holds only the engrams that previously failed.
-            # Ignore any new responses — we operate on preserved state only.
-            if not state.meta_engrams:
-                self._cleanup_state(session_id)
-                return {
-                    "status": "error",
-                    "message": "Stage-5 retry called but no failed engrams preserved.",
-                }
-            return self._save_and_finalize(state, state.meta_engrams, retry_round=True)
-
-        else:
+        self._collect_responses(state, responses)
+        handlers = {
+            1: self._advance_stage_1,
+            3: self._advance_stage_3,
+            4: self._advance_stage_4,
+            5: self._advance_stage_5,
+        }
+        handler = handlers.get(state.stage)
+        if handler is None:
             self._cleanup_state(session_id)
             return {"status": "error", "message": f"Unexpected stage: {state.stage}"}
+        return handler(state)
 
     # ------------------------------------------------------------------
     # save helpers
     # ------------------------------------------------------------------
 
-    # Bound wall-time exposure under sustained contention. After this many
-    # CONSECUTIVE failures in a single save loop, abort the remaining engrams
-    # and surface partial results immediately so the caller isn't blocked for
-    # `len(meta_engrams) × bridge_timeout` seconds.
     _MAX_CONSECUTIVE_SAVE_FAILURES = 3
 
-    def _save_and_finalize(self, state: 'MetaPipelineState', engrams_to_save: list[dict],
-                           retry_round: bool) -> dict:
+    def _format_finalize_message(
+        self,
+        total: int,
+        saved_count: int,
+        failed_count: int,
+        skipped_count: int,
+        *,
+        dry_run: bool,
+        retry_round: bool,
+        state_status: str,
+    ) -> str:
+        message = (
+            f"Retry round: re-attempted {total} previously-failed meta-engrams."
+            if retry_round
+            else f"Extracted {total} meta-engrams."
+        )
+        if dry_run:
+            return message + " (dry run — not saved)"
+        if failed_count > 0 or skipped_count > 0:
+            parts = [f"Saved {saved_count}"]
+            if failed_count:
+                parts.append(f"{failed_count} failed")
+            if skipped_count:
+                parts.append(f"{skipped_count} deferred (circuit breaker)")
+            message += " " + ", ".join(parts) + "."
+            if state_status == "preserved_for_retry":
+                message += " Resubmit with an empty body to retry."
+            elif state_status == "preservation_failed":
+                message += " WARNING: state file write failed; retry data lost."
+        return message
+
+    def _save_and_finalize(
+        self,
+        state: "MetaPipelineState",
+        engrams_to_save: list[dict],
+        retry_round: bool,
+    ) -> dict:
         """Run the save loop with a consecutive-failure circuit breaker, then
         either clean up state (all good) or preserve it for retry (partial)."""
         session_id = state.session_id
-        saved_count = 0
-        failed_count = 0
-        skipped_count = 0
+        saved_count = failed_count = skipped_count = consecutive_failures = 0
         failed_engrams: list[dict] = []
-        consecutive_failures = 0
         circuit_broke = False
 
         if not state.dry_run:
             for idx, me in enumerate(engrams_to_save):
                 if circuit_broke:
-                    # Remaining engrams are deferred, not failed — caller can
-                    # retry them later via stage-5 resubmit.
                     skipped_count += 1
                     failed_engrams.append(me)
                     continue
                 try:
-                    self._bridge.learn(me["statement"], scope="global",
-                                       type="architectural",
-                                       domain=me.get("domain", "meta"),
-                                       # security audit 2026-11-06: model-formulated, so injection-checked
-                                       claim_class="inferred")
+                    self._bridge.learn(
+                        me["statement"],
+                        scope="global",
+                        type="architectural",
+                        domain=me.get("domain", "meta"),
+                        # security audit 2026-11-06: model-formulated, so injection-checked
+                        claim_class="inferred",
+                    )
                     saved_count += 1
                     consecutive_failures = 0
                 except Exception as e:
@@ -332,8 +333,7 @@ class MetaPipeline:
                     failed_engrams.append(me)
                     logger.warning(
                         "meta_pipeline: failed to save meta-engram (%s): %s",
-                        me.get("statement", "")[:60], e,
-                        exc_info=True,
+                        me.get("statement", "")[:60], e, exc_info=True,
                     )
                     if consecutive_failures >= self._MAX_CONSECUTIVE_SAVE_FAILURES:
                         circuit_broke = True
@@ -344,14 +344,10 @@ class MetaPipeline:
                             consecutive_failures, remaining,
                         )
 
-        any_unfinished = failed_count > 0 or skipped_count > 0
-        if not any_unfinished:
+        if failed_count == 0 and skipped_count == 0:
             self._cleanup_state(session_id)
             state_status = "cleaned"
         else:
-            # Preserve only the unfinished engrams so the next retry round
-            # targets exactly them. Guard _save_state in case disk is gone —
-            # we still want to return a structured response.
             state.meta_engrams = failed_engrams
             try:
                 self._save_state(state)
@@ -365,25 +361,10 @@ class MetaPipeline:
                 state_status = "preservation_failed"
 
         total = len(engrams_to_save)
-        message = (
-            f"Retry round: re-attempted {total} previously-failed meta-engrams."
-            if retry_round
-            else f"Extracted {total} meta-engrams."
+        message = self._format_finalize_message(
+            total, saved_count, failed_count, skipped_count,
+            dry_run=state.dry_run, retry_round=retry_round, state_status=state_status,
         )
-        if state.dry_run:
-            message += " (dry run — not saved)"
-        elif any_unfinished:
-            parts = [f"Saved {saved_count}"]
-            if failed_count:
-                parts.append(f"{failed_count} failed")
-            if skipped_count:
-                parts.append(f"{skipped_count} deferred (circuit breaker)")
-            message += " " + ", ".join(parts) + "."
-            if state_status == "preserved_for_retry":
-                message += " Resubmit with an empty body to retry."
-            elif state_status == "preservation_failed":
-                message += " WARNING: state file write failed; retry data lost."
-
         return {
             "status": "complete",
             "meta_engrams": engrams_to_save,
@@ -401,21 +382,16 @@ class MetaPipeline:
         triples = []
         for resp in responses:
             try:
-                data = json.loads(resp)
-                triples.append(data)
+                triples.append(json.loads(resp))
             except (json.JSONDecodeError, KeyError):
                 continue
-
         if len(triples) < 2:
             return []
 
         clusters: dict[str, list] = {}
         for triple in triples:
             key = triple.get("predicate", "unknown").lower().strip()
-            if key not in clusters:
-                clusters[key] = []
-            clusters[key].append(triple.get("statement", str(triple)))
-
+            clusters.setdefault(key, []).append(triple.get("statement", str(triple)))
         return [{"predicate": k, "members": v} for k, v in clusters.items() if len(v) >= 2]
 
     def _filter_alignments(self, responses: list[str]) -> list[str]:

@@ -27,6 +27,7 @@ import type { RecordFinding, SecretMatch } from './secrets.js'
 import { scanRecord } from './secrets.js'
 import { visibilityProblem } from './visibility.js'
 import type { SuppressionHit } from './suppression-store.js'
+import { PlurError } from './errors.js'
 
 /** The longest statement a save or a text update may store, in UTF-8 bytes. */
 export const MAX_STATEMENT_BYTES = 4096
@@ -135,12 +136,12 @@ export interface WriteRefused {
 export type WriteAdmission = WriteAdmitted | WriteRefused
 
 /** A save the gate refused. `code` says which check. */
-export class WriteRefusedError extends Error {
-  readonly code: WriteRefusalCode
+export class WriteRefusedError extends PlurError {
+  override readonly code: WriteRefusalCode
   readonly field?: string
   readonly pattern?: string
   constructor(refusal: WriteRefused) {
-    super(refusal.reason)
+    super(refusal.code, refusal.reason)
     this.name = 'WriteRefusedError'
     this.code = refusal.code
     this.field = refusal.field

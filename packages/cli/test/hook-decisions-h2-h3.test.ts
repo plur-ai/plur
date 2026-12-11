@@ -498,7 +498,7 @@ describe('there is one hook matcher', () => {
     expect(isPlurHookCommand).toBe(mcpIsPlurHookCommand)
     expect(matchesPlurHookLauncher).toBe(mcpMatchesPlurHookLauncher)
     const read = (f: string) => readFileSync(join(packages, 'cli', 'src', f), 'utf8')
-    expect(read(join('commands', 'init.ts'))).toMatch(/import \{[^}]*\bisPlurHookSpec\b[^}]*\} from '\.\.\/lib\/hook-command\.js'/)
+    expect(read(join('commands', 'init', 'harnesses.ts'))).toMatch(/import \{[^}]*\bisPlurHookSpec\b[^}]*\} from '\.\.\/\.\.\/lib\/hook-command\.js'/)
     expect(read(join('lib', 'hook-command.ts'))).toMatch(/export \{[^}]*\bisPlurHookSpec\b[^}]*\} from '@plur-ai\/gateway\/harness'/)
   })
 

@@ -372,7 +372,7 @@ describe('Codex round 3 on #1663', () => {
   })
 
   it('agy: a turn cache written before the folder became remote-only is not replayed', async () => {
-    const { safeSessionKey } = await import('../src/lib/session-key.js')
+    const { safeSessionKey } = await import('@plur-ai/core')
     mapRemoteOnly()
     const sessDir = join(dir, 'tmp', 'plur-agy-sessions')
     mkdirSync(sessDir, { recursive: true, mode: 0o700 })
@@ -442,7 +442,7 @@ describe('Codex round 7 on #1663', () => {
   }, 60_000)
 
   it('agy: a cache from another remote-only scope, or under an unreadable map, is not replayed', async () => {
-    const { safeSessionKey } = await import('../src/lib/session-key.js')
+    const { safeSessionKey } = await import('@plur-ai/core')
     const sessDir = join(dir, 'tmp', 'plur-agy-sessions')
     mkdirSync(sessDir, { recursive: true, mode: 0o700 })
     const put = (cid: string, mode: string, scope: string | undefined, message: string) => writeFileSync(join(sessDir, `${safeSessionKey(cid)}.turncache`),

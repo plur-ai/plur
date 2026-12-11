@@ -7,14 +7,17 @@ import { join } from 'path'
 import { atomicWrite } from '../atomic-write.js'
 import { withLock } from '../file-lock.js'
 import { extensionsDir } from './records.js'
+import { PlurError } from '../errors.js'
 
 export const LLM_PROMPT_MAX_CHARS = 200_000
 export const LLM_REPLY_MAX_CHARS = 200_000
 
 /** `ctx.llm` could not be used. `code` says why. */
-export class ExtensionLlmError extends Error {
-  constructor(readonly code: 'no_model' | 'budget' | 'too_large', readonly extension: string, why: string) {
-    super(`extension "${extension}" cannot call a model: ${why}`)
+export class ExtensionLlmError extends PlurError {
+  override readonly code: 'no_model' | 'budget' | 'too_large'
+  constructor(code: 'no_model' | 'budget' | 'too_large', readonly extension: string, why: string) {
+    super(code, `extension "${extension}" cannot call a model: ${why}`)
+    this.code = code
     this.name = 'ExtensionLlmError'
   }
 }

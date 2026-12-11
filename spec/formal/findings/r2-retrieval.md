@@ -132,6 +132,10 @@ Theorems (`Labels`): `hybrid_label_truthful` (label `hybrid` ⇒ a hybrid run in
 Mutation-check: `hybrid_label_truthful` over `labelOld` → fails; `expandedNew` with
 `max limit 50` → `expanded_capped` and `expanded_full` fail (omega).
 
+Removed 2026-12-10: `recallAuto` (search-orchestrator.ts) and `expandedSearch`
+(query-expansion.ts) left the product in 0.25.1, and the `Labels` section of the model went
+with them. This entry stays as the record of the finding.
+
 Tests: `formal-r2-retrieval-labels.test.ts` (4 tests; 3 failed before, all pass after).
 Regression: search-orchestrator, query-expansion, hybrid-search — pass (14 + 12).
 Files: packages/core/src/search-orchestrator.ts, packages/core/src/query-expansion.ts.

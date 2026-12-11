@@ -22,13 +22,28 @@ import { fileURLToPath } from 'url'
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), '..', 'src')
 
-/** The engine class and its method files: every read of the time here is checked. */
-const ENGINE = ['index.ts', ...readdirSync(join(SRC, 'plur')).filter(f => f.endsWith('.ts')).sort().map(f => `plur/${f}`)]
+const dirTs = (sub: string): string[] =>
+  readdirSync(join(SRC, sub)).filter(f => f.endsWith('.ts')).sort().map(f => `${sub}/${f}`)
+
+/** The engine class and its method/service files: every read of the time here is checked. */
+const ENGINE = [
+  'index.ts',
+  'runtime.ts',
+  'outbox-claims.ts',
+  'outbox-push.ts',
+  'outbox-flush.ts',
+  ...dirTs('plur'),
+  ...dirTs('services'),
+  ...dirTs('outbox'),
+  ...dirTs('injection'),
+  ...dirTs('rescope'),
+]
 
 /** Helpers the engine hands its clock to. Their only direct reads are the fallback for callers with no clock. */
 const HELPERS = [
   'clock.ts', 'decay.ts', 'feedback.ts', 'feedback-order.ts', 'fresh-tail.ts', 'validity.ts', 'inject.ts',
-  'inject-unified.ts', 'intent/apply.ts', 'hybrid-search.ts', 'learn-async.ts', 'engrams.ts', 'history.ts',
+  'inject-unified.ts', 'intent/apply.ts', 'hybrid-search.ts', 'learn-async.ts', 'engrams.ts', 'engram-ids.ts',
+  'history.ts', 'history-analytics.ts', 'history-attest.ts', 'history-read.ts',
 ]
 
 /** A direct read of the machine's clock: `new Date()` with no argument, or `Date.now`. */
@@ -52,31 +67,32 @@ const ALLOWED: Allowed[] = [
   { file: 'plur/discovery.ts', has: "'discovered_at' : 'checked_at', Date.now())", why: 'server discovery cache: whether the cached answer changed enough to rewrite' },
   { file: 'plur/discovery.ts', has: 'Date.now() - at <= DISCOVERY_MAX_AGE_MS', why: 'server discovery cache: age of the cached scope list' },
   { file: 'plur/discovery.ts', has: 'remoteTokenExpiries(now: number = Date.now())', why: 'credential expiry is judged against the real date' },
-  { file: 'plur/folders-policy.ts', has: 'const now = Date.now()', why: 'git-origin cache: 30 s time-to-live' },
+  { file: 'services/folder-policy.ts', has: 'const now = Date.now()', why: 'git-origin cache: 30 s time-to-live' },
   { file: 'plur/forget-rescope.ts', has: 'queued_at: new Date().toISOString()', why: 'outbox entry: delivery and retry bookkeeping' },
-  { file: 'plur/injection.ts', has: 'Date.now() + capMs', why: 'timeout: the reranker cap' },
-  { file: 'plur/injection.ts', has: 'counterDeadline - Date.now()', why: 'deadline: time left for the injection counter' },
+  { file: 'injection/pool.ts', has: 'Date.now() + capMs', why: 'timeout: the reranker cap' },
+  { file: 'injection/format.ts', has: 'counterDeadline - Date.now()', why: 'deadline: time left for the injection counter' },
   { file: 'plur/learn-dedup.ts', has: 'Date.now() < this._llmDisabledUntil', why: 'circuit breaker for the duplicate-check model' },
   { file: 'plur/learn-dedup.ts', has: 'const now = Date.now()', lines: 2, why: 'circuit breaker for the duplicate-check model: failure window' },
-  { file: 'plur/learn.ts', has: '}, new Date().toISOString())', why: 'outbox entry: when a remote retire was queued' },
+  { file: 'outbox-push.ts', has: 'retiredAt: new Date().toISOString(),', why: 'outbox entry: when a remote retire was queued' },
   { file: 'plur/maintenance.ts', has: 'at: new Date().toISOString(),', why: 'diagnostic: when a background index pass failed' },
-  { file: 'plur/outbox.ts', has: 'Date.now() - fs.statSync(file).mtimeMs < OUTBOX_CLAIM_LEASE_MS', why: 'lease: push claim age against a file mtime' },
-  { file: 'plur/outbox.ts', has: 'this._outboxClaimHeld(held ?? {}, Date.now())', why: 'lease: is the push claim still held' },
-  { file: 'plur/outbox.ts', has: 'this._outboxClaimUntil(row.id, Date.now())', why: 'lease: is a request still on the wire' },
-  { file: 'plur/outbox.ts', has: 'const at = Date.now()', why: 'lease: when the push claim was taken' },
-  { file: 'plur/outbox.ts', has: 'const now = Date.now()', why: 'lease and retry: which queued writes are due' },
-  { file: 'plur/outbox.ts', has: 'let now = new Date()', why: 'outbox flush: retry timers, entry age and last attempt' },
-  { file: 'plur/outbox.ts', has: 'now = new Date()', lines: 2, why: 'outbox flush: retry timers, entry age and last attempt (the read after the store load)' },
-  { file: 'plur/outbox.ts', has: 'isHostInCooldown(storeEntry.url!, Date.now()', why: 'retry timer: host cooldown' },
-  { file: 'plur/outbox.ts', has: '(cooldown.until ?? 0) - Date.now()', why: 'retry timer: seconds of cooldown left' },
-  { file: 'plur/outbox.ts', has: 'at: Date.now() }', lines: 2, why: 'outbox id map: when the server accepted the write' },
-  { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, true, Date.now()', why: 'remote health record' },
-  { file: 'plur/outbox.ts', has: 'recordWriteOutcome(storeEntry.url!, false, Date.now()', lines: 2, why: 'remote health record' },
-  { file: 'plur/outbox.ts', has: 'const retiredAt = new Date().toISOString()', why: 'outbox entry: when a remote retire was queued' },
-  { file: 'plur/recall.ts', has: 'const remaining = deadlineAt - Date.now()', lines: 2, why: 'deadline: time left for recall bookkeeping' },
-  { file: 'plur/recall.ts', has: 'abandoned || Date.now() >= deadlineAt', why: 'deadline: the reply has gone out' },
-  { file: 'plur/recall.ts', has: 'Date.now() >= opts.deadlineAt', why: 'deadline: the reply has gone out' },
-  { file: 'plur/recall.ts', has: 'settleBy(locked, Date.now() + opts.lockWaitMs)', why: 'timeout: bounded wait for the store lock' },
+  { file: 'outbox-claims.ts', has: 'Date.now() - fs.statSync(file).mtimeMs < OUTBOX_CLAIM_LEASE_MS', why: 'lease: push claim age against a file mtime' },
+  { file: 'outbox-claims.ts', has: 'isOutboxClaimHeld(held ?? {}, Date.now())', why: 'lease: is the push claim still held' },
+  { file: 'outbox-claims.ts', has: 'const at = Date.now()', why: 'lease: when the push claim was taken' },
+  { file: 'plur/outbox.ts', has: 'at: Date.now() }', why: 'outbox id map: when the server accepted the write' },
+  { file: 'outbox/retire-pass.ts', has: 'plur._outboxClaimUntil(row.id, Date.now())', why: 'lease: is a request still on the wire' },
+  { file: 'outbox/inspect.ts', has: 'const now = Date.now()', why: 'lease and retry: which queued writes are due' },
+  { file: 'outbox/types.ts', has: 'now: new Date(),', why: 'outbox flush: retry timers, entry age and last attempt' },
+  { file: 'outbox/select.ts', has: 'state.now = new Date()', why: 'outbox flush: retry timers, entry age and last attempt (the read after the store load)' },
+  { file: 'outbox/select.ts', has: 'isHostInCooldown(storeEntry.url!, Date.now()', why: 'retry timer: host cooldown' },
+  { file: 'outbox/select.ts', has: '(cooldown.until ?? 0) - Date.now()', why: 'retry timer: seconds of cooldown left' },
+  { file: 'outbox/push-pass.ts', has: 'at: Date.now() }', why: 'outbox id map: when the server accepted the write' },
+  { file: 'outbox/push-pass.ts', has: 'recordWriteOutcome(storeEntry.url!, true, Date.now()', why: 'remote health record' },
+  { file: 'outbox/push-pass.ts', has: 'recordWriteOutcome(storeEntry.url!, false, Date.now()', lines: 2, why: 'remote health record' },
+  { file: 'outbox/merge-back.ts', has: 'const retiredAt = new Date().toISOString()', why: 'outbox entry: when a remote retire was queued' },
+  { file: 'plur/recall-local.ts', has: 'const remaining = deadlineAt - Date.now()', lines: 2, why: 'deadline: time left for recall bookkeeping' },
+  { file: 'plur/recall-local.ts', has: 'abandoned || Date.now() >= deadlineAt', why: 'deadline: the reply has gone out' },
+  { file: 'plur/recall-local.ts', has: 'Date.now() >= opts.deadlineAt', why: 'deadline: the reply has gone out' },
+  { file: 'plur/recall-local.ts', has: 'settleBy(locked, Date.now() + opts.lockWaitMs)', why: 'timeout: bounded wait for the store lock' },
   { file: 'plur/remote-results.ts', has: 'const observed_at = Date.now()', why: 'remote health record: when the server answered' },
   { file: 'plur/remote-results.ts', has: 'return Date.now() + resolveRecallDeadlineMs', why: 'deadline: the recall deadline' },
   { file: 'plur/remote-results.ts', has: 'opts?.now ?? Date.now()', why: 'remote health record: cooldown check' },
@@ -98,16 +114,16 @@ const ALLOWED: Allowed[] = [
   { file: 'intent/apply.ts', has: 'now ? now.getTime() : Date.now()', why: FALLBACK },
   { file: 'learn-async.ts', has: '(deps.now?.() ?? new Date()).toISOString()', lines: 2, why: FALLBACK },
   { file: 'engrams.ts', has: 'const timestamp = new Date().toISOString()', why: 'id-rename event written by the store loader and by sync, which run without an engine instance' },
-  { file: 'engrams.ts', has: 'engramIdDatePrefix(now: Date = new Date())', why: FALLBACK },
-  { file: 'engrams.ts', has: 'alsoAllocated: Iterable<string> = [], now: Date = new Date()', why: FALLBACK },
+  { file: 'engram-ids.ts', has: 'engramIdDatePrefix(now: Date = new Date())', why: FALLBACK },
+  { file: 'engram-ids.ts', has: 'alsoAllocated: Iterable<string> = [], now: Date = new Date()', why: FALLBACK },
   { file: 'history.ts', has: 'const current = new Date().toISOString().slice(0, 7)', why: 'chain guard: no month file later than the real month is started, whatever an event is stamped' },
   { file: 'history.ts', has: 'Date.now() - st0.mtimeMs < 2000', why: 'torn-write check against a file mtime' },
-  { file: 'history.ts', has: 'timestamp: new Date().toISOString(),', why: 'store_synced event written by sync, which runs without an engine instance' },
-  { file: 'history.ts', has: 'const ts = timestamp ?? new Date().toISOString()', why: 'checkpoint written by the session-end callers; they pass a timestamp when they have one' },
   { file: 'history.ts', has: 'return `EVT-${Date.now()}-', why: 'event id: unique by wall clock, process salt and counter' },
-  { file: 'history.ts', has: 'return `INJ-${Date.now()}-', why: 'injection id: unique by wall clock, process salt and counter' },
-  { file: 'history.ts', has: 'now: number = Date.now(),', why: FALLBACK },
-  { file: 'history.ts', has: 'now: Date = new Date(),', why: FALLBACK },
+  { file: 'history-attest.ts', has: 'timestamp: new Date().toISOString(),', why: 'store_synced event written by sync, which runs without an engine instance' },
+  { file: 'history-attest.ts', has: 'const ts = timestamp ?? new Date().toISOString()', why: 'checkpoint written by the session-end callers; they pass a timestamp when they have one' },
+  { file: 'history-analytics.ts', has: 'return `INJ-${Date.now()}-', why: 'injection id: unique by wall clock, process salt and counter' },
+  { file: 'history-analytics.ts', has: 'now: number = Date.now(),', why: FALLBACK },
+  { file: 'history-analytics.ts', has: 'now: Date = new Date(),', why: FALLBACK },
 ]
 
 /** Lines of `file` that read the machine's clock directly, comments left out. */

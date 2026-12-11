@@ -1,4 +1,12 @@
 anchors:
+  packages/core/src/outbox-push.ts#queueRetireRemote:
+    kind: guarantee
+    rule: >-
+      Stamping a durable `_retireRemote` entry onto a row is idempotent; a queued remote retire only ever deletes the
+      server copy, never re-sends it, and queuing it twice for the same server id changes nothing.
+    tests:
+      - packages/core/test/outbox-withdrawn.test.ts
+      - "packages/core/test/formal-apply-core-retire-remote.test.ts::flush path: forget during the flush POST queues a retire; the next flush DELETEs it once and never re-POSTs"
   packages/core/src/plur/config-stores.ts#canonicalStorePath:
     kind: guarantee
     rule: >-
@@ -198,16 +206,6 @@ anchors:
       - >-
         packages/core/test/check-server-stores.test.ts::reports a malformed enterprise entry instead of silently
         dropping its server
-  packages/core/src/plur/discovery.ts#discoveryMethods._updateDismissedScopes:
-    kind: guarantee
-    rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
-    tests:
-      - >-
-        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
-        next write goes through
-      - >-
-        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
-        memory
   packages/core/src/plur/discovery.ts#discoveryMethods.refreshServerScopes:
     kind: guarantee
     rule: >-
@@ -230,6 +228,10 @@ anchors:
     rule: A dismissed scope is not offered again when the server re-advertises it in different letter case.
     tests:
       - packages/core/test/scope-discovery.test.ts::dismissed-scope matching is case-insensitive
+  packages/core/src/plur/discovery.ts#load:
+    kind: guarantee
+    rule: Listing stores with remote counts never hangs on an unresponsive remote; its load is cut off by a timeout.
+    none: no test lists stores against a hanging remote
   packages/core/src/plur/discovery.ts#localForbid:
     kind: guarantee
     rule: >-
@@ -254,10 +256,6 @@ anchors:
       - >-
         packages/core/test/audit-024-r2-discovery-register-pins.test.ts::an agent's registerDiscoveredScopes is
         refused and config.yaml is untouched
-  packages/core/src/plur/discovery.ts#timeoutHandle:
-    kind: guarantee
-    rule: Listing stores with remote counts never hangs on an unresponsive remote; its load is cut off by a timeout.
-    none: no test lists stores against a hanging remote
   packages/core/src/plur/feedback-pin.ts#entry:
     kind: guarantee
     rule: Rating a memory under an explicit scope that two servers claim is refused before either server is asked.
@@ -288,7 +286,7 @@ anchors:
       - >-
         packages/core/test/pinned-two-tier-safety.test.ts::retiring a hard engram via updateEngram succeeds even when
         the statement grows
-  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods._reconcileQueuedScope:
+  packages/core/src/plur/update-engram.ts#reconcileQueuedScope:
     kind: guarantee
     rule: >-
       A save queued from a remote-only folder is never turned into a local row by an update that changes its scope; such
@@ -379,11 +377,11 @@ anchors:
       - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
     tests:
       - packages/core/test/project-scope-routing.test.ts::setPinned is refused and no server is patched
-  packages/core/src/plur/feedback-pin.ts#scopeMoveChecked:
+  packages/core/src/plur/update-engram.ts#scopeMoveChecked:
     kind: guarantee
     rule: The live probe for a scope-move id collision runs before the store lock is taken, never while holding it.
     none: no test checks that this probe runs outside the store lock
-  packages/core/src/plur/feedback-pin.ts#target:
+  packages/core/src/plur/update-engram.ts#target:
     kind: guarantee
     rule: >-
       An update to a queued row goes to the one store the resolver names for its scope, never to a parent-scope server,
@@ -398,7 +396,7 @@ anchors:
       - >-
         packages/core/test/formal-routing-discovery.test.ts::is refused, and the row stays queued for its old server and
         scope
-  packages/core/src/plur/feedback-pin.ts#walk:
+  packages/core/src/plur/update-engram.ts#walk:
     kind: guarantee
     rule: >-
       In a remote-only folder, an update by bare id is sent only to the store serving the row's own scope, never to
@@ -407,7 +405,7 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-gate1663.test.ts::a bare-id update of a row in the folder scope is never
         sent to another team server
-  packages/core/src/plur/feedback-pin.ts#writableRemotes:
+  packages/core/src/plur/update-engram.ts#writableRemotes:
     kind: guarantee
     rule: >-
       A remote update is awaited and its result reported; a failure never reads as success and a 404 is not reported as
@@ -444,6 +442,13 @@ anchors:
       - >-
         packages/core/test/folder-safety-1588.test.ts::discovery never imports a legacy trust.yaml, and
         still honours it
+  packages/core/src/plur/folders-policy.ts#foldersPolicyMethods._remoteOnlyContext:
+    kind: guarantee
+    rule: In a remote-only folder, a write to a scope two servers claim is refused with nothing written.
+    tests:
+      - >-
+        packages/core/test/formal-remote-only-gate.test.ts::a team scope two servers claim is refused with
+        ScopeConflictError; nothing is written
   packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.setFolder:
     kind: guarantee
     rule: Setting a folder to a project scope that a company server withholds is refused, naming the server.
@@ -459,6 +464,10 @@ anchors:
         packages/core/test/folder-safety-1588.test.ts::PLUR_PATH and the working folder under HOME, no .git: ~/.plur is
         never registered
       - packages/core/test/folder-safety-1588.test.ts::the active store is never registered as a project store
+  packages/core/src/plur/folders-policy.ts#metadataOnly:
+    kind: guarantee
+    rule: In a remote-only folder, history keeps only metadata; free text in an event is never recorded.
+    none: no test checks which history fields are dropped in a remote-only folder
   packages/core/src/plur/folders-policy.ts#ownership:
     kind: guarantee
     rule: In a remote-only folder, an operation on a team-host row whose ownership cannot be determined is refused.
@@ -490,7 +499,7 @@ anchors:
         packages/core/test/folder-remote-only-gate1663.test.ts::a personal row on the team host is neither returned by
         id nor updated
       - packages/core/test/folder-remote-only-gate1663.test.ts::an ownership check that cannot tell refuses
-  packages/core/src/plur/forget-rescope.ts#engrams:
+  packages/core/src/rescope/move.ts#engrams:
     kind: guarantee
     rule: >-
       Rescope only moves a memory held in the local primary store; a namespaced secondary or remote row gets an error
@@ -579,12 +588,12 @@ anchors:
       - >-
         packages/core/test/rescope.test.ts::dedup on target (constraint 5): identical engram already at the target is
         idempotent success
-  packages/core/src/plur/forget-rescope.ts#isLocalFamily:
+  packages/core/src/rescope/move.ts#isLocalFamily:
     kind: note
     why: >-
       Explains that the local-family check on a rescope target is case-sensitive as typo protection, because the target
       is written verbatim; no rule beyond that choice.
-  packages/core/src/plur/forget-rescope.ts#msg:
+  packages/core/src/rescope/move.ts#msg:
     kind: guarantee
     rule: When a remote rescope push does not land, the source stays exactly as it was and no outbox retry is queued.
     tests:
@@ -599,7 +608,7 @@ anchors:
         packages/core/test/walk-cannot-tell.test.ts::forget records an unreachable store instead of claiming plain
         absence
       - packages/core/test/remote-routing.test.ts::forget(namespaced-id) with unreachable remote throws actionable error
-  packages/core/src/plur/forget-rescope.ts#forgetRescopeMethods.change:
+  packages/core/src/rescope/move.ts#retireRescopedSource.change:
     kind: guarantee
     rule: A rescope whose source vanished or was already retired during the push records no retirement in history.
     lean:
@@ -704,7 +713,7 @@ anchors:
     why: >-
       Builds the refusal message for replacing one scope of a server entry; the refusal itself is anchored on addStore
       and verifyRemoteStore.
-  packages/core/src/plur/injection.ts#allEngrams:
+  packages/core/src/injection/format.ts#allEngrams:
     kind: guarantee
     rule: >-
       In a remote-only folder, injection draws only on the team store's rows and installed packs, never on the personal
@@ -725,7 +734,7 @@ anchors:
         packages/core/test/formal-inject-budget-injection.test.ts::not dialled, failed or missing outcomes are reported
         as not served
       - packages/core/test/formal-inject-budget-injection.test.ts::a folder with no scope is never reported as served
-  packages/core/src/plur/injection.ts#injectionMethods._formatInjection:
+  packages/core/src/injection/format.ts#formatInjection:
     kind: guarantee
     rule: >-
       The co-injection history record carries ids and a query hash only, never statements; a history write failure never
@@ -736,7 +745,7 @@ anchors:
       - packages/core/test/injection-dedup.test.ts::four concurrent processes write ONE event, not four
     promises:
       - PROOF-2
-  packages/core/src/plur/injection.ts#injectionMethods._storeInjectionPool:
+  packages/core/src/injection/pool.ts#buildStoreInjectionPool:
     kind: guarantee
     rule: >-
       On a primary store that searches by keyword and by meaning itself and offers the pinned-engram read and the read
@@ -761,7 +770,7 @@ anchors:
       - >-
         packages/core/test/recall-model-missing-1587.test.ts::keyword results at once, with the reason and the next
         step; no process spawned, no download
-  packages/core/src/plur/injection.ts#recordedSessionId:
+  packages/core/src/injection/format.ts#recordedSessionId:
     kind: guarantee
     rule: The no-session marker is never recorded as a session id in injection history.
     tests:
@@ -775,7 +784,7 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::the workspace dial scope is never recorded as a
         session
-  packages/core/src/plur/injection.ts#legacySelection.grantedScopes:
+  packages/core/src/injection/format.ts#legacySelection.grantedScopes:
     kind: guarantee
     rule: Mounted-store visibility grants never widen the caller's scope authorization list during injection.
     tests:
@@ -789,12 +798,12 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::injectHybrid with embeddings disabled reports
         bm25-only and no degradation
-  packages/core/src/plur/injection.ts#withoutPacks:
+  packages/core/src/injection/format.ts#withoutPacks:
     kind: guarantee
     rule: A pack memory is scored once in injection, by the pack rules, never a second time under the personal rules.
     tests:
       - packages/core/test/pack-double-injection.test.ts::one pack engram, no personal engrams → exactly one injection
-  packages/core/src/plur/learn-dedup.ts#applyMutation:
+  packages/core/src/plur/learn-dedup.ts#applyRecurrenceMutation:
     kind: guarantee
     rule: The recurrence ladder never widens a memory bound for a team store (including one still queued) to global.
     lean:
@@ -853,7 +862,7 @@ anchors:
     why: >-
       Explains why a secondary store's reference count is persisted there and which hits can reach this branch; the
       refcount rule is backed elsewhere.
-  packages/core/src/plur/learn-dedup.ts#syncHitFrom:
+  packages/core/src/plur/learn-dedup.ts#syncHitFromMutated:
     kind: note
     why: Loose use of "guarantees" about fields the mutation always sets; states no rule of its own.
   packages/core/src/plur/learn.ts#canDelegate:
@@ -882,7 +891,7 @@ anchors:
       A history write that fails after the server stored a memory is never treated as a failed remote write, so it
       cannot create a second local copy and a duplicate push.
     none: no test fails the history write after a successful remote save
-  packages/core/src/plur/learn.ts#learnMethods._deliveryDetails:
+  packages/core/src/plur/learn-delivery.ts#deliveryDetailsOf:
     kind: guarantee
     rule: Where a dedup hit lives is decided by the store that served it, never by the first store listed for its scope.
     tests:
@@ -961,6 +970,25 @@ anchors:
         a draft, not an active replacement
     promises:
       - LRN-9
+  packages/core/src/plur/session-scope-methods.ts#SessionScopeMethods:
+    kind: guarantee
+    rule: >-
+      Keyed session scopes isolate concurrent sessions from each other and from the process-wide slot, and persisting
+      dismissed_scopes deduplicates case-insensitively under the config lock without truncating existing config keys.
+    tests:
+      - packages/core/test/concurrency-session-scope.test.ts::isolates registered sessions from each other and from the process slot
+      - packages/core/test/concurrency-session-scope.test.ts::does not bleed scope between two interleaved learnRouted calls
+      - packages/core/test/concurrency-session-scope.test.ts::keeps scopes apart across a fan-out of sessions writing at once
+  packages/core/src/plur/session-scope-methods.ts#sessionScopeMethods._updateDismissedScopes:
+    kind: guarantee
+    rule: Saving dismissed scopes replaces config.yaml atomically, so a crash mid-write leaves the previous complete config.
+    tests:
+      - >-
+        packages/core/test/config-update-file-crash.test.ts::config.yaml is still the previous complete file, and the
+        next write goes through
+      - >-
+        packages/core/test/config-update-file.test.ts::two engine instances: neither writes from what it held in
+        memory
   packages/core/src/visibility.ts#(module):
     kind: guarantee
     rule: >-
@@ -1100,21 +1128,21 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::the primary-store embedding pass pages past queued saves
         instead of stopping
-  packages/core/src/plur/outbox.ts#leftToOthers:
+  packages/core/src/outbox/merge-back.ts#leftToOthers:
     kind: guarantee
     rule: >-
       A queued row that another writer delivered or re-queued during this flush is left out of the merge-back, so a
       stale snapshot is never written over the current row.
     lean:
       - PlurSpec/Outbox.lean:requeued_write_preserved
-  packages/core/src/plur/outbox.ts#ob:
+  packages/core/src/outbox/merge-back.ts#ob:
     kind: guarantee
     rule: >-
       Failure bookkeeping from a flush attempt never restores an old key onto a row that was re-queued as a different
       write in the meantime.
     lean:
       - PlurSpec/Outbox.lean:new_write_keeps_bookkeeping
-  packages/core/src/plur/outbox.ts#OutboxMethods:
+  packages/core/src/outbox-claims.ts#(module):
     kind: guarantee
     rule: >-
       A queued write has at most one pusher at a time across processes (claims are decided by exclusive file creation),
@@ -1128,12 +1156,20 @@ anchors:
         of
     promises:
       - TEAM-3
-  packages/core/src/plur/outbox.ts#outboxMethods._claimOutboxEntry:
+  packages/core/src/outbox-claims.ts#claimOutboxEntry:
     kind: note
     why: >-
       Explains that a takeover marker which cannot be removed is harmless once the process exits; best-effort cleanup,
       not a rule.
-  packages/core/src/plur/outbox.ts#outboxMethods._flushOutboxClaimed:
+  packages/core/src/outbox-claims.ts#readOutboxIdMap:
+    kind: guarantee
+    rule: Reading the local-to-server id map is best-effort and never throws.
+    none: corrupt or missing id-map file falls back to empty map without error
+  packages/core/src/outbox-claims.ts#writeOutboxIdMap:
+    kind: guarantee
+    rule: Writing the local-to-server id map is best-effort and never throws.
+    none: unwritable id-map file is logged/ignored rather than failing flush
+  packages/core/src/outbox-flush.ts#flushOutboxClaimed:
     kind: guarantee
     rule: >-
       A flush never posts a row without its idempotency key already saved, holds a remote-only save rather than sending
@@ -1151,7 +1187,7 @@ anchors:
       - >-
         packages/core/test/inject-counter-and-flush-merge.test.ts::does not revert a change made to a queued engram
         while the flush ran
-  packages/core/src/plur/outbox.ts#outboxMethods._releaseOutboxClaim:
+  packages/core/src/outbox-claims.ts#releaseOutboxClaim:
     kind: guarantee
     rule: Only the writer that took a push claim can release it; another instance in the same process cannot remove it.
     tests:
@@ -1163,7 +1199,7 @@ anchors:
       - >-
         packages/core/test/outbox-withdrawn.test.ts::a memory the server already had (answered to a %s) is not replaced
         by a correction of ours
-  packages/core/src/plur/outbox.ts#patterns:
+  packages/core/src/outbox/push-pass.ts#patterns:
     kind: guarantee
     rule: >-
       A save from a remote-only folder whose content the target scope forbids is never demoted to a local row; it stays
@@ -1172,15 +1208,12 @@ anchors:
       - >-
         packages/core/test/folder-remote-only-guard.test.ts::a flush under a tightened policy keeps a remote-only save
         queued; it is never demoted to local
-  packages/core/src/plur/outbox.ts#pending:
+  packages/core/src/outbox/select.ts#pending:
     kind: guarantee
     rule: The flush never pushes a retired memory, even when its outbox marker is still present.
     tests:
       - packages/core/test/outbox.test.ts::flushOutbox() skips retired engrams even when _outbox is present
-  packages/core/src/plur/outbox.ts#removeQuietly:
-    kind: note
-    why: Describes best-effort cleanup that runs after the outcome is decided; states no rule a caller depends on.
-  packages/core/src/plur/outbox.ts#routeFor:
+  packages/core/src/outbox/select.ts#routeFor:
     kind: guarantee
     rule: A queued row whose scope no longer matches its target is held, never delivered under its scope to another store.
     lean:
@@ -1190,11 +1223,11 @@ anchors:
         packages/core/test/formal-writepath-outbox-scope.test.ts::updateEngram moving a queued row to another scope: the
         flush does not POST it to the old store
       - packages/core/test/formal-writepath-outbox-scope.test.ts::cross-scope recurrence broadening a queued row
-  packages/core/src/plur/outbox.ts#storeEntry:
+  packages/core/src/outbox/select.ts#storeEntry:
     kind: guarantee
     rule: Outbox entries never store a token; the driver is resolved from the current config at flush time.
     none: no test inspects an outbox entry for a stored token
-  packages/core/src/plur/outbox.ts#target:
+  packages/core/src/outbox/select.ts#target:
     kind: guarantee
     rule: A queued save whose scope two servers now claim is held, never pushed to whichever is listed first.
     lean:
@@ -1204,7 +1237,7 @@ anchors:
       - >-
         packages/core/test/routing-shared-resolver.test.ts::a queued save whose scope a second server now claims is not
         flushed to either
-  packages/core/src/plur/outbox.ts#edges:
+  packages/core/src/outbox/push-pass.ts#edges:
     kind: guarantee
     rule: >-
       A queued correction whose superseded target cannot be resolved is refused rather than pushed as a half-record; an
@@ -1260,7 +1293,7 @@ anchors:
         no permanent row
     promises:
       - OFF-1
-  packages/core/src/plur/recall.ts#mayServe:
+  packages/core/src/plur/recall-local.ts#mayServe:
     kind: guarantee
     rule: >-
       The in-memory recall path applies the permitted-scope list exactly as the database pushdown does; an empty list
@@ -1270,7 +1303,7 @@ anchors:
       - packages/core/test/scope-pushdown.test.ts::restricts to exactly the listed scopes
     promises:
       - PRV-3
-  packages/core/src/plur/recall.ts#candidates:
+  packages/core/src/plur/recall.ts#buildDeadlineHybridFallback:
     kind: guarantee
     rule: When the recall deadline passes, the local results gathered so far are returned, never an empty answer.
     tests:
@@ -1293,7 +1326,7 @@ anchors:
         step; no process spawned, no download
     promises:
       - REC-3
-  packages/core/src/plur/recall.ts#locked:
+  packages/core/src/plur/recall-local.ts#locked:
     kind: note
     why: >-
       Explains a defensive default for rows written without the schema so a read cannot crash on them; uses "guarantee"
@@ -1321,10 +1354,10 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::getByIds and the residual filter of the query-adapter
         path never return a queued save unbound
-  packages/core/src/plur/recall.ts#primaryRows:
+  packages/core/src/plur/recall-local.ts#primaryRows:
     kind: note
     why: Explains why a guard that cannot be false by construction is kept as defence; no rule of its own.
-  packages/core/src/plur/recall.ts#pushdownFilter.visibilityGrants:
+  packages/core/src/plur/recall-local.ts#pushdownFilter.visibilityGrants:
     kind: guarantee
     rule: >-
       Visibility grants in the recall pushdown widen only the scope visibility clause, never the scope authorization
@@ -1332,7 +1365,7 @@ anchors:
     tests:
       - packages/core/test/scope-pushdown.test.ts::grants never touch the scopes authorization clause
       - "packages/core/test/scope-pushdown.test.ts::#775 SECURITY: grants never widen the scopes authorization allow-list"
-  packages/core/src/plur/recall.ts#queryTokens:
+  packages/core/src/plur/recall-local.ts#queryTokens:
     kind: guarantee
     rule: >-
       Primary and team results are ranked together as one union, so the best team memory is not crowded out when the
@@ -1351,7 +1384,7 @@ anchors:
       - >-
         packages/core/test/pack-id-distinct-from-own.test.ts::feedback and lookup by the pack id reach the pack row; my
         id never does
-  packages/core/src/plur/recall.ts#recallMethods._filterEngrams:
+  packages/core/src/plur/recall-local.ts#filterEngramsForRead:
     kind: guarantee
     rule: >-
       In a remote-only folder, recall filtering reads only team rows and packs, never the personal store; unbound, a
@@ -1360,12 +1393,12 @@ anchors:
       - packages/core/test/remote-only-derived-copies.test.ts::an unbound read never sees a queued remote-only save
     promises:
       - OFF-1
-  packages/core/src/plur/recall.ts#recallMethods._primarySemanticRecall:
+  packages/core/src/plur/recall-local.ts#primarySemanticRecall:
     kind: note
     why: >-
       States a fact about the embedding search helper (it returns an empty list without an embedder); explains the
       fallback branch.
-  packages/core/src/plur/recall.ts#recallMethods.visibilityGrants:
+  packages/core/src/plur/recall-local.ts#narrowed.visibilityGrants:
     kind: guarantee
     rule: >-
       Visibility grants widen only the scope visibility clause, are a no-op without a scope, and never touch the scope
@@ -1373,14 +1406,14 @@ anchors:
     tests:
       - "packages/core/test/scope-pushdown.test.ts::#775: grants are inert without a scope filter"
       - packages/core/test/scope-pushdown.test.ts::grants never touch the scopes authorization clause
-  packages/core/src/plur/recall.ts#remaining:
+  packages/core/src/plur/recall-local.ts#remaining:
     kind: guarantee
     rule: The post-recall refresh never takes the store lock after the reply; with no time left it is skipped.
     tests:
       - >-
         packages/core/test/recall-deadline-1586.test.ts::hybrid recall returns within the deadline with a
         never-answering server and a store lock held in-process
-  packages/core/src/plur/recall.ts#store:
+  packages/core/src/plur/recall-local.ts#store:
     kind: note
     why: Explains why only the touched rows are re-read under the lock; uses "only ever" descriptively about the lookups.
   packages/core/src/plur/recall.ts#storeLegs:
@@ -1495,18 +1528,6 @@ anchors:
       When a store says it holds a row but cannot hand it over, the id lookup treats it as cannot-tell, never as not
       holding it; in a remote-only folder only the folder's team store is asked.
     none: no test makes an owning store fail to return the row during namespaced id resolution
-  packages/core/src/plur/routing.ts#routingMethods._scopedUrlEntry:
-    kind: guarantee
-    rule: >-
-      An explicit-scope action on a scope a company server does not grant is refused, and the remote walk never acts on
-      a row of another store instead.
-    lean:
-      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_unauthorized
-      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
-    tests:
-      - >-
-        packages/core/test/project-scope-routing.test.ts::forget with a project scope the company server withholds is
-        refused, nothing deleted
   packages/core/src/plur/routing.ts#scopes:
     kind: guarantee
     rule: A namespaced id whose prefix two different configured scopes share is refused before anything is asked or changed.
@@ -1514,23 +1535,6 @@ anchors:
       - >-
         packages/core/test/team-id-prefix-followups.test.ts::two configured scopes sharing a prefix: an action by
         namespaced id is refused and changes nothing
-  packages/core/src/plur/routing.ts#target:
-    kind: guarantee
-    rule: >-
-      A write to a scope two servers claim is refused, never sent to whichever is listed first, and such a scope is
-      never treated as the user's own namespace.
-    lean:
-      - PlurSpec/WritePath.lean:conflict_refused
-      - PlurSpec/RoutingDiscovery.lean:conflict_iff
-    tests:
-      - packages/core/test/routing-shared-resolver.test.ts::learnRouted is refused, nothing sent, nothing saved
-  packages/core/src/plur/routing.ts#tokenEnv:
-    kind: guarantee
-    rule: A store whose token variable is unset gets a driver that refuses every request, naming the variable.
-    tests:
-      - >-
-        packages/core/test/config-token-env-1561.test.ts::a team save sends nothing and queues with a reason that names
-        the variable
   packages/core/src/plur/scope-guards.ts#canonical:
     kind: guarantee
     rule: >-
@@ -1568,14 +1572,6 @@ anchors:
       - packages/core/test/formal-apply-core-me-only.test.ts::unknown /me identity (never fetched)
     promises:
       - PRV-4
-  packages/core/src/plur/scope-guards.ts#forbid:
-    kind: guarantee
-    rule: An explicit empty forbid list never switches a scope's sensitivity scan off; it gets the default set.
-    tests:
-      - >-
-        packages/core/test/empty-forbid-scan.test.ts::still demotes when the policy reaches the guard with an EMPTY
-        forbid
-      - packages/core/test/empty-forbid-scan.test.ts::coerces an explicit empty forbid to the full default set
   packages/core/src/plur/scope-guards.ts#ScopeGuardsMethods:
     kind: guarantee
     rule: >-
@@ -1615,10 +1611,6 @@ anchors:
       - >-
         packages/core/test/remote-only-derived-copies.test.ts::a delegating primary never deduplicates a write into a
         queued save of a secondary store
-  packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._offendingHitsForScope:
-    kind: guarantee
-    rule: A truncated sensitivity scan always counts as offending, and no scope policy can allow it.
-    none: no test passes a truncated scan through a scope with an allow list
   packages/core/src/plur/scope-guards.ts#scopeGuardsMethods._resolveUnscopedScope:
     kind: note
     why: >-
@@ -1913,7 +1905,7 @@ anchors:
     rule: "exclusion consolidation uses: never a row queued for a team store"
     tests:
       - packages/core/test/enrich.test.ts
-  packages/core/src/plur/feedback-pin.ts#feedbackPinMethods._updateEngramReturning:
+  packages/core/src/plur/update-engram.ts#updateEngramReturning:
     kind: guarantee
     rule: >-
       A restricted caller's NEW pin is refused rather than lost — and so // is one whose prior state cannot be read (a
@@ -1921,7 +1913,7 @@ anchors:
       answer, never "try the next store".
     tests:
       - packages/core/test/pin-policy.test.ts
-  packages/core/src/plur/feedback-pin.ts#held:
+  packages/core/src/plur/update-engram.ts#held:
     kind: guarantee
     rule: >-
       An update of a row on a remote store whose statement is over the size limit goes through only when the server
@@ -1935,7 +1927,7 @@ anchors:
     rule: already pinned is not a new pin and is never restricted.
     tests:
       - packages/core/test/pin-policy.test.ts
-  packages/core/src/plur/forget-rescope.ts#forgetRescopeMethods._rescopeRoute:
+  packages/core/src/rescope/move.ts#resolveRescopeRoute:
     kind: guarantee
     rule: >-
       readonly entry never receives writes. Refuse rather than leave the // engram stranded somewhere it can never sync
@@ -1945,7 +1937,7 @@ anchors:
   packages/core/src/plur/helpers.ts#BOOKKEEPING_RESERVE_MS:
     kind: note
     why: "Explains why the reserve exists: a whole-file rewrite 'cannot be interrupted'; states no rule of its own."
-  packages/core/src/plur/injection.ts#exhausted:
+  packages/core/src/injection/pool.ts#exhausted:
     kind: note
     why: Explains why the deeper search keeps going; the rule is the inject-unified selection's.
   packages/core/src/plur/learn-dedup.ts#reinforce:
@@ -1970,6 +1962,18 @@ anchors:
   packages/core/src/plur/recall.ts#pglite:
     kind: note
     why: Explains a performance shortcut ('never needs the vector index'); states no rule of its own.
+  packages/core/src/plur/target-dispatch.ts#TargetDispatchMethods:
+    kind: guarantee
+    rule: >-
+      Explicit local-family or locally-resolved scopes never fall through to remote store walks, readonly URL stores
+      never receive pin PATCHes, and a scope two writable servers claim is refused before either is asked.
+    lean:
+      - PlurSpec/RoutingDiscovery.lean:lookup_refuses_conflict
+      - PlurSpec/RoutingDiscovery.lean:walk_exact
+    tests:
+      - packages/core/test/remote-mutation-auth-dispatch.test.ts
+      - packages/core/test/project-scope-routing.test.ts::setPinned is refused and no server is patched
+      - packages/core/test/project-scope-routing.test.ts::forget is refused and no server is asked to delete
   packages/core/src/plur/types.ts#RescopePlanItem:
     kind: guarantee
     rule: "`remote`: a team server holds the target — apply refuses it."

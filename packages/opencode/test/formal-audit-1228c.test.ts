@@ -9,8 +9,8 @@ import { describe, it, expect } from 'vitest'
 import { mkdtempSync, rmSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
-import { Plur } from '@plur-ai/core'
-import { resolveTrustedScope, projectRemoteRefusalNotice } from '../src/scope.js'
+import { Plur, projectRemoteRefusalNotice } from '@plur-ai/core'
+import { resolveTrustedScope } from '../src/scope.js'
 
 describe('opencode trust notices name the plugin\'s store (1228-c #1)', () => {
   it('a real engine on a custom store: the warning carries --path, and that grant is what the plugin reads', () => {

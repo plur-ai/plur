@@ -30,14 +30,18 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
-import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
 
-from ._shared import _FEEDBACK_MIN_CONFIDENCE, _PLUR_TOOL_SCHEMAS, _detect_injection_signal
+from ._shared import (
+    _FEEDBACK_MIN_CONFIDENCE,  # noqa: F401
+    _PLUR_TOOL_SCHEMAS,
+    HermesSessionCoordinator,
+    _detect_injection_signal,  # noqa: F401
+    dispatch_tool,
+)
 from .bridge import PlurBridge, PlurBridgeError, PlurNotFoundError
-from .learner import extract_learning_patterns
 
 logger = logging.getLogger("plur_hermes.memory_provider")
 
@@ -203,6 +207,9 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         self._recall: Optional[tuple[str, int]] = None
         self._recall_generation = 0
         self._meta_pipeline: Any = None  # lazily created
+        self._coordinator = HermesSessionCoordinator(
+            self._get_bridge, log=logger, label="PLUR sync_turn:", wrap_xml=False,
+        )
 
     def _use_session(self, session_id: str) -> _SessionState:
         """The state of a session, now the current one. Call with the lock held."""
@@ -342,41 +349,21 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
             return ""
         session_key = session_id or self._session_id
         try:
-            bridge = self._get_bridge()
-            mode = os.environ.get("PLUR_INJECT_MODE", "fast")
-            fast = mode != "hybrid"
             # #2001: pins once per context — the block stays in the
             # conversation (Hermes replays the API-bound user message).
             with self._injected_lock:
                 state = self._use_session(session_key)
                 offer_pins = not state.pins_delivered
-            if offer_pins:
-                result = bridge.inject(query, fast=fast)
-            else:
-                result = bridge.inject(query, fast=fast, pins=False)
-            if result.get("count", 0) == 0:
+            turn = self._coordinator.inject_turn(query, offer_pins=offer_pins)
+            if turn is None:
                 return ""
+            result, block, _injected_ids, new_engrams, pins_delivered = turn
 
             # Cache injected engrams for post-turn feedback.
-            new_engrams = [
-                {"id": e.get("id"), "statement": e.get("statement", "")}
-                for e in result.get("results", [])
-                if e.get("id") and e.get("statement")
-            ]
             with self._injected_lock:
                 state.pending.extend(new_engrams)
 
-            # Build the context block.
-            lines = []
-            if result.get("directives"):
-                lines.append(result["directives"])
-            if result.get("constraints"):
-                lines.append(result["constraints"])
-            if result.get("consider"):
-                lines.append(result["consider"])
-            block = "\n".join(lines) if lines else ""
-
-            if block and offer_pins and result.get("pins_delivered") is True:
+            if block and pins_delivered:
                 with self._injected_lock:
                     state.pins_delivered = True
 
@@ -438,48 +425,14 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
 
         # Bridge construction is inside a try so a malformed env var (e.g.
         # PLUR_BRIDGE_TIMEOUT=bad) cannot propagate into the host's turn loop.
+        def _bump_learn_count() -> None:
+            with self._injected_lock:
+                state.learn_count += 1
+
         try:
-            bridge = self._get_bridge()
+            self._coordinator.complete_turn(response, snapshot, on_learn=_bump_learn_count)
         except Exception as e:
             logger.debug("PLUR sync_turn: bridge unavailable (non-fatal): %s", e)
-            return
-
-        # 1. Auto-learn from self-reported patterns.
-        try:
-            learnings = extract_learning_patterns(response)
-            for statement in learnings:
-                bridge.learn(
-                    statement,
-                    source="hermes:auto",
-                    rationale="Auto-extracted from assistant self-report",
-                    # security audit 2026-11-06: harvested, so core's injection refusal applies
-                    claim_class="inferred",
-                )
-                with self._injected_lock:
-                    state.learn_count += 1
-        except Exception as e:
-            logger.debug("PLUR sync_turn: learning extraction failed: %s", e)
-
-        # 2. Injection feedback.
-        if os.environ.get("PLUR_INJECTION_FEEDBACK", "true").lower() == "false":
-            return
-        try:
-            if not snapshot or not response:
-                return
-
-            feedback_batch: list[tuple[str, str]] = []
-            for engram in snapshot:
-                eid = engram.get("id")
-                text = engram.get("statement", "")
-                if not eid or not text:
-                    continue
-                signal, confidence = _detect_injection_signal(text, response)
-                if signal and confidence >= _FEEDBACK_MIN_CONFIDENCE:
-                    feedback_batch.append((eid, signal))
-            if feedback_batch:
-                bridge.feedback(batch=feedback_batch, source="auto")
-        except Exception as e:
-            logger.debug("PLUR sync_turn: injection feedback failed: %s", e)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
         """Capture a session episode when the session actually ends.
@@ -499,15 +452,7 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
             state = self._sessions.pop(sid, None) or _SessionState(self._platform, self._agent_context)
             self._session_id = next(reversed(self._sessions), "")
         self._clear_recall_for(sid)
-        try:
-            bridge = self._get_bridge()
-            parts = [f"Hermes session {sid}"]
-            if state.learn_count:
-                parts.append(f"— {state.learn_count} learnings captured")
-            parts.append(f"[{state.platform}]")
-            bridge.capture(" ".join(parts), agent="hermes", session=sid)
-        except Exception as e:
-            logger.debug("PLUR on_session_end: capture failed: %s", e)
+        self._coordinator.capture_session_end(sid, state.learn_count, state.platform)
 
     def get_tool_schemas(self) -> List[Dict[str, Any]]:
         """Return the PLUR tool schemas for MemoryManager injection."""
@@ -526,126 +471,14 @@ class PlurMemoryProvider(_MemoryProviderBase):  # type: ignore[misc, valid-type]
         self, bridge: PlurBridge, tool_name: str, args: Dict[str, Any], **kwargs
     ) -> Any:
         """Route ``tool_name`` to the correct PlurBridge method."""
-        if tool_name == "plur_learn":
-            return bridge.learn(
-                args["statement"],
-                # Omitted when the caller omits it (formal R2 #5): core's
-                # unscoped routing (auto-route / unscoped_default) decides,
-                # the contract bridge.learn documents.
-                scope=args.get("scope"),
-                type=args.get("type", "behavioral"),
-                domain=args.get("domain"),
-                tags=args.get("tags"),
-                rationale=args.get("rationale"),
-                visibility=args.get("visibility"),
-                knowledge_anchors=args.get("knowledge_anchors"),
-                dual_coding=args.get("dual_coding"),
-                abstract=args.get("abstract"),
-                derived_from=args.get("derived_from"),
-                force=args.get("force", False),
-            )
-        if tool_name == "plur_recall":
-            return bridge.recall(
-                args["query"],
-                limit=args.get("limit", 10),
-                fast=args.get("fast", False),
-            )
-        if tool_name == "plur_inject":
-            return bridge.inject(
-                args["task"],
-                budget=args.get("budget"),
-                fast=args.get("fast", False),
-            )
-        if tool_name == "plur_list":
-            return bridge.list_engrams(
-                domain=args.get("domain"),
-                type=args.get("type"),
-                scope=args.get("scope"),
-                limit=args.get("limit"),
-                meta=args.get("meta", False),
-            )
-        if tool_name == "plur_forget":
-            return bridge.forget(
-                id=args.get("id"),
-                reason=args.get("reason"),
-                search=args.get("search"),
-            )
-        if tool_name == "plur_feedback":
-            batch = args.get("batch")
-            if batch:
-                return bridge.feedback(
-                    batch=[(item["id"], item["signal"]) for item in batch]
-                )
-            return bridge.feedback(args["id"], args["signal"])
-        if tool_name == "plur_capture":
-            return bridge.capture(args["summary"])
-        if tool_name == "plur_timeline":
-            return bridge.timeline(
-                query=args.get("query"),
-                limit=args.get("limit", 20),
-            )
-        if tool_name == "plur_status":
-            return bridge.status()
-        if tool_name == "plur_sync":
-            return bridge.sync()
-        if tool_name == "plur_ingest":
-            return bridge.ingest(
-                args["content"],
-                source=args.get("source"),
-                extract_only=args.get("extract_only", False),
-                scope=args.get("scope"),
-                domain=args.get("domain"),
-            )
-        if tool_name == "plur_packs_list":
-            return bridge.packs_list()
-        if tool_name == "plur_packs_install":
-            return bridge.packs_install(args["source"])
-        if tool_name == "plur_packs_export":
-            export_args = [args["name"]]
-            if args.get("domain"):
-                export_args.extend(["--domain", args["domain"]])
-            if args.get("scope"):
-                export_args.extend(["--scope", args["scope"]])
-            return bridge.call("packs", ["export"] + export_args)
-        if tool_name == "plur_promote":
-            return bridge.promote(args["id"])
-        if tool_name == "plur_stores_add":
-            return bridge.stores_add(
-                args["path"],
-                scope=args.get("scope", "global"),
-                shared=args.get("shared", False),
-                readonly=args.get("readonly", False),
-            )
-        if tool_name == "plur_stores_list":
-            return bridge.stores_list()
-        if tool_name == "plur_similarity_search":
-            return bridge.similarity_search(
-                args["query"],
-                limit=args.get("limit", 10),
-                scope=args.get("scope"),
-            )
-        # Meta-engram tools
-        if tool_name == "plur_extract_meta":
-            session_id = kwargs.get("session_id", self._session_id) or "default"
-            pipeline = self._get_meta_pipeline()
-            return pipeline.start_extraction(session_id, dry_run=args.get("dry_run", False))
-        if tool_name == "plur_meta_submit_analysis":
-            session_id = kwargs.get("session_id", self._session_id) or "default"
-            pipeline = self._get_meta_pipeline()
-            return pipeline.submit_analysis(session_id, args["responses"])
-        if tool_name == "plur_meta_engrams":
-            return bridge.list_engrams(meta=True, domain=args.get("domain"))
-        if tool_name == "plur_validate_meta":
-            return {
-                "status": "prompts_ready",
-                "prompts": [
-                    f"Test this meta-engram in the domain '{args['domain']}':\n"
-                    f"ID: {args['id']}\n\n"
-                    f"Does the principle hold? Return JSON: "
-                    f"{{\"holds\": true/false, \"evidence\": \"...\", \"confidence\": <0-1>}}"
-                ],
-            }
-        return {"error": f"Unknown tool: {tool_name}"}
+        session_id = kwargs.get("session_id", self._session_id) or "default"
+        return dispatch_tool(
+            bridge,
+            tool_name,
+            args,
+            get_meta_pipeline=self._get_meta_pipeline,
+            session_id=session_id,
+        )
 
     def get_config_schema(self) -> List[Dict[str, Any]]:
         """Return config fields for ``hermes memory setup``."""

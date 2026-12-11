@@ -1,8 +1,21 @@
 import { join } from 'path'
 import { loadConfig, extractUserFacts, type ConversationTurn, type Plur } from '@plur-ai/core'
 import { missingLlmMessage, resolveLlmOrExit } from '../lib/llm-bridge.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
+
+export const FLAG_SPEC = {
+  source: { flag: '--source', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  domain: { flag: '--domain', kind: 'string' },
+  visibility: { flag: '--visibility', kind: 'string' },
+  session: { flag: '--session', kind: 'string' },
+  llmCmd: { flag: '--llm-cmd', kind: 'string' },
+  extractOnly: { flag: '--extract-only', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 /** A conversation as turns: a JSON list of { role, content }, or plain text, which is taken as the user's own words. */
 function turnsOf(content: string): ConversationTurn[] {
@@ -30,35 +43,17 @@ async function ingestUserFacts(plur: Plur, flags: GlobalFlags, content: string, 
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const v = parsed.values
 
-  let content: string | undefined
-  let source: string | undefined
-  let scope: string | undefined
-  let domain: string | undefined
-  let extractOnly = false
-  let session: string | undefined
-  let llmCmd: string | undefined
+  let content: string | undefined = parsed.positionals[0]
+  const { source, scope, domain, extractOnly, session, llmCmd } = v
   let visibility: 'private' | 'public' | 'template' | undefined
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--source' && i + 1 < args.length) { source = args[++i]; i++ }
-    else if (arg === '--scope' && i + 1 < args.length) { scope = args[++i]; i++ }
-    else if (arg === '--domain' && i + 1 < args.length) { domain = args[++i]; i++ }
-    else if (arg === '--visibility' && i + 1 < args.length) {
-      const v = args[++i]; i++
-      if (v !== 'private' && v !== 'public' && v !== 'template') exit(1, `Unknown --visibility "${v}". One of: private, public, template.`)
-      visibility = v as typeof visibility
+  if (v.visibility !== undefined) {
+    if (v.visibility !== 'private' && v.visibility !== 'public' && v.visibility !== 'template') {
+      exit(1, `Unknown --visibility "${v.visibility}". One of: private, public, template.`)
     }
-    else if (arg === '--session' && i + 1 < args.length) { session = args[++i]; i++ }
-    else if (arg === '--llm-cmd' && i + 1 < args.length) { llmCmd = args[++i]; i++ }
-    else if (arg === '--extract-only') { extractOnly = true; i++ }
-    // `--` ends flag parsing: the next token is the content, verbatim, even when
-    // it starts with `-`.
-    else if (arg === '--') { if (!content && i + 1 < args.length) content = args[i + 1]; break }
-    else if (!content) { content = arg; i++ }
-    else { i++ }
+    visibility = v.visibility
   }
 
   // If no positional content, read from stdin

@@ -25,7 +25,7 @@ const OTHER_WRITERS = new Set([
   'store-duplicates.ts#removePrimaryStoreEntries',
   'migrations/runner.ts#setSchemaVersion', 'migrations/runner.ts#stampVersion',
   'plur/provenance-identity.ts#setIdentity',
-  'plur/discovery.ts#_updateDismissedScopes',
+  'plur/session-scope-methods.ts#_updateDismissedScopes',
   // The extensions list, for `plur extensions`.
   'extensions/manage.ts#configureExtension',
   'extensions/manage.ts#setExtensionEnabled',

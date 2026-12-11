@@ -1,4 +1,4 @@
-import { isPlainObject } from './plain-object.js'
+import { isPlainObject } from './canonical-json.js'
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import yaml from 'js-yaml'

@@ -107,7 +107,7 @@ export function failureKindOfStatus(status: number): RemoteFailureKind {
 
 export function classifyRemoteFailure(err: unknown): RemoteFailure {
   if (err instanceof RemoteHttpError) {
-    return { kind: failureKindOfStatus(err.status), status: err.status, ...(err.code ? { code: err.code } : {}) }
+    return { kind: failureKindOfStatus(err.status), status: err.status, ...(err.serverCode ? { code: err.serverCode } : {}) }
   }
   if (err instanceof RemoteAbortedError) return { kind: 'cut' }
   if (err instanceof RemoteTimeoutError) return { kind: 'timeout' }

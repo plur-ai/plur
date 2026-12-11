@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { runCli } from './helpers/spawn.js'
 import { builtCliPath } from './helpers/built-cli.js'
-import { hookSessionKey, hookSessionKeys } from '../src/lib/session-key.js'
+import { hookSessionKey, hookSessionKeys } from '@plur-ai/core'
 
 /**
  * Owner decision H1 = "payload" (docs/audits/2026-09-29-formal-decisions.yaml):

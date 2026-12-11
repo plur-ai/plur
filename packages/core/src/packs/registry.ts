@@ -5,6 +5,7 @@ import * as path from 'path'
 import { isTransientPackDir, loadPack } from '../engrams.js'
 import { withLock } from '../file-lock.js'
 import { atomicWrite } from '../atomic-write.js'
+import { PlurError } from '../errors.js'
 
 
 // --- Registry ---
@@ -77,9 +78,10 @@ export function registryPath(packsDir: string): string {
  * integrity baseline is gone. The packs stay on disk, but the ability to tell
  * whether they have been tampered with would be lost silently.
  */
-export class PackRegistryUnreadableError extends Error {
+export class PackRegistryUnreadableError extends PlurError {
   constructor(readonly filePath: string, readonly detail: string) {
     super(
+      'pack_registry_unreadable',
       `[plur] refusing to read ${filePath}: ${detail}\n` +
       `The file exists but is not a valid pack registry, so PLUR cannot tell which packs were installed ` +
       `or what they hashed to at install time. It is NOT being treated as empty: the write path replaces ` +

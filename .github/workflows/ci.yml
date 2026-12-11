@@ -99,11 +99,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          # Tags, so packages/migrate/test/method-list.test.ts can read the
-          # 0.15.0 source and actually verify its sync -> async claim. Without
-          # them that test takes a no-assertion early return and passes
-          # vacuously — which is how a wrong claim about the past reached the
-          # CHANGELOG in the first place.
           fetch-depth: 0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:

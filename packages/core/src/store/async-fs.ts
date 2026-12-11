@@ -7,7 +7,10 @@ import { open, rename, mkdir, unlink } from 'fs/promises'
 import { dirname } from 'path'
 import { assertLockHeld } from './async-lock.js'
 
-/** Options for {@link asyncAtomicWrite}. */
+/**
+ * Options for {@link asyncAtomicWrite}.
+ * @deprecated Removed in 0.26.
+ */
 export interface AsyncAtomicWriteOptions {
   /**
    * fsync the file and its parent directory before resolving. Default `true`.
@@ -27,6 +30,8 @@ let tmpCounter = 0
  * rationale there). Kept as a separate implementation rather than a wrapper
  * because it must not block the event loop: the store layer calls it from
  * async write paths that a long-lived MCP server services concurrently.
+ *
+ * @deprecated Removed in 0.26.
  */
 export async function asyncAtomicWrite(
   filePath: string,

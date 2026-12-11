@@ -5,6 +5,28 @@ Checked against #1631 (config.yaml owner-only, 2026-10-18): still holds. index.t
 change swaps four `atomicWrite(this.paths.config, …)` calls for `writeConfigFile` (same
 content, same lock) and adds re-exports; no write-path branch changed.
 
+Checked against 0.25.1 structural slim-down (wave 2): still holds. `plur/outbox.ts` was
+decomposed into `outbox-claims.ts`, `outbox-push.ts`, `outbox-flush.ts`, and a thin
+facade; `learn()` and `flushOutbox()` share `reconcileDeliveredRow` for merge-back and
+cancellation handling, and `outbox-claims.ts` preserves the exact `O_EXCL` claim/takeover
+protocol without altering any modelled branch.
+
+Checked against 0.25.1 structural slim-down (wave 3): still holds. `plur/outbox.ts`
+re-exports `queueRetireRemote`, `stillQueued`, and `stillQueuedFor` from
+`outbox-push.ts` (replacing forwarding wrappers on `Plur`); no write-path branch changed.
+
+Checked against 0.25.1 structural slim-down (wave 7): still holds. `session-scopes.ts`
+adds an optional `defaultScope` parameter to `SessionScopeRegistry.get()` and `own()`
+so folder-scoped callers pass a fallback scope without mutating `this.scopes`; precedence
+remains explicit session scope > `defaultScope` > process default (and `NO_SESSION`
+never falls back to the process default). No modelled write-path branch changed.
+
+Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `outbox-flush.ts`
+was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-back}.ts`
+preserving identical idempotency-key-before-POST, claim exclusion, and locked merge-back
+behaviour; `store-resolver.ts` and `write-gate.ts` changed only `ScopeConflictError` and
+`WriteRefusedError` to extend `PlurError`. No modelled write-path branch changed.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

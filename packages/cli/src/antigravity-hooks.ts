@@ -1,5 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
-import { dirname } from 'path'
+import { readJsonObject, writeJsonConfig } from './lib/hook-config-io.js'
 
 /**
  * Support for Antigravity CLI's `hooks.json` (`~/.gemini/config/hooks.json`): a map of NAMED
@@ -79,18 +78,9 @@ export function mergeAgyHooks(config: AgyHooksConfig, plurSet: AgyHookSet): AgyH
 }
 
 export function readAgyHooksConfig(path: string): AgyHooksConfig {
-  if (!existsSync(path)) return {}
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'))
-    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-      ? parsed as AgyHooksConfig
-      : {}
-  } catch {
-    return {}
-  }
+  return readJsonObject(path) as AgyHooksConfig
 }
 
 export function writeAgyHooksConfig(path: string, config: AgyHooksConfig): void {
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, JSON.stringify(config, null, 2) + '\n')
+  writeJsonConfig(path, config)
 }

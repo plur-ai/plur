@@ -10,7 +10,7 @@ import { logger } from './logger.js'
 import { searchTextFrom } from './fts.js'
 import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import type { Engram } from './schemas/engram.js'
-import type { AsyncPrimaryStore } from './store/primary-store.js'
+import type { PrimaryStore } from './store/primary-store.js'
 import type { SecretMatch } from './secrets.js'
 import type { TensionPair } from './tensions.js'
 import type { LearnContext, LearnAsyncContext, LearnAsyncResult, LearnBatchResult, LearnBatchFailure, DedupDecision, LlmFunction } from './types.js'
@@ -25,6 +25,70 @@ import { isStoredPrivate } from './visibility.js'
  * a gate would be chosen from.
  */
 export const NEAR_DUPLICATE_OBSERVATION_FLOOR = 0.75
+
+/** Enrich an incoming statement identically to stored `engramSearchText` for like-for-like cosine comparison. */
+export function buildNearDuplicateQuery(statement: string, context?: LearnContext): string {
+  return searchTextFrom({
+    statement,
+    domain: context?.domain,
+    tags: context?.tags,
+    rationale: context?.rationale,
+    source: context?.source,
+    dual_coding: context?.dual_coding as never,
+    knowledge_anchors: context?.knowledge_anchors as never,
+    structured_data: (context as { structured_data?: unknown } | undefined)?.structured_data as never,
+  })
+}
+
+export interface NearDuplicateEntry {
+  id: string
+  score: number
+  statement?: string
+}
+
+/**
+ * Sort cosine scores descending and attach a bounded statement preview for each neighbour.
+ * Similarity is only reported; however close a candidate is, it never stops a save.
+ */
+export function rankNearDuplicates(
+  scores: ReadonlyArray<{ id: string; score: number }>,
+  candidates: ReadonlyArray<Pick<Engram, 'id' | 'statement'>>,
+  limit = 3,
+): { top: { id: string; score: number } | undefined; topEntries: NearDuplicateEntry[] } {
+  const sorted = scores.slice().sort((a, b) => b.score - a.score)
+  const byId = new Map(candidates.map(c => [c.id, c.statement]))
+  const topEntries = sorted.slice(0, limit).map(s => {
+    const st = byId.get(s.id)
+    return {
+      ...s,
+      ...(st ? { statement: st.length > 240 ? `${st.slice(0, 240)}…` : st } : {}),
+    }
+  })
+  return { top: sorted[0], topEntries }
+}
+
+/** Build the `dedup_near_duplicate` history payload when the top neighbour crosses the observation floor. */
+export function buildNearDuplicateHistoryEvent(
+  top: { id: string; score: number },
+  statement: string,
+  context: LearnContext | undefined,
+  timestamp: string,
+  extra?: Record<string, unknown>,
+) {
+  return {
+    event: 'dedup_near_duplicate' as const,
+    engram_id: top.id,
+    timestamp,
+    data: {
+      content_hash: computeContentHash(statement),
+      top_score: Number(top.score.toFixed(4)),
+      ...(extra ?? {}),
+      scope: context?.scope ?? null,
+      incoming_has_domain: Boolean(context?.domain),
+      incoming_has_rationale: Boolean(context?.rationale),
+    },
+  }
+}
 
 export interface LearnAsyncDeps {
   /** The engine's clock, for the history events written here. Absent: real time. */
@@ -55,7 +119,7 @@ export interface LearnAsyncDeps {
    * write through this rather than loadEngrams/saveEngrams on `engramsPath`,
    * so a non-YAML primary store works here too.
    */
-  store: AsyncPrimaryStore
+  store: PrimaryStore
   /**
    * Paths. `engramsPath` is the LOCK KEY for `withAsyncLock` only; it is not
    * used to read or write engram state.
@@ -470,78 +534,31 @@ export async function learnAsync(
     }
   }
 
-  // Local similarity path — zero API calls, works offline, which is the
-  // property core is supposed to hold. Runs when no LLM decided above.
+  // Local similarity path — zero API calls, works offline. Runs when no LLM decided above.
   if (dedupMode !== 'llm' && deps.similarityScores) {
     try {
-      // Enrich the incoming side the SAME way stored engrams are enriched, so
-      // this is a like-for-like comparison. Stored engrams embed
-      // `engramSearchText` output; embedding a bare statement against that
-      // compares a fragment to fully-contexted records, and measurably
-      // collapses the two classes together (distinct pair 0.9749 bare ->
-      // 0.8512 enriched; duplicate 0.9689 -> 0.9878).
-      const query = searchTextFrom({
-        statement,
-        domain: context?.domain,
-        tags: context?.tags,
-        rationale: context?.rationale,
-        source: context?.source,
-        dual_coding: context?.dual_coding as never,
-        knowledge_anchors: context?.knowledge_anchors as never,
-        structured_data: (context as { structured_data?: unknown } | undefined)?.structured_data as never,
-      })
-      const scores = (await deps.similarityScores(query, candidates))
-        .slice()
-        .sort((a, b) => b.score - a.score)
-      if (scores.length > 0) {
+      const query = buildNearDuplicateQuery(statement, context)
+      const scores = await deps.similarityScores(query, candidates)
+      const { top, topEntries } = rankNearDuplicates(scores, candidates, 3)
+      if (top) {
         dedupMode = 'cosine'
-        // Join the neighbour's own text back on. `similarityScores` returns
-        // id+score, but `candidates` is right here, and a report the reader
-        // must make another call to act on tends to go unread.
-        const byId = new Map(candidates.map(c => [c.id, c]))
-        nearDuplicates = scores.slice(0, 3).map(s => {
-          const st = byId.get(s.id)?.statement
-          return {
-            ...s,
-            ...(st ? { statement: st.length > 240 ? `${st.slice(0, 240)}…` : st } : {}),
-          }
-        })
-        // REPORTING ONLY — cosine never gates a write. Only the incoming side is
-        // enriched, so real duplicates can score below distinct pairs, and a
-        // guessed bar risks a false NOOP (a memory silently not stored — the
-        // worst outcome). Observations are recorded to build a distribution.
-        // Because nothing NOOPs here, a team-routed write cannot be absorbed by
-        // a `global` near-duplicate either.
-        const top = scores[0]
+        nearDuplicates = topEntries
+        // REPORTING ONLY — cosine never gates a write.
         if (top.score >= NEAR_DUPLICATE_OBSERVATION_FLOOR) {
-          // History is what makes the distribution measurable after the fact.
-          // Without it, "measure over the real store" means re-embedding the
-          // corpus and guessing which pairs were writes.
           try {
-            appendHistory(deps.rootPath, {
-              event: 'dedup_near_duplicate',
-              engram_id: top.id,
-              timestamp: (deps.now?.() ?? new Date()).toISOString(),
-              data: {
-                content_hash: computeContentHash(statement),
-                top_score: Number(top.score.toFixed(4)),
-                reporting_threshold: threshold,
-                above_reporting_threshold: top.score >= threshold,
-                scope: context?.scope ?? null,
-                // The context asymmetry described above. Recorded per write so the
-                // distribution can be split by it instead of averaging over it.
-                incoming_has_domain: Boolean(context?.domain),
-                incoming_has_rationale: Boolean(context?.rationale),
-              },
-            })
+            appendHistory(deps.rootPath, buildNearDuplicateHistoryEvent(
+              top,
+              statement,
+              context,
+              (deps.now?.() ?? new Date()).toISOString(),
+              { reporting_threshold: threshold, above_reporting_threshold: top.score >= threshold },
+            ))
           } catch (err) {
             logger.warning(`could not record near-duplicate observation: ${err}`)
           }
         }
       }
     } catch (err) {
-      // Similarity is an optimisation, never a gate on writing. Falling back
-      // to ADD is correct; claiming a cosine decision we did not make is not.
       logger.warning(`local similarity dedup unavailable, adding without it: ${err}`)
       dedupMode = 'hash-only'
       nearDuplicates = undefined

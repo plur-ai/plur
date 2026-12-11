@@ -46,12 +46,24 @@ def test_both_paths_mark_inferred_signals_and_a_tool_rating_stays_explicit():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the CLI")
-def test_a_cli_without_the_flag_gets_no_automatic_ratings_and_is_asked_once(tmp_path):
+def test_feedback_passes_source_flag_when_provided(tmp_path):
+    bridge, calls = fake_cli(tmp_path, 'echo \'{"ok": true}\'')
+    assert bridge.feedback(batch=[("ENG-1", "positive")], source="auto") == {"ok": True}
+    assert "--source auto" in calls()[0]
+    assert bridge.feedback("ENG-1", "positive") == {"ok": True}
+    assert "--source" not in calls()[1]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for the CLI")
+def test_a_cli_without_the_flag_gets_no_automatic_ratings_and_is_asked_once(tmp_path, caplog):
     refuse = "case \"$*\" in *--source*) printf 'Unrecognised flag:\\n  --source\\n' >&2; exit 1 ;; esac; echo '{\"ok\": true}'"
     bridge, calls = fake_cli(tmp_path, refuse)
-    for _ in range(2):
-        assert "skipped" in bridge.feedback(batch=[("ENG-1", "positive")], source="auto")
+    with caplog.at_level("WARNING", logger="plur_hermes.bridge"):
+        for _ in range(2):
+            assert "skipped" in bridge.feedback(batch=[("ENG-1", "positive")], source="auto")
     assert len(calls()) == 1
+    assert [r.getMessage() for r in caplog.records].count(
+        "PLUR: automatic ratings are skipped: they need @plur-ai/cli 0.25.0 or later") == 1
     assert bridge.feedback("ENG-1", "positive") == {"ok": True}
     assert "--source" not in calls()[1]
 

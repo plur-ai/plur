@@ -2,26 +2,22 @@ import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { canonicalize, findProjectConfigPath, readProjectConfigFromPath, FolderMapError } from '@plur-ai/core'
 import { fail, nonceSession, connectRepository, requireOwnerForFolder } from './folders.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  list: { flag: '--list', kind: 'boolean' },
+  nonce: { flag: '--nonce', kind: 'string' },
+} as const satisfies FlagSpec
 
 /**
  * Split `[dir] [--nonce <n>]`. Returns null on a malformed argument
  * list so the caller can print its usage.
  */
 export function parseTrustArgs(args: string[]): { dir?: string; nonce?: string } | null {
-  let dir: string | undefined
-  let nonce: string | undefined
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--nonce') {
-      const v = args[++i]
-      if (!v || v.startsWith('--')) return null
-      nonce = v
-    } else if (a.startsWith('--') || dir !== undefined) {
-      return null
-    } else {
-      dir = a
-    }
-  }
+  const parsed = parseFlags(args, { nonce: FLAG_SPEC.nonce }, { rejectDashAfterSeparator: 'trust' })
+  if (parsed.error || parsed.unknown.length > 0 || parsed.positionals.length > 1) return null
+  const dir = parsed.positionals[0]
+  const nonce = parsed.values.nonce
   return { ...(dir !== undefined ? { dir } : {}), ...(nonce !== undefined ? { nonce } : {}) }
 }
 
@@ -37,7 +33,9 @@ export const TRUST_COVERS =
   + 'Under pinning.agents request or deny, that store and the server a .plur.yaml names are connected only by the owner at a terminal (plur trust without --nonce), after a typed yes.'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  if (args.includes('--list')) {
+  const listCheck = parseFlags(args, FLAG_SPEC, { rejectDashAfterSeparator: 'trust' })
+  if (listCheck.error) return exit(1, listCheck.error)
+  if (listCheck.values.list) {
     const plur = createPlur(flags)
     const dirs = plur.listTrustedDirectories()
     if (shouldOutputJson(flags)) {

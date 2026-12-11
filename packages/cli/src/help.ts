@@ -104,8 +104,6 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["hook-session-mark", "(internal) Hook handler for session sentinel"],
     ["hook-session-remind", "(internal) Hook handler for session start reminder"],
     ["hook-session-resume", "(internal) SessionStart(resume) hook: re-ask the folder question"],
-    ["hook-correction-detect", "(internal) UserPromptSubmit hook — detect corrections"],
-    ["hook-revert-detect", "(internal) PostToolUse hook — detect revert operations"],
     ["hook-cursor-session-start", "(internal) Cursor sessionStart hook handler"],
     ["hook-cursor-guard", "(internal) Cursor preToolUse hook handler"],
     ["hook-cursor-post-tool", "(internal) Cursor postToolUse hook handler"],

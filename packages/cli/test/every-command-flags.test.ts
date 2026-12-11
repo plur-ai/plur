@@ -5,7 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { builtCliPath } from './helpers/built-cli.js'
-import { COMMAND_FLAGS, flagsOf } from '../src/known-flags.js'
+import { flagsOf } from '../src/known-flags.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
 const src = join(__dirname, '..', 'src')
@@ -32,12 +32,13 @@ describe.each(user)('plur $name', ({ name, file }) => {
     expect(r.wrote).toEqual([])
   }, 60_000)
 
-  it('declares every flag its source reads', async () => {
-    if (COMMAND_FLAGS[name] === undefined) return
+  it('declares FLAG_SPEC and every flag its source reads', async () => {
+    const mod = await import(`../src/commands/${file}.ts`)
+    expect(mod.FLAG_SPEC, `${name} must export FLAG_SPEC`).toBeDefined()
     const code = readFileSync(join(src, 'commands', `${file}.ts`), 'utf8').split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
     // `a === '--x'`, args.includes('--x'), indexOf('--x') and helpers given args.
     const reads = [...code.matchAll(/(?:=== |(?:includes|indexOf|lastIndexOf)\(|args, )'(--[a-z][a-z-]*)'/g)].map(m => m[1])
-    const known = [...flagsOf(name, {}).flags, '--help', '--use-env-proxy', '--fast', '--json']
+    const known = [...flagsOf(name, mod).flags, '--help', '--use-env-proxy', '--fast', '--json']
     expect(reads.filter(f => !known.includes(f))).toEqual([])
   })
 })

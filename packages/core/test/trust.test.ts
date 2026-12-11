@@ -110,12 +110,12 @@ describe('trust.ts', () => {
     }
   })
 
-  it('the trust store persists to <root>/folders.yaml (#1347); and is dual-written to trust.yaml for older adapters', () => {
+  it('the trust store persists to <root>/folders.yaml (#1347) without dual-writing trust.yaml', () => {
     trustDirectory(dir, root)
     const raw = readFileSync(join(root, 'folders.yaml'), 'utf8')
     expect(raw).toContain(realpathSync(dir))
     expect(raw).toContain('trusted: true')
-    expect(readFileSync(join(root, 'trust.yaml'), 'utf8')).toContain(realpathSync(dir))
+    expect(existsSync(join(root, 'trust.yaml'))).toBe(false)
   })
 
   it('a corrupt trust.yaml is treated as empty rather than throwing', () => {

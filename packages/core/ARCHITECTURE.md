@@ -54,9 +54,6 @@ src/
 ├── fts.ts                 # In-memory BM25 over enriched engram text
 ├── embeddings.ts          # BGE-small-en-v1.5 local embeddings + cosine
 ├── hybrid-search.ts       # RRF: merge BM25 + embedding ranks
-├── agentic-search.ts      # LLM-assisted reranking (recallAsync)
-├── query-expansion.ts     # LLM expands one query → N variants (recallExpanded)
-├── search-orchestrator.ts # Picks the right pipeline for the asked mode
 ├── fresh-tail.ts          # "Always include the last N" — anti-recency-bias
 │
 ├── # — decision layer —
@@ -190,8 +187,6 @@ Five `recall*` modes, all available from a single `Plur` instance:
 | `recall(query)` | BM25 only | $0 | <10ms |
 | `recallSemantic(query)` | embeddings + cosine | $0 | ~200ms |
 | `recallHybrid(query)` | BM25 + embeddings → RRF | $0 | ~200ms |
-| `recallAsync(query, {llm})` | hybrid + LLM rerank | 1 LLM call | ~1s |
-| `recallExpanded(query, {llm})` | LLM expand → 3-5 hybrid → RRF | 3-5 LLM calls | ~3s |
 
 `recallHybrid` is the default for a reason: it dominates the
 [LongMemEval benchmark](https://plur.ai/benchmark.html) at zero cost.
@@ -338,8 +333,8 @@ Things that look like they should exist in core but don't, with reasons:
   Enterprise (REST/admin)
 - **No tool definitions** — `learn`/`recall`/etc. are JS methods. The
   MCP tool wrappers live in `@plur-ai/mcp`
-- **No LLM client** — `recallAsync` and `recallExpanded` accept an `llm`
-  callback. Core never imports an SDK. `model-routing.ts` is just
+- **No LLM client** — the methods that need a model (dedup, tensions, meta
+  extraction) accept an `llm` callback. Core never imports an SDK. `model-routing.ts` is just
   configuration plumbing.
 - **No background scheduler** — decay, dedup, sync are all explicit
   operations. The host (MCP, claw, enterprise) decides when to run them.

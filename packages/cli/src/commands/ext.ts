@@ -7,25 +7,31 @@ import { exit, outputJson, outputText, shouldOutputJson } from '../output.js'
 import { hintsOption, takeHint } from '../lib/hints.js'
 import { takeRequester } from '../lib/requester.js'
 import { resolveLlmOrExit } from '../lib/llm-bridge.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
-export const FLAGS_WITH_VALUES = ['--args', '--hint', '--scope', '--as', '--roles']
-export const FLAGS = FLAGS_WITH_VALUES
+export const FLAG_SPEC = {
+  args: { flag: '--args', kind: 'string' },
+  hint: { flag: '--hint', kind: 'strings' },
+  scope: { flag: '--scope', kind: 'string' },
+  as: { flag: '--as', kind: 'string' },
+  roles: { flag: '--roles', kind: 'string' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE = 'Usage: plur ext [<name> <operation> [--args <json object>] [--scope <scope>] [--hint key=value] [--as <person>] [--roles a,b]]'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const words: string[] = []
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) return exit(1, `${parsed.error}\n${USAGE}`)
   const hints: Record<string, unknown> = {}
-  let scope: string | undefined
+  for (const h of parsed.values.hint) takeHint(h, hints)
+  const scope = parsed.values.scope
   let given: unknown = {}
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--hint') takeHint(args[++i], hints)
-    else if (args[i] === '--scope') scope = args[++i] ?? exit(1, USAGE)
-    else if (args[i] === '--args') { try { given = JSON.parse(args[++i] ?? '') } catch { exit(1, `--args needs a JSON object\n${USAGE}`) } }
-    else if (args[i] === '--as' || args[i] === '--roles') i++ // takeRequester
-    else words.push(args[i])
+  if (parsed.values.args !== undefined) {
+    try { given = JSON.parse(parsed.values.args) } catch { exit(1, `--args needs a JSON object\n${USAGE}`) }
   }
-  const [name, operation, ...rest] = words
+  const [name, operation, ...rest] = parsed.positionals
   if (rest.length > 0 || (name !== undefined && operation === undefined)) return exit(1, USAGE)
   const llm = resolveLlmOrExit({})
   const plur = createPlur(flags, llm ? { extensionLlm: llm.llm } : {})

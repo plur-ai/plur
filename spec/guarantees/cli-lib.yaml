@@ -1,142 +1,109 @@
 anchors:
   packages/cli/src/lib/agy-hook-io.ts#agyIncrementCounter:
     kind: guarantee
-    rule: >-
-      Racing Antigravity hooks never lose a counter increment: each caller gets a distinct value, and an unpersistable
-      counter reports itself as exceeded.
+    rule: 'Racing Antigravity hooks never lose a counter increment: each caller gets a distinct value, and an unpersistable
+      counter reports itself as exceeded.'
     tests:
-      - packages/cli/test/formal-hook-counters-agy.test.ts::two racing guard hooks get distinct counts, so exactly one denies
-      - >-
-        packages/cli/test/formal-hook-counters-agy.test.ts::a chain of racing increments loses none: five hooks, each racing the next,
-        count 1..5
-      - packages/cli/test/agy-hook-io.test.ts::reports an unwritable counter as exceeded so guards fail open
+    - packages/cli/test/formal-hook-counters-agy.test.ts::two racing guard hooks get distinct counts, so exactly one denies
+    - 'packages/cli/test/formal-hook-counters-agy.test.ts::a chain of racing increments loses none: five hooks, each racing
+      the next, count 1..5'
+    - packages/cli/test/agy-hook-io.test.ts::reports an unwritable counter as exceeded so guards fail open
     lean:
-      - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
-      - PlurSpec/HookCounters.lean:guard_denies_at_most_once
+    - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
+    - PlurSpec/HookCounters.lean:guard_denies_at_most_once
   packages/cli/src/lib/agy-hook-io.ts#AgyTurnCache:
     kind: guarantee
     rule: An Antigravity turn cached under another folder mode is never replayed in a remote-only folder.
     tests:
-      - >-
-        packages/cli/test/folder-remote-only.test.ts::agy: a turn cache written before the folder became remote-only is
-        not replayed
+    - 'packages/cli/test/folder-remote-only.test.ts::agy: a turn cache written before the folder became remote-only is not
+      replayed'
   packages/cli/src/lib/agy-hook-io.ts#AgyUserInput:
     kind: guarantee
-    rule: >-
-      A later user message in the Antigravity transcript is always treated as a new turn, even with the same text and no
-      step index.
+    rule: A later user message in the Antigravity transcript is always treated as a new turn, even with the same text and
+      no step index.
     lean:
-      - PlurSpec/R2CLI.lean:fixed_later_line_is_new
+    - PlurSpec/R2CLI.lean:fixed_later_line_is_new
     tests:
-      - packages/cli/test/hook-agy-pre-invocation.test.ts::a new user message is a new turn — new recall, new cache
+    - packages/cli/test/hook-agy-pre-invocation.test.ts::a new user message is a new turn — new recall, new cache
   packages/cli/src/lib/agy-hook-io.ts#lastUserInput:
     kind: guarantee
     rule: An unreadable or unparseable Antigravity transcript yields no prompt, never an error.
     tests:
-      - packages/cli/test/antigravity-hooks.test.ts::returns null for a missing file — the caller degrades, never throws
-      - packages/cli/test/antigravity-hooks.test.ts::survives a torn final line
+    - packages/cli/test/antigravity-hooks.test.ts::returns null for a missing file — the caller degrades, never throws
+    - packages/cli/test/antigravity-hooks.test.ts::survives a torn final line
   packages/cli/src/lib/agy-hook-io.ts#TRANSCRIPT_READ_CAP:
     kind: guarantee
     rule: The Antigravity hook never reads more than a fixed trailing window of the transcript.
     none: no test checks the read cap on a large transcript
+  packages/cli/src/lib/agy-hook-io.ts#agyReplySinceLastUser:
+    kind: guarantee
+    rule: 'Reading the Antigravity reply from the transcript never raises an error: any read or parse failure counts as no
+      reply.'
+    none: no test feeds an unreadable transcript to the reply reader
   packages/cli/src/lib/auto-rate.ts#(module):
     kind: guarantee
-    rule: >-
-      Each injected engram gets at most one automatic verdict per session, inject hooks record ids only (never text),
+    rule: Each injected engram gets at most one automatic verdict per session, inject hooks record ids only (never text),
       and the end-of-turn hook does no store work.
     tests:
-      - packages/cli/test/hook-auto-rate.test.ts::rates each injected engram at most once per session
-      - >-
-        packages/cli/test/hook-auto-rate-remote.test.ts::a worker killed while a verdict is in flight never applies it
-        twice (write-ahead)
-  packages/cli/src/lib/auto-rate.ts#acquireWorkerLock:
+    - packages/cli/test/hook-auto-rate.test.ts::rates each injected engram at most once per session
+    - packages/cli/test/hook-auto-rate-remote.test.ts::a worker killed while a verdict is in flight never applies it twice
+      (write-ahead)
+  packages/cli/src/lib/auto-rate-queue.ts#acquireWorkerLock:
     kind: guarantee
-    rule: >-
-      Acquiring the auto-rate worker lock never displaces a live worker: a stale lock is taken over only under core's
-      kernel lock and steal guard, which judges it again.
+    rule: 'Acquiring the auto-rate worker lock never displaces a live worker: a stale lock is taken over only under core''s
+      kernel lock and steal guard, which judges it again.'
     tests:
-      - >-
-        packages/cli/test/formal-hook-counters-worker-lock.test.ts::two workers race for a stale lock while a third
-        acquires: the live holder keeps the lock
-      - >-
-        packages/cli/test/hook-auto-rate-h2.test.ts::a stale worker lock is taken over atomically: a late contender
-        cannot remove the new holder
+    - 'packages/cli/test/formal-hook-counters-worker-lock.test.ts::two workers race for a stale lock while a third acquires:
+      the live holder keeps the lock'
+    - 'packages/cli/test/hook-auto-rate-h2.test.ts::a stale worker lock is taken over atomically: a late contender cannot
+      remove the new holder'
     lean:
-      - PlurSpec/HookCounters.lean:live_holder_never_displaced
-      - PlurSpec/HookCounters.lean:stale_taken_over_at_most_once
-  packages/cli/src/lib/auto-rate.ts#agyReplySinceLastUser:
-    kind: guarantee
-    rule: >-
-      Reading the Antigravity reply from the transcript never raises an error: any read or parse failure counts as no
-      reply.
-    none: no test feeds an unreadable transcript to the reply reader
-  packages/cli/src/lib/auto-rate.ts#appendIds:
+    - PlurSpec/HookCounters.lean:live_holder_never_displaced
+    - PlurSpec/HookCounters.lean:stale_taken_over_at_most_once
+  packages/cli/src/lib/auto-rate-queue.ts#appendIds:
     kind: guarantee
     rule: Recording injected or rated ids never breaks the hook; if it cannot be written the turn is just not rated.
     tests:
-      - >-
-        packages/cli/test/hook-auto-rate-h2.test.ts::a verdict whose write-ahead record failed is skipped, on this turn
-        and every later one
-  packages/cli/src/lib/auto-rate.ts#AUTO_RATE_MAX_TURNS:
+    - packages/cli/test/hook-auto-rate-h2.test.ts::a verdict whose write-ahead record failed is skipped, on this turn and
+      every later one
+  packages/cli/src/lib/auto-rate-queue.ts#AUTO_RATE_MAX_TURNS:
     kind: note
     why: Explains why the number of turns an engram is checked against is capped.
   packages/cli/src/lib/auto-rate.ts#autoRateTurn:
     kind: guarantee
-    rule: >-
-      Auto-rating never throws, never applies a verdict twice even if killed mid-way, and a capture uses no scope other
+    rule: Auto-rating never throws, never applies a verdict twice even if killed mid-way, and a capture uses no scope other
       than the one decided for the workspace.
     tests:
-      - >-
-        packages/cli/test/hook-auto-rate-remote.test.ts::a worker killed while a verdict is in flight never applies it
-        twice (write-ahead)
-      - >-
-        packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + beta → stored with no
-        scope
+    - packages/cli/test/hook-auto-rate-remote.test.ts::a worker killed while a verdict is in flight never applies it twice
+      (write-ahead)
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + beta → stored with no scope'
   packages/cli/src/lib/auto-rate.ts#captureDeadline:
     kind: guarantee
     rule: Batches left behind by a killed worker are processed only by the worker holding the lock.
     none: no test checks that orphaned batches are read only under the lock
   packages/cli/src/lib/auto-rate.ts#configPath:
     kind: guarantee
-    rule: >-
-      Captured reply text goes to a shared scope only when the user set that scope (folder map or trusted .plur.yaml);
+    rule: Captured reply text goes to a shared scope only when the user set that scope (folder map or trusted .plur.yaml);
       otherwise it stays local, and an off folder captures nothing.
     tests:
-      - >-
-        packages/cli/test/hook-auto-rate-remote.test.ts::an untrusted .plur.yaml cannot send captured reply text to a
-        team store
-      - >-
-        packages/cli/test/hook-cursor-workspace-roots.test.ts::afterAgentResponse (auto-rate/capture): workspace off,
-        plugin folder on → nothing captured
+    - packages/cli/test/hook-auto-rate-remote.test.ts::an untrusted .plur.yaml cannot send captured reply text to a team store
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::afterAgentResponse (auto-rate/capture): workspace off, plugin
+      folder on → nothing captured'
   packages/cli/src/lib/auto-rate.ts#engrams:
     kind: guarantee
     rule: A remote server that does not advertise feedback support is never asked for engrams to rate.
     tests:
-      - >-
-        packages/cli/test/hook-auto-rate-remote.test.ts::never fetches or rates a remote engram when the server lacks
-        the capability
-  packages/cli/src/lib/auto-rate.ts#hasLeftoverBatches:
-    kind: note
-    why: Explains why a pending .queue-ws file counts as leftover work (older workers never read it).
-  packages/cli/src/lib/auto-rate.ts#heldByOlderWorker:
-    kind: note
-    why: Describes what older worker versions do; no rule of this code.
+    - packages/cli/test/hook-auto-rate-remote.test.ts::never fetches or rates a remote engram when the server lacks the capability
   packages/cli/src/lib/auto-rate.ts#kept:
     kind: note
     why: Explains why ids that cannot be rated are marked done instead of reloaded.
   packages/cli/src/lib/auto-rate.ts#project:
     kind: guarantee
-    rule: "The workspace scope decision only narrows a capture's scope, never widens it: disagreeing roots mean no scope."
+    rule: 'The workspace scope decision only narrows a capture''s scope, never widens it: disagreeing roots mean no scope.'
     tests:
-      - >-
-        packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + beta → stored with no
-        scope
-      - >-
-        packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + an unscoped on root →
-        stored with no scope
-  packages/cli/src/lib/auto-rate.ts#waitUntil:
-    kind: note
-    why: Explains why a worker waits for a lock held by an older version across an upgrade.
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + beta → stored with no scope'
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::M1: auto-capture, roots alpha + an unscoped on root → stored
+      with no scope'
   packages/cli/src/lib/codex-binary.ts#parseRelease:
     kind: note
     why: The matched word only describes a parse failure returning null; no rule.
@@ -144,98 +111,38 @@ anchors:
     kind: guarantee
     rule: On Windows the Codex binary chosen is never npm's extensionless sh shim.
     tests:
-      - packages/cli/test/windows-codex-1603.test.ts::never uses the extensionless shim alone
-      - packages/cli/test/windows-codex-1603.test.ts::picks codex.cmd over npm
-  packages/cli/src/lib/codex-hook-io.ts#emitContext:
-    kind: note
-    why: States Codex's own output rules (event name must match, empty output is valid); an assumption about Codex.
-  packages/cli/src/lib/codex-hook-io.ts#ensureSessionDir:
-    kind: guarantee
-    rule: >-
-      A hook session folder that is a planted symlink, owned by someone else or not tightenable to owner-only is
-      refused, and nothing is persisted there.
-    tests:
-      - packages/cli/test/session-dir-hardening-1060.test.ts::refuses a pre-planted symlink
-      - packages/cli/test/session-dir-hardening-1060.test.ts::creates the directory 0700
-  packages/cli/src/lib/codex-hook-io.ts#hybridEnabled:
-    kind: guarantee
-    rule: The hybrid-injection off switch accepts 0, false, off and no.
-    tests:
-      - >-
-        packages/cli/test/formal-hook-counters-codex.test.ts::every off spelling, in any case and padding, turns hybrid
-        injection off
-  packages/cli/src/lib/codex-hook-io.ts#incrementCounter:
-    kind: guarantee
-    rule: >-
-      A hook counter that cannot be persisted reports itself as exceeded, so the guard fails open instead of denying
-      every tool.
-    tests:
-      - packages/cli/test/codex-hook-io.test.ts::reports the counter as exceeded so the guard fails open, not closed
-      - >-
-        packages/cli/test/formal-hook-counters-codex.test.ts::two racing guard hooks get distinct counts, so exactly one
-        denies
-      - packages/cli/test/formal-hook-counters-codex.test.ts::a race followed by a later call still counts 1..3
-    lean:
-      - PlurSpec/HookCounters.lean:fail_open
-      - PlurSpec/HookCounters.lean:guard_denies_at_most_once
-      - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
-  packages/cli/src/lib/codex-hook-io.ts#noExit:
-    kind: guarantee
-    rule: A Codex hook's forced exit cannot be switched off by anything except the one named test opt-out.
-    none: no test checks that other environment settings leave the force-exit on
-  packages/cli/src/lib/codex-hook-io.ts#runCodexHook:
-    kind: guarantee
-    rule: A Codex hook always ends with exit code 0 and reports a crash on stderr, never stdout.
-    tests:
-      - packages/cli/test/codex-hook-io.test.ts::swallows a throwing body and reports it on stderr, never stdout
-      - packages/cli/test/codex-hook-io.test.ts::forces exitCode to 0 even when something else set it non-zero
-  packages/cli/src/lib/codex-hook-io.ts#ticketCounter:
-    kind: guarantee
-    rule: The shared counter hands every caller a distinct value; n appends give exactly 1..n.
-    lean:
-      - PlurSpec/R2CLI.lean:ticket_distinct
-      - PlurSpec/R2CLI.lean:sequential_counts
-      - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
-    tests:
-      - >-
-        packages/cli/test/formal-r2-cli-inject-session.test.ts::concurrent Cursor stop hooks: every value 1..n handed
-        out exactly once
-      - packages/cli/test/formal-r2-cli-inject-session.test.ts::sequential calls count 1..n
+    - packages/cli/test/windows-codex-1603.test.ts::never uses the extensionless shim alone
+    - packages/cli/test/windows-codex-1603.test.ts::picks codex.cmd over npm
   packages/cli/src/lib/command-spawn.ts#cmdArg:
     kind: guarantee
     rule: An argument that cmd.exe cannot carry safely (%, a double quote or a line break) is refused, never altered.
     tests:
-      - packages/cli/test/windows-codex-1603.test.ts::refuses an argument cmd.exe cannot carry safely
-      - packages/cli/test/windows-codex-1604-audit.test.ts::turns delayed expansion off and refuses %
+    - packages/cli/test/windows-codex-1603.test.ts::refuses an argument cmd.exe cannot carry safely
+    - packages/cli/test/windows-codex-1604-audit.test.ts::turns delayed expansion off and refuses %
   packages/cli/src/lib/command-spawn.ts#commandSpawn:
     kind: note
     why: The matched word states a fact about Node (it refuses to spawn a .cmd directly), which explains the cmd.exe route.
   packages/cli/src/lib/cursor-hook-io.ts#incrementCounter:
     kind: guarantee
-    rule: >-
-      The Cursor counter is written only in a vetted folder and never creates one; when it cannot be read or written it
+    rule: The Cursor counter is written only in a vetted folder and never creates one; when it cannot be read or written it
       reports itself as exceeded.
     lean:
-      - PlurSpec/R2CLI.lean:fixed_writes_only_vetted
-      - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
+    - PlurSpec/R2CLI.lean:fixed_writes_only_vetted
+    - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
     tests:
-      - >-
-        packages/cli/test/session-dir-hardening-1060.test.ts::reports an unwritable counter as exceeded instead of
-        throwing out of the hook
+    - packages/cli/test/session-dir-hardening-1060.test.ts::reports an unwritable counter as exceeded instead of throwing
+      out of the hook
   packages/cli/src/lib/cursor-hook-io.ts#markSessionStarted:
     kind: guarantee
     rule: The Cursor session marker is never written into a refused folder.
     lean:
-      - PlurSpec/R2CLI.lean:fixed_writes_only_vetted
+    - PlurSpec/R2CLI.lean:fixed_writes_only_vetted
   packages/cli/src/lib/cursor-hook-io.ts#removeGeneratedContextRules:
     kind: guarantee
-    rule: >-
-      Removing PLUR's generated Cursor rules never deletes through a symlinked .cursor or rules folder, and never
-      removes a file PLUR did not generate.
+    rule: Removing PLUR's generated Cursor rules never deletes through a symlinked .cursor or rules folder, and never removes
+      a file PLUR did not generate.
     tests:
-      - >-
-        packages/cli/test/cursor-off-context-1605.test.ts::removes only generated context/reminders in every off
-        workspace root
+    - packages/cli/test/cursor-off-context-1605.test.ts::removes only generated context/reminders in every off workspace root
   packages/cli/src/lib/cursor-hook-io.ts#sessionsDir:
     kind: guarantee
     rule: A Cursor session folder that fails vetting is never pruned.
@@ -252,73 +159,64 @@ anchors:
     kind: guarantee
     rule: A broken folder map pauses the Antigravity hooks, with or without a workspace in the payload, and they say so.
     tests:
-      - packages/cli/test/off-folder-cli.test.ts::%s says the map is broken, with the line and the repair command
+    - packages/cli/test/off-folder-cli.test.ts::%s says the map is broken, with the line and the repair command
   packages/cli/src/lib/folder-gate.ts#allKnownRoots:
     kind: guarantee
     rule: A folder map that cannot be read turns memory off for every Cursor root and removes every root's generated rule.
     tests:
-      - >-
-        packages/cli/test/folder-remote-only.test.ts::Cursor: an unreadable map removes the generated rules of every
-        root, with or without a conversation id
+    - 'packages/cli/test/folder-remote-only.test.ts::Cursor: an unreadable map removes the generated rules of every root,
+      with or without a conversation id'
   packages/cli/src/lib/folder-gate.ts#allRoots:
     kind: guarantee
     rule: A remote-only root keeps the Cursor workspace remote-only; it is never turned into on.
     tests:
-      - >-
-        packages/cli/test/folder-remote-only.test.ts::Cursor: a payload cwd in a remote-only folder inside an on root
-        keeps the workspace remote-only
-      - >-
-        packages/cli/test/folder-remote-only.test.ts::Cursor: a root given through a link inside a remote-only folder
-        keeps the workspace remote-only
+    - 'packages/cli/test/folder-remote-only.test.ts::Cursor: a payload cwd in a remote-only folder inside an on root keeps
+      the workspace remote-only'
+    - 'packages/cli/test/folder-remote-only.test.ts::Cursor: a root given through a link inside a remote-only folder keeps
+      the workspace remote-only'
   packages/cli/src/lib/folder-gate.ts#askable:
     kind: guarantee
     rule: Asking about a missing workspace root never creates that folder.
     tests:
-      - packages/cli/test/hook-cursor-workspace-roots.test.ts::nothing loaded, nothing created
+    - packages/cli/test/hook-cursor-workspace-roots.test.ts::nothing loaded, nothing created
   packages/cli/src/lib/folder-gate.ts#bindHookFolder:
     kind: guarantee
     rule: A hook engine that cannot be bound to its folder fails loudly instead of acting as on in a remote-only folder.
     tests:
-      - "packages/cli/test/folder-remote-only.test.ts::binding a hook instance that cannot be bound fails loudly"
-      - packages/cli/test/folder-gate-fail-closed.test.ts::binds the instance closed
+    - packages/cli/test/folder-remote-only.test.ts::binding a hook instance that cannot be bound fails loudly
+    - packages/cli/test/folder-gate-fail-closed.test.ts::binds the instance closed
   packages/cli/src/lib/folder-gate.ts#cursorHookFolder:
     kind: guarantee
-    rule: >-
-      A Cursor hook decides for the whole workspace: unusable roots fail closed, any off root makes it off, and a
-      remote-only root makes it remote-only.
+    rule: 'A Cursor hook decides for the whole workspace: unusable roots fail closed, any off root makes it off, and a remote-only
+      root makes it remote-only.'
     tests:
-      - "packages/cli/test/hook-cursor-workspace-roots.test.ts::two roots: one off → off, even when the other is on"
-      - >-
-        packages/cli/test/cursor-workspace-git-agreement.test.ts::a conflicting Cursor window never binds the first root
-        as its Git destination
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::two roots: one off → off, even when the other is on'
+    - packages/cli/test/cursor-workspace-git-agreement.test.ts::a conflicting Cursor window never binds the first root as
+      its Git destination
   packages/cli/src/lib/folder-gate.ts#folderReadContext:
     kind: guarantee
-    rule: >-
-      plur recall and inject print no memory and contact no store in an off folder, an undecided one (without a
-      terminal) or under a broken folder map, whatever --scope says.
+    rule: plur recall and inject print no memory and contact no store in an off folder, an undecided one (without a terminal)
+      or under a broken folder map, whatever --scope says.
     tests:
-      - "packages/cli/test/recall-folder-off-remote.test.ts::${name}: a read prints no memory and contacts no store, with or without --scope"
-      - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
+    - 'packages/cli/test/recall-folder-off-remote.test.ts::${name}: a read prints no memory and contacts no store, with or
+      without --scope'
+    - packages/cli/test/off-folder-cli.test.ts::every memory command refuses, changes nothing and dials nothing
   packages/cli/src/lib/folder-gate.ts#hookFolderPolicy:
     kind: guarantee
     rule: A folder resolver failure never breaks a hook and never switches memory on; it fails safe to asking.
     tests:
-      - >-
-        packages/cli/test/folder-gate-failsafe.test.ts::a resolver that throws gives ask (resolver-error), not on from
-        the marker
+    - packages/cli/test/folder-gate-failsafe.test.ts::a resolver that throws gives ask (resolver-error), not on from the marker
   packages/cli/src/lib/folder-gate.ts#on:
     kind: guarantee
     rule: An undecided home-or-above Cursor root is on without a scope, never a question.
     tests:
-      - "packages/cli/test/hook-cursor-workspace-roots.test.ts::L4/N2: a single home-folder root, undecided → no question"
+    - 'packages/cli/test/hook-cursor-workspace-roots.test.ts::L4/N2: a single home-folder root, undecided → no question'
   packages/cli/src/lib/folder-gate.ts#remoteOnlyCommandRefusal:
     kind: guarantee
     rule: CLI commands that would keep memory on this machine are refused in a remote-only folder.
     tests:
-      - >-
-        packages/cli/test/folder-remote-only.test.ts::plur restore in a remote-only folder is refused and changes
-        nothing
-      - packages/cli/test/folder-remote-only.test.ts::plur migrate up/down in a remote-only folder is refused
+    - packages/cli/test/folder-remote-only.test.ts::plur restore in a remote-only folder is refused and changes nothing
+    - packages/cli/test/folder-remote-only.test.ts::plur migrate up/down in a remote-only folder is refused
   packages/cli/src/lib/hook-command.ts#claudeVersionOutput:
     kind: note
     why: The matched words describe a lookup that can fail and return null; no rule.
@@ -327,46 +225,37 @@ anchors:
     why: The matched words describe a lookup that can fail and return null; no rule.
   packages/cli/src/lib/hook-command.ts#windowsHookCommand:
     kind: guarantee
-    rule: >-
-      Windows hook commands never rely on shell quoting: an unquoted forward-slash path, else the 8.3 short name, else a
-      marked fallback.
+    rule: 'Windows hook commands never rely on shell quoting: an unquoted forward-slash path, else the 8.3 short name, else
+      a marked fallback.'
     tests:
-      - >-
-        packages/cli/test/hook-decisions-h2-h3.test.ts::a path without whitespace: forward slashes, no quotes, for every
-        string editor
-      - packages/cli/test/hook-decisions-h2-h3.test.ts::a path with a space uses the 8.3 short path when there is one
+    - 'packages/cli/test/hook-decisions-h2-h3.test.ts::a path without whitespace: forward slashes, no quotes, for every string
+      editor'
+    - packages/cli/test/hook-decisions-h2-h3.test.ts::a path with a space uses the 8.3 short path when there is one
   packages/cli/src/lib/hook-outbox-flush.ts#(module):
     kind: guarantee
-    rule: >-
-      The hook outbox flush never throws, keeps failed entries queued, and does not load the store when nothing is
-      queued.
+    rule: The hook outbox flush never throws, keeps failed entries queued, and does not load the store when nothing is queued.
     tests:
-      - packages/cli/test/hook-outbox-flush.test.ts::leaves entries queued and still exits 0 when the remote fails
-      - packages/cli/test/hook-outbox-flush.test.ts::is false for a missing store and a store with no queued writes
+    - packages/cli/test/hook-outbox-flush.test.ts::leaves entries queued and still exits 0 when the remote fails
+    - packages/cli/test/hook-outbox-flush.test.ts::is false for a missing store and a store with no queued writes
   packages/cli/src/lib/hook-outbox-flush.ts#CURSOR_STOP_MIN_INTERVAL_MS:
     kind: guarantee
     rule: Cursor's per-turn stop hook retries the outbox at most once per interval.
     tests:
-      - >-
-        packages/cli/test/hook-outbox-flush.test.ts::Cursor stop fires every turn, so it retries at most once per
-        interval
+    - packages/cli/test/hook-outbox-flush.test.ts::Cursor stop fires every turn, so it retries at most once per interval
   packages/cli/src/lib/hook-outbox-flush.ts#flushOutboxForHook:
     kind: guarantee
     rule: Retrying queued remote writes from a hook never throws and stays within its budget.
     tests:
-      - packages/cli/test/hook-outbox-flush.test.ts::leaves entries queued and still exits 0 when the remote fails
-      - >-
-        packages/cli/test/hook-outbox-flush.test.ts::cuts a slow remote at the budget and exits 0 promptly, entries
-        still queued
+    - packages/cli/test/hook-outbox-flush.test.ts::leaves entries queued and still exits 0 when the remote fails
+    - packages/cli/test/hook-outbox-flush.test.ts::cuts a slow remote at the budget and exits 0 promptly, entries still queued
   packages/cli/src/lib/learn-signal.ts#claimNudge:
     kind: guarantee
-    rule: >-
-      Each message gets at most one learn nudge, the marker is never written through a symlink, and an unwritable marker
+    rule: Each message gets at most one learn nudge, the marker is never written through a symlink, and an unwritable marker
       means no nudge.
     tests:
-      - "packages/cli/test/learn-signal.test.ts::claims once: the second claim for the same marker loses"
-      - packages/cli/test/learn-signal.test.ts::never writes through a planted symlink, and does not nudge
-      - packages/cli/test/learn-signal.test.ts::an unwritable marker location is "do not nudge", every time
+    - 'packages/cli/test/learn-signal.test.ts::claims once: the second claim for the same marker loses'
+    - packages/cli/test/learn-signal.test.ts::never writes through a planted symlink, and does not nudge
+    - packages/cli/test/learn-signal.test.ts::an unwritable marker location is "do not nudge", every time
   packages/cli/src/lib/learn-signal.ts#IMPERATIVE_RULES:
     kind: note
     why: Describes the never/always phrasing the detector looks for; the words are subject matter, not a rule.
@@ -374,63 +263,137 @@ anchors:
     kind: guarantee
     rule: Reading the last user message reads only a bounded tail and returns null, never an error, for anything unreadable.
     tests:
-      - >-
-        packages/cli/test/learn-signal.test.ts::returns null — never throws — for a missing, empty, directory or
-        non-string path
-      - packages/cli/test/learn-signal.test.ts::reads only a bounded tail of a large transcript
+    - packages/cli/test/learn-signal.test.ts::returns null — never throws — for a missing, empty, directory or non-string
+      path
+    - packages/cli/test/learn-signal.test.ts::reads only a bounded tail of a large transcript
   packages/cli/src/lib/legacy-plur-yaml.ts#cleanupLegacyProjectAtSessionStart:
     kind: guarantee
-    rule: >-
-      The legacy project cleanup never prints file contents or a token, and its warning is emitted before injection so a
-      later failure cannot hide it.
+    rule: The legacy project cleanup never prints file contents or a token, and its warning is emitted before injection so
+      a later failure cannot hide it.
     tests:
-      - packages/cli/test/legacy-plur-yaml.test.ts::warns about tracked tokens without exposing the token
-      - packages/cli/test/legacy-plur-yaml.test.ts::emits a safe tracked-token warning before later injection can fail
-      - >-
-        packages/cli/test/legacy-plur-yaml.test.ts::warns, without the token, when it cannot tell whether a token file
-        is committed
-      - packages/cli/test/legacy-plur-yaml.test.ts::cleans up an untracked token file in a subfolder of the repository
+    - packages/cli/test/legacy-plur-yaml.test.ts::warns about tracked tokens without exposing the token
+    - packages/cli/test/legacy-plur-yaml.test.ts::emits a safe tracked-token warning before later injection can fail
+    - packages/cli/test/legacy-plur-yaml.test.ts::warns, without the token, when it cannot tell whether a token file is committed
+    - packages/cli/test/legacy-plur-yaml.test.ts::cleans up an untracked token file in a subfolder of the repository
   packages/cli/src/lib/git-tracked.ts#gitFileTracked:
     kind: guarantee
-    rule: >-
-      A file is reported untracked only when git positively says so inside a real work tree, by default one whose top
-      level is the folder itself; no git, a folder that is not a repository, a folder nested in another repository's
-      work tree (unless the caller asks only whether the file is committed), a path through a symbolic link or outside
-      the folder, a refused repository or a timeout give "cannot tell", and GIT_* variables of the launching process
-      are ignored.
+    rule: A file is reported untracked only when git positively says so inside a real work tree, by default one whose top
+      level is the folder itself; no git, a folder that is not a repository, a folder nested in another repository's work
+      tree (unless the caller asks only whether the file is committed), a path through a symbolic link or outside the folder,
+      a refused repository or a timeout give "cannot tell", and GIT_* variables of the launching process are ignored.
     tests:
-      - >-
-        packages/cli/test/audit-024-f1-doctor-nongit.test.ts::a settings.local.json behind a committed .claude symlink
-        does not approve
-      - >-
-        packages/cli/test/audit-024-f6-init-nongit.test.ts::a settings file behind a committed .claude symlink: no
-        folder-map entry and no adopted store
-      - >-
-        packages/cli/test/audit-024-f6-init-nongit.test.ts::nested in another repository under an ignored directory:
-        no folder-map entry and no adopted store
-      - "packages/cli/test/audit-024-f1-doctor-nongit.test.ts::a .git that is not a valid repository gives no evidence either"
-      - "packages/cli/test/audit-024-f1-doctor-nongit.test.ts::git not available: the folder file is not approval"
-      - "packages/cli/test/audit-024-f1-doctor-nongit.test.ts::control: in a real git work tree an untracked settings.local.json still approves"
+    - packages/cli/test/audit-024-f1-doctor-nongit.test.ts::a settings.local.json behind a committed .claude symlink does
+      not approve
+    - 'packages/cli/test/audit-024-f6-init-nongit.test.ts::a settings file behind a committed .claude symlink: no folder-map
+      entry and no adopted store'
+    - 'packages/cli/test/audit-024-f6-init-nongit.test.ts::nested in another repository under an ignored directory: no folder-map
+      entry and no adopted store'
+    - packages/cli/test/audit-024-f1-doctor-nongit.test.ts::a .git that is not a valid repository gives no evidence either
+    - 'packages/cli/test/audit-024-f1-doctor-nongit.test.ts::git not available: the folder file is not approval'
+    - 'packages/cli/test/audit-024-f1-doctor-nongit.test.ts::control: in a real git work tree an untracked settings.local.json
+      still approves'
   packages/cli/src/lib/no-follow-write.ts#componentsUnder:
     kind: guarantee
     rule: PLUR never writes through a symlink a repository committed anywhere on the path under the project.
     tests:
-      - packages/cli/test/cursor-rule-symlink-write.test.ts::does not follow a symlinked leaf rule file
-      - packages/cli/test/cursor-rule-symlink-write.test.ts::does not write through a symlinked .cursor/rules directory
-      - packages/cli/test/cursor-rule-symlink-write.test.ts::does not write through a symlinked .cursor directory
-      - >-
-        packages/cli/test/init-cursor-symlink-write.test.ts::does not merge into a JSON file a .cursor/mcp.json symlink
-        points at
-  packages/cli/src/lib/plur-configured.ts#isPlurConfigured:
+    - packages/cli/test/cursor-rule-symlink-write.test.ts::does not follow a symlinked leaf rule file
+    - packages/cli/test/cursor-rule-symlink-write.test.ts::does not write through a symlinked .cursor/rules directory
+    - packages/cli/test/cursor-rule-symlink-write.test.ts::does not write through a symlinked .cursor directory
+    - packages/cli/test/init-cursor-symlink-write.test.ts::does not merge into a JSON file a .cursor/mcp.json symlink points
+      at
+  packages/cli/src/lib/hook-config-io.ts#readJsonObjectForWrite:
     kind: guarantee
-    rule: Project detection never counts a plur entry in the global settings as configuring a project.
+    rule: An existing hook/settings JSON file that cannot be read or does not parse to an object is refused rather than overwritten.
     tests:
-      - >-
-        packages/cli/test/plur-configured.test.ts::returns false when only global ~/.claude/settings.json has a plur
-        server
-      - >-
-        packages/cli/test/plur-configured.test.ts::returns false when only global settings has a plur server, project
-        NESTED under home
+    - packages/cli/test/init-cursor.test.ts::refuses to overwrite a malformed .cursor/hooks.json
+    - packages/cli/test/config-clobber-1059.test.ts::leaves the file byte-identical and reports the refusal
+  packages/cli/src/lib/hook-config-io.ts#stripPlurNestedHooks:
+    kind: guarantee
+    rule: Removing PLUR's hooks never deletes a user's hook that shares an entry with one.
+    tests:
+    - packages/cli/test/init-windows-1267.test.ts::removes only PLUR hooks from an entry and keeps hooks PLUR did not write
+  packages/cli/src/lib/hook-config-io.ts#mergeNestedHooks:
+    kind: guarantee
+    rule: Merging PLUR's nested hooks is idempotent and does not duplicate existing entries.
+    tests:
+    - packages/cli/test/init.test.ts::is idempotent — re-running does not duplicate hooks or mcp entries
+  packages/cli/src/lib/parse-flags.ts#parseFlags:
+    kind: guarantee
+    rule: Declarative flag parsing never throws; missing values and invalid numbers are reported via the returned error.
+    tests:
+    - packages/cli/test/every-command-flags.test.ts::refuses an unknown flag, names it and the help, and does nothing
+    - packages/cli/test/known-flags.test.ts::exits non-zero on an unknown flag instead of succeeding
+  packages/cli/src/lib/parse-flags.ts#dashed:
+    kind: guarantee
+    rule: >-
+      When a command disallows dash-prefixed values after `--`, the separator is dropped and a value starting with `-`
+      after it is refused rather than read as a flag.
+    lean:
+    - PlurSpec/R2CLI.lean:no_flag_like_value_after_sep
+    - PlurSpec/R2CLI.lean:fixed_dash_value_refused
+    tests:
+    - packages/cli/test/formal-audit-1228c.test.ts::`plur trust -- <dir>` trusts <dir>, not a directory named `--`
+    - >-
+      packages/cli/test/formal-audit-1228c.test.ts::a value that begins with "-" after `--` is refused, not read as a
+      flag
+  packages/cli/src/lib/mcp-launch.ts#buildMcpServerEntry:
+    kind: guarantee
+    rule: >-
+      On Windows the MCP entry PLUR writes never launches the .cmd shim; it uses node.exe with the js entry, else a
+      pinned cmd.exe /c npx.
+    tests:
+    - >-
+      packages/cli/test/windows-init-1267.test.ts::falls back to cmd.exe /c npx (pinned) when the js entry cannot be
+      resolved — never the .cmd shim
+    - "packages/cli/test/windows-init-1267.test.ts::win32: launches node.exe with the @plur-ai/mcp js entry"
+  packages/cli/src/lib/mcp-launch.ts#entrypoint:
+    kind: guarantee
+    rule: On Windows the MCP entry never names the .cmd shim as its command.
+    tests:
+    - >-
+      packages/cli/test/windows-init-1267.test.ts::falls back to cmd.exe /c npx (pinned) when the js entry cannot be
+      resolved — never the .cmd shim
+  packages/cli/src/lib/mcp-launch.ts#version:
+    kind: guarantee
+    rule: The npx fallback entry pins this CLI's own version, never @latest.
+    tests:
+    - packages/cli/test/mcp-config-cursor.test.ts::never writes an @latest entry
+    - >-
+      packages/cli/test/formal-secrets-install-npx-pin.test.ts::never writes @latest: a version that is not
+      release-shaped is refused
+    - packages/cli/test/formal-secrets-install-npx-pin.test.ts::pins a release-shaped version on every platform
+  packages/cli/src/lib/mcp-launch.ts#isOwnWin32CmdShimEntry:
+    kind: guarantee
+    rule: Only PLUR's own Windows .cmd shim entry is healed; any other command is the user's and is never touched.
+    tests:
+    - "packages/cli/test/windows-init-1267.test.ts::win32: never touches a hand-rolled custom entry"
+  packages/cli/src/lib/mcp-launch.ts#isOwnWin32NodeEntry:
+    kind: guarantee
+    rule: >-
+      Only the exact node-form entry plur init writes is rewritten; any other Windows entry is the user's and is never
+      rewritten.
+    tests:
+    - "packages/cli/test/windows-init-1267.test.ts::win32: never touches a hand-rolled custom entry"
+  packages/cli/src/lib/mcp-launch.ts#isPathResolvedCommand:
+    kind: guarantee
+    rule: >-
+      An MCP entry that names a bare `node` is the user's and init never pins it to a versioned path or replaces it with
+      npx.
+    tests:
+    - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
+  packages/cli/src/lib/mcp-launch.ts#nodeEntryNeedsHealing:
+    kind: guarantee
+    rule: >-
+      PLUR's node-form entry is rewritten only when its paths are gone or changed; a working entry and a PATH-resolved
+      node are never rewritten.
+    tests:
+    - packages/cli/test/path-resolved-node-1302.test.ts::a bare node is never rewritten
+  packages/cli/src/lib/mcp-launch.ts#nodePackageRelation:
+    kind: guarantee
+    rule: >-
+      Deciding whether to replace an installed Codex MCP entry reads package metadata only and never runs the old
+      server.
+    none: no test checks that the old server is not executed
   packages/cli/src/lib/project-remote.ts#(module):
     kind: note
     why: Points to the core module that holds the fail-closed gate; this file only re-exports it.
@@ -438,187 +401,310 @@ anchors:
     kind: guarantee
     rule: A failure to read the cached server status never discards memory that was already injected.
     tests:
-      - packages/cli/test/hook-server-status-failure.test.ts::retains successful memory when cached status fails
+    - packages/cli/test/hook-server-status-failure.test.ts::retains successful memory when cached status fails
   packages/cli/src/lib/session-task.ts#writeStateFile:
     kind: guarantee
-    rule: >-
-      A hook state file is written atomically and 0600 through an exclusive no-follow temp file renamed over the path,
+    rule: A hook state file is written atomically and 0600 through an exclusive no-follow temp file renamed over the path,
       so a symlink planted at the path is replaced, never followed.
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/session-task.ts#writeSessionTask:
     kind: guarantee
-    rule: >-
-      The session task file is written owner-only and replaces, never follows, a symlink planted at its path; a write
+    rule: The session task file is written owner-only and replaces, never follows, a symlink planted at its path; a write
       failure never breaks the hook.
     none: no test plants a symlink at the task file path
   packages/cli/src/lib/store-lock-exit.ts#EXIT_LOCK_WAIT_MS:
     kind: guarantee
     rule: A force-exiting hook never exits in the middle of its own store write, so it leaves no empty lock behind.
     tests:
-      - >-
-        packages/cli/test/hook-force-exit-lock.test.ts::runCodexHook — the exit of every Codex and Antigravity hook —
-        waits for its own store lock
-      - packages/cli/test/hook-force-exit-lock.test.ts::hook-inject, when its watchdog fires mid-write
-  packages/cli/src/lib/codex-hook-io.ts#injectWithFallback:
-    kind: guarantee
-    rule: "A late failure must not win the race: it yields to the fallback."
-    tests:
-      - packages/cli/test/codex-hook-io.test.ts
+    - packages/cli/test/hook-force-exit-lock.test.ts::runCodexHook — the exit of every Codex and Antigravity hook — waits
+      for its own store lock
+    - packages/cli/test/hook-force-exit-lock.test.ts::hook-inject, when its watchdog fires mid-write
   packages/cli/src/lib/hook-query.ts#openRegularFile:
     kind: guarantee
-    rule: >-
-      Open `path` for reading only if it is a regular file: checked before the open, and the open is O_NONBLOCK, so a FIFO
-      or device planted where a git HEAD or a transcript is expected can never block the hook's synchronous open (the
-      watchdog cannot fire while the thread is blocked).
+    rule: 'Open `path` for reading only if it is a regular file: checked before the open, and the open is O_NONBLOCK, so a
+      FIFO or device planted where a git HEAD or a transcript is expected can never block the hook''s synchronous open (the
+      watchdog cannot fire while the thread is blocked).'
     tests:
-      - packages/cli/test/hook-query-fifo.test.ts
+    - packages/cli/test/hook-query-fifo.test.ts
   packages/cli/src/lib/hook-query.ts#readLastUserTurns:
     kind: guarantee
     rule: never throws.
     tests:
-      - packages/cli/test/hook-query.test.ts
+    - packages/cli/test/hook-query.test.ts
   packages/cli/src/lib/hook-query.ts#readRegularSlice:
     kind: guarantee
     rule: Null on any failure; never throws.
     tests:
-      - packages/cli/test/hook-query.test.ts
-      - packages/cli/test/hook-query-fifo.test.ts
+    - packages/cli/test/hook-query.test.ts
+    - packages/cli/test/hook-query-fifo.test.ts
   packages/cli/src/lib/hook-query.ts#STOPWORDS:
     kind: guarantee
-    rule: "* Every read here is bounded and swallows its own failure: a hook must never break the prompt for want of context."
+    rule: '* Every read here is bounded and swallows its own failure: a hook must never break the prompt for want of context.'
     tests:
-      - packages/cli/test/hook-query.test.ts
+    - packages/cli/test/hook-query.test.ts
   packages/cli/src/lib/journal-cli.ts#emitPlan:
     kind: guarantee
     rule: Write a plan to `out` (atomic, 0600, never through a symlink — it quotes memory text, S6), or to stdout as JSON.
     tests:
-      - packages/cli/test/plan-file-safety-s6.test.ts
-      - packages/cli/test/rescope-enrich-plan.test.ts
-      - packages/cli/test/consolidate-cli.test.ts
+    - packages/cli/test/plan-file-safety-s6.test.ts
+    - packages/cli/test/rescope-enrich-plan.test.ts
+    - packages/cli/test/consolidate-cli.test.ts
   packages/cli/src/lib/journal-cli.ts#undoCommand:
     kind: guarantee
     rule: refuses other kinds.
     tests:
-      - packages/cli/test/plan-file-safety-s6.test.ts
-      - packages/cli/test/rescope-enrich-plan.test.ts
+    - packages/cli/test/plan-file-safety-s6.test.ts
+    - packages/cli/test/rescope-enrich-plan.test.ts
   packages/cli/src/lib/llm-bridge.ts#(module):
     kind: guarantee
-    rule: >-
-      Core never calls a model itself (no external calls in core); The newer commands never pick up an API key from the
+    rule: Core never calls a model itself (no external calls in core); The newer commands never pick up an API key from the
       environment on their own; with no explicit bridge they refuse ({@link missingLlmMessage}).
     tests:
-      - packages/cli/test/llm-bridge.test.ts
-      - packages/cli/test/llm-bridge-key-s13.test.ts
+    - packages/cli/test/llm-bridge.test.ts
+    - packages/cli/test/llm-bridge-key-s13.test.ts
   packages/cli/src/lib/llm-bridge.ts#checkLlmBaseUrl:
     kind: guarantee
     rule: plain http only to a loopback host (localhost, 127.0.0.0/8, ::1), where the key never leaves the machine.
     tests:
-      - packages/cli/test/llm-bridge.test.ts
-      - packages/cli/test/llm-bridge-key-s13.test.ts
+    - packages/cli/test/llm-bridge.test.ts
+    - packages/cli/test/llm-bridge-key-s13.test.ts
   packages/cli/src/lib/llm-bridge.ts#LlmBridgeOptions:
     kind: guarantee
     rule: the newer commands must not.
     tests:
-      - packages/cli/test/llm-bridge.test.ts
-      - packages/cli/test/llm-bridge-key-s13.test.ts
+    - packages/cli/test/llm-bridge.test.ts
+    - packages/cli/test/llm-bridge-key-s13.test.ts
   packages/cli/src/lib/llm-bridge.ts#ResolvedLlm:
     kind: guarantee
     rule: Which bridge was chosen, for the user (never a secret).
     tests:
-      - packages/cli/test/llm-bridge.test.ts
-      - packages/cli/test/llm-bridge-key-s13.test.ts
+    - packages/cli/test/llm-bridge.test.ts
+    - packages/cli/test/llm-bridge-key-s13.test.ts
   packages/cli/src/lib/llm-bridge.ts#resolveLlm:
     kind: guarantee
-    rule: >-
-      Throws (message safe to print, never a key) on an unusable endpoint: a base URL that is not https or loopback http,
-      a named key variable that is unset, or both key options at once.
+    rule: 'Throws (message safe to print, never a key) on an unusable endpoint: a base URL that is not https or loopback http,
+      a named key variable that is unset, or both key options at once.'
     tests:
-      - packages/cli/test/llm-bridge.test.ts
-      - packages/cli/test/llm-bridge-key-s13.test.ts
+    - packages/cli/test/llm-bridge.test.ts
+    - packages/cli/test/llm-bridge-key-s13.test.ts
   packages/cli/src/lib/pin-marker.ts#resultHasPins:
     kind: guarantee
-    rule: >-
-      H9: did this injection's block hold at least one pinned engram? A delivery is recorded only then: an injection whose
-      pins did not fit (or a store with none yet) must not make later injections leave out pins they never gave.
+    rule: 'H9: did this injection''s block hold at least one pinned engram? A delivery is recorded only then: an injection
+      whose pins did not fit (or a store with none yet) must not make later injections leave out pins they never gave.'
     tests:
-      - packages/cli/test/hook-inject-pins-epoch.test.ts
-      - packages/cli/test/harness-parity-2001.test.ts
+    - packages/cli/test/hook-inject-pins-epoch.test.ts
+    - packages/cli/test/harness-parity-2001.test.ts
   packages/cli/src/lib/pin-marker.ts#pinContext:
     kind: guarantee
-    rule: >-
-      SubagentStart, or an event carrying `agent_type`, with no agent id: a subagent we cannot key — always include, never
-      record.
+    rule: 'SubagentStart, or an event carrying `agent_type`, with no agent id: a subagent we cannot key — always include,
+      never record.'
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/pin-marker.ts#PinContext:
     kind: guarantee
     rule: null = no marker (include, never record).
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/pin-marker.ts#PinMarker:
     kind: guarantee
-    rule: >-
-      * The pinned engrams are the always-on slot. - A delivery is recorded only after the hook's output reached stdout,
+    rule: '* The pinned engrams are the always-on slot. - A delivery is recorded only after the hook''s output reached stdout,
       and only for the epoch it was read under, so a bump that races an injection is never overwritten by it. Its events —
-      SubagentStart and the tool events fired inside it — carry…
+      SubagentStart and the tool events fired inside it — carry…'
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/pin-marker.ts#shouldIncludePins:
     kind: guarantee
-    rule: >-
-      Should this injection offer the pins? `event` is the hook-inject `--event` value, or null for the first-prompt and
+    rule: Should this injection offer the pins? `event` is the hook-inject `--event` value, or null for the first-prompt and
       rehydrate injections (which always include them).
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
   packages/cli/src/lib/pin-marker.ts#writePinMarker:
     kind: guarantee
-    rule: "Atomic 0600 write: exclusive no-follow temp file, renamed over the marker."
+    rule: 'Atomic 0600 write: exclusive no-follow temp file, renamed over the marker.'
     tests:
-      - packages/cli/test/pin-marker.test.ts
-      - packages/cli/test/pin-marker-context.test.ts
-      - packages/cli/test/pin-marker-write-failure-h13.test.ts
+    - packages/cli/test/pin-marker.test.ts
+    - packages/cli/test/pin-marker-context.test.ts
+    - packages/cli/test/pin-marker-write-failure-h13.test.ts
   packages/cli/src/lib/private-file.ts#writePrivateFile:
     kind: guarantee
-    rule: >-
-      S6: write a file that quotes memory text (a plan, a pin-audit proposal): atomically through core's `atomicWrite`
+    rule: 'S6: write a file that quotes memory text (a plan, a pin-audit proposal): atomically through core''s `atomicWrite`
       (exclusive 0600 temp file, renamed over the path), owner-only even over an existing wider file, and never through a
-      symlink — a link planted at the path is refused rather than…
+      symlink — a link planted at the path is refused rather than…'
     tests:
-      - packages/cli/test/plan-file-safety-s6.test.ts
+    - packages/cli/test/plan-file-safety-s6.test.ts
   packages/cli/src/lib/extension-owner.ts#(module):
     kind: guarantee
-    rule: >-
-      A plur extensions command that changes something is refused when the owner check does not pass or does not exist.
+    rule: A plur extensions command that changes something is refused when the owner check does not pass or does not exist.
     tests:
-      - >-
-        packages/cli/test/extensions-command.test.ts::the adapter refuses when core has no owner check, and passes on what core's answers
+    - packages/cli/test/extensions-command.test.ts::the adapter refuses when core has no owner check, and passes on what core's
+      answers
   packages/cli/src/lib/entrypoints.ts#cliPkg:
     kind: guarantee
-    rule: >-
-      plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor
-      directory.
+    rule: plur init takes @plur-ai/mcp only from the CLI's own install root, never from a package planted in an ancestor directory.
     tests:
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored"
-      - "packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored"
+    - 'packages/cli/test/init-mcp-entry-install-root.test.ts::npm: a drive-root ancestor is ignored'
+    - 'packages/cli/test/init-mcp-entry-install-root.test.ts::pnpm: above the store is ignored'
   packages/cli/src/lib/bundled-packs.ts#compareSemver:
     kind: note
-    why: "A caveat: calendar versions would compare as far-future, and packs ship semver."
+    why: 'A caveat: calendar versions would compare as far-future, and packs ship semver.'
   packages/cli/src/lib/bundled-packs.ts#installBundledPacks:
     kind: guarantee
     rule: A bundled pack that is already installed at the same version is left alone.
     tests:
-      - "packages/mcp/test/init-is-plur-init.test.ts::the bundled pack is installed once, and left alone after that"
+    - packages/mcp/test/init-is-plur-init.test.ts::the bundled pack is installed once, and left alone after that
   packages/cli/src/lib/embedder-install.ts#installEmbedder:
     kind: guarantee
-    rule: >-
-      Installing the embedding library never fails init: a failed or skipped install leaves nothing half-installed and
-      says that search is keyword only.
+    rule: 'Installing the embedding library never fails init: a failed or skipped install leaves nothing half-installed and
+      says that search is keyword only.'
     tests:
-      - "packages/cli/test/embedder-install.test.ts::a failed download says why and that search is keyword only"
-      - "packages/cli/test/embedder-install.test.ts::offline, or asked not to: npm is not started"
+    - packages/cli/test/embedder-install.test.ts::a failed download says why and that search is keyword only
+    - 'packages/cli/test/embedder-install.test.ts::offline, or asked not to: npm is not started'
+  packages/cli/src/lib/hook-guard.ts#blockCount:
+    kind: guarantee
+    rule: The session guard never crashes the tool call it gates; on an unwritable state dir it lets the tool through.
+    tests:
+    - packages/cli/test/hook-session-guard.test.ts::never crashes the tool call when the state dir is unwritable
+  packages/cli/src/lib/hook-guard.ts#MAX_BLOCKS_BEFORE_FALLBACK:
+    kind: guarantee
+    rule: The session guard nudges at most once per session, then lets every tool through.
+    tests:
+    - packages/cli/test/hook-session-guard.test.ts::nudges once then fails open
+  packages/cli/src/lib/hook-lock.ts#aside:
+    kind: guarantee
+    rule: Taking over a stale inject lock never deletes a fresh lock another hook just took.
+    lean:
+    - PlurSpec/R2CLI.lean:new_never_removes_live
+    tests:
+    - packages/cli/test/formal-gaps-inject-lock-takeover.test.ts::a hook that saw the lock stale does not delete a fresh lock
+      another hook just took
+  packages/cli/src/lib/embedding-warmup.ts#nice:
+    kind: guarantee
+    rule: The background embedding build runs at the lowest CPU priority unless the user raises it.
+    none: no test checks the priority of the background build
+  packages/cli/src/lib/deferred-wrapup.ts#from:
+    kind: guarantee
+    rule: An orphaned session checkpoint is captured only for a folder that is on; one from a remote-only folder is never
+      kept on this machine.
+    tests:
+    - packages/cli/test/cx-folder-decisions.test.ts::a session that ended without wrap-up in a folder that is %s is not saved
+      from another folder, and expires
+    - 'packages/cli/test/folder-remote-only.test.ts::C-1: the deferred wrap-up captures nothing when the checkpoint folder
+      cannot be resolved'
+  packages/cli/src/lib/hook-remote-log.ts#REMOTE_INJECT_LOG_DIR:
+    kind: guarantee
+    rule: The team-server leg of injection never blocks the prompt.
+    none: no test of the remote leg names this log path; the bounded remote timeout is not tested here
+  packages/cli/src/lib/hook-lock.ts#takeInjectLock:
+    kind: guarantee
+    rule: 'Concurrent hooks of one session never load the embedder at once: only one run injects.'
+    tests:
+    - packages/cli/test/hook-inject-lock-concurrent.test.ts::exactly one run injects; the others bail without charging the
+      attempt cap
+  packages/cli/src/lib/embedding-warmup.ts#WARM_MARKER:
+    kind: guarantee
+    rule: Only one background embedding build runs per store, and it takes no store write lock.
+    tests:
+    - packages/cli/test/hook-inject-warm.test.ts::a second fallback while a build is running starts no second build
+  packages/cli/src/lib/embedding-warmup.ts#warmMarkerHeld:
+    kind: guarantee
+    rule: A marker left by a killed build never blocks warming.
+    tests:
+    - packages/cli/test/hook-inject-warm.test.ts::a marker left by a dead build does not block the next fallback
+  packages/cli/src/lib/hook-event-plan.ts#eventInjectOptions:
+    kind: guarantee
+    rule: 'An event never dials a team server (`remote: false`, no `remote_project`): events fire on every skill, agent and
+      plan-mode tool call, and the first prompt already read the team store for this context.'
+    tests:
+    - packages/cli/test/hook-inject-event-safety.test.ts
+  packages/cli/src/lib/hook-event-plan.ts#hookQueryContext:
+    kind: guarantee
+    rule: Never throws.
+    tests:
+    - packages/cli/test/hook-query.test.ts
+  packages/cli/src/lib/hook-event-plan.ts#modelOnDisk:
+    kind: guarantee
+    rule: Never loads or downloads it.
+    tests:
+    - packages/cli/test/hook-inject-event-safety.test.ts
+  packages/cli/src/lib/hook-event-plan.ts#planEventRetrieval:
+    kind: guarantee
+    rule: 'the model is on disk (checked last, bounded by `modelCheckMs`): an event never downloads it.'
+    tests:
+    - packages/cli/test/hook-inject-event-safety.test.ts
+  packages/cli/src/lib/hook-runtime.ts#emitHookSpecificOutput:
+    kind: note
+    why: States Codex's own output rules (event name must match, empty output is valid); an assumption about Codex.
+  packages/cli/src/lib/hook-runtime.ts#ensureSessionDir:
+    kind: guarantee
+    rule: A hook session folder that is a planted symlink, owned by someone else or not tightenable to owner-only is refused,
+      and nothing is persisted there.
+    tests:
+    - packages/cli/test/session-dir-hardening-1060.test.ts::refuses a pre-planted symlink
+    - packages/cli/test/session-dir-hardening-1060.test.ts::creates the directory 0700
+  packages/cli/src/lib/hook-runtime.ts#hybridEnabled:
+    kind: guarantee
+    rule: The hybrid-injection off switch accepts 0, false, off and no.
+    tests:
+    - packages/cli/test/formal-hook-counters-codex.test.ts::every off spelling, in any case and padding, turns hybrid injection
+      off
+  packages/cli/src/lib/hook-session-store.ts#increment:
+    kind: guarantee
+    rule: A hook counter that cannot be persisted reports itself as exceeded, so the guard fails open instead of denying every
+      tool.
+    tests:
+    - packages/cli/test/codex-hook-io.test.ts::reports the counter as exceeded so the guard fails open, not closed
+    - packages/cli/test/formal-hook-counters-codex.test.ts::two racing guard hooks get distinct counts, so exactly one denies
+    - packages/cli/test/formal-hook-counters-codex.test.ts::a race followed by a later call still counts 1..3
+    lean:
+    - PlurSpec/HookCounters.lean:fail_open
+    - PlurSpec/HookCounters.lean:guard_denies_at_most_once
+    - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
+  packages/cli/src/lib/hook-runtime.ts#noExit:
+    kind: guarantee
+    rule: A Codex hook's forced exit cannot be switched off by anything except the one named test opt-out.
+    none: no test checks that other environment settings leave the force-exit on
+  packages/cli/src/lib/hook-runtime.ts#runFailOpenHook:
+    kind: guarantee
+    rule: A Codex hook always ends with exit code 0 and reports a crash on stderr, never stdout.
+    tests:
+    - packages/cli/test/codex-hook-io.test.ts::swallows a throwing body and reports it on stderr, never stdout
+    - packages/cli/test/codex-hook-io.test.ts::forces exitCode to 0 even when something else set it non-zero
+  packages/cli/src/lib/hook-runtime.ts#ticketCounter:
+    kind: guarantee
+    rule: The shared counter hands every caller a distinct value; n appends give exactly 1..n.
+    lean:
+    - PlurSpec/R2CLI.lean:ticket_distinct
+    - PlurSpec/R2CLI.lean:sequential_counts
+    - PlurSpec/HookCounters.lean:ticket_distinct_any_schedule
+    tests:
+    - 'packages/cli/test/formal-r2-cli-inject-session.test.ts::concurrent Cursor stop hooks: every value 1..n handed out exactly
+      once'
+    - packages/cli/test/formal-r2-cli-inject-session.test.ts::sequential calls count 1..n
+  packages/cli/src/lib/hook-runtime.ts#injectWithFallback:
+    kind: guarantee
+    rule: 'A late failure must not win the race: it yields to the fallback.'
+    tests:
+    - packages/cli/test/codex-hook-io.test.ts
+  packages/cli/src/lib/hook-query.ts#readRegularBufferSlice:
+    kind: guarantee
+    rule: Bounded buffer reads open with O_NONBLOCK via openRegularFile so a FIFO or device never blocks a hook, and return
+      null on failure without throwing.
+    tests:
+    - packages/cli/test/hook-query-fifo.test.ts
+    - packages/cli/test/antigravity-hooks.test.ts
+  packages/cli/src/lib/hook-lock.ts#HOOK_CEILING_DEFAULT_MS:
+    kind: note
+    why: Documents the default watchdog ceiling relative to the harness timeout; the forced-exit rule is backed on hook-inject.ts#run.
+  packages/cli/src/lib/hook-remote-log.ts#surfaceRemoteOutcomes:
+    kind: note
+    why: Explains that surfacing remote outcomes is best-effort; the rate-limit and silent-outcome rules are backed on hook-inject.ts#degradationLines.
+  packages/cli/src/lib/hook-session-store.ts#HookSessionStore:
+    kind: note
+    why: Module interface summary for the shared fail-open session store; the vetting and distinct-counter guarantees are
+      backed on hook-runtime.ts#ensureSessionDir, hook-runtime.ts#ticketCounter, and hook-session-store.ts#increment.

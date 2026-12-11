@@ -1,9 +1,25 @@
 import { confirmLockedChange } from '../lib/locked-confirm.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, exit } from '../output.js'
 import { emitPlan, readPlan, parseLimit, undoCommand } from '../lib/journal-cli.js'
 import { checkOwnerTerminal, type RescopePlan } from '@plur-ai/core'
+
+export const FLAG_SPEC = {
+  to: { flag: '--to', kind: 'string' },
+  keepLocal: { flag: '--keep-local', kind: 'boolean' },
+  dryRun: { flag: '--dry-run', kind: 'boolean' },
+  includePrivate: { flag: '--include-private', kind: 'boolean' },
+  plan: { flag: '--plan', kind: 'boolean' },
+  out: { flag: '--out', kind: 'string' },
+  apply: { flag: '--apply', kind: 'string' },
+  undo: { flag: '--undo', kind: 'string' },
+  limit: { flag: '--limit', kind: 'string' },
+  yes: { flag: '--yes', kind: 'boolean' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE =
   'Usage: plur rescope <engram-id> [<engram-id> ...] --to <scope> [--keep-local] [--dry-run] [--include-private]\n' +
@@ -31,46 +47,12 @@ const USAGE =
   '  --undo        restore every engram a --apply moved, exactly'
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
-  const ids: string[] = []
-  let to: string | undefined
-  let keepLocal = false
-  let dryRun = false
-  let includePrivate = false
-  let plan = false
-  let out: string | undefined
-  let applyFile: string | undefined
-  let undoId: string | undefined
-  let limit: number | undefined
-  let yes = false
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    if (a === '--to') {
-      to = args[i + 1]
-      i++
-    } else if (a === '--keep-local') {
-      keepLocal = true
-    } else if (a === '--dry-run') {
-      dryRun = true
-    } else if (a === '--include-private') {
-      includePrivate = true
-    } else if (a === '--plan') {
-      plan = true
-    } else if (a === '--out') {
-      out = args[++i]
-    } else if (a === '--apply') {
-      applyFile = args[++i]
-    } else if (a === '--undo') {
-      undoId = args[++i]
-    } else if (a === '--limit') {
-      limit = parseLimit(args[++i])
-    } else if (a === '--yes') {
-      yes = true
-    } else if (a.startsWith('--')) {
-      exit(1, `Unknown flag: ${a}\n${USAGE}`)
-    } else {
-      ids.push(a)
-    }
-  }
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.unknown.length > 0) exit(1, `Unknown flag: ${parsed.unknown[0]}\n${USAGE}`)
+  if (parsed.error) exit(1, `${parsed.error}\n${USAGE}`)
+  const ids = parsed.positionals
+  const { to, keepLocal, dryRun, includePrivate, plan, out, apply: applyFile, undo: undoId, yes } = parsed.values
+  const limit = parsed.values.limit !== undefined ? parseLimit(parsed.values.limit) : undefined
 
   const modes = [plan, applyFile !== undefined, undoId !== undefined, ids.length > 0 || to !== undefined].filter(Boolean).length
   if (modes > 1) exit(1, `Use one of: <ids> --to <scope>, --plan, --apply <file>, --undo <change-id>.\n${USAGE}`)

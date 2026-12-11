@@ -3,6 +3,23 @@ import type { InjectionResult } from '@plur-ai/core'
 import { semanticSearchNotice, getCachedUpdateCheck, renderMemoryBlock } from '@plur-ai/core'
 
 /**
+ * Extract plain text from a message — handles string and array-of-blocks formats.
+ */
+export function extractMessageText(message: Pick<AgentMessage, 'content'> | undefined | null): string {
+  const content = message?.content
+  if (typeof content === 'string') return content
+  if (Array.isArray(content)) {
+    return content
+      .filter((block): block is { type: string; text: string } =>
+        typeof block === 'object' && block !== null && block.type === 'text' && typeof block.text === 'string',
+      )
+      .map(block => block.text)
+      .join('\n')
+  }
+  return ''
+}
+
+/**
  * Assemble context with injected engrams.
  * Returns messages + systemPromptAddition containing relevant engrams.
  */
@@ -15,20 +32,9 @@ export function assembleContext(params: {
 }): AssembleResult {
   const { messages, injection } = params
 
-  // Estimate tokens for messages — handle both string and array-of-blocks content
   const messageTokens = messages.reduce(
-    (sum, m) => {
-      const content = m.content
-      if (typeof content === 'string') return sum + Math.ceil(content.length / 4)
-      if (Array.isArray(content)) {
-        const textLen = (content as any[])
-          .filter((b: any) => b?.type === 'text' && typeof b?.text === 'string')
-          .reduce((s: number, b: any) => s + b.text.length, 0)
-        return sum + Math.ceil(textLen / 4)
-      }
-      return sum
-    },
-    0
+    (sum, m) => sum + estimateTokens(extractMessageText(m)),
+    0,
   )
 
   // Build system prompt addition: PLUR instructions + injected engrams
@@ -48,7 +54,7 @@ export function assembleContext(params: {
 
   const systemPromptAddition = sections.join('\n')
 
-  const additionTokens = Math.ceil(systemPromptAddition.length / 4)
+  const additionTokens = estimateTokens(systemPromptAddition)
 
   return {
     messages,

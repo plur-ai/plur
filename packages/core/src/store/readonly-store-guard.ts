@@ -10,10 +10,11 @@
  */
 import type { Engram } from '../schemas/engram.js'
 import type { PrimaryStore, PrimaryStoreKind } from './primary-store.js'
+import { PlurError } from '../errors.js'
 
-export class ReadonlyStoreError extends Error {
+export class ReadonlyStoreError extends PlurError {
   constructor() {
-    super('This Plur instance is read-only — use a writable instance for mutations.')
+    super('readonly_store', 'This Plur instance is read-only — use a writable instance for mutations.')
     this.name = 'ReadonlyStoreError'
   }
 }

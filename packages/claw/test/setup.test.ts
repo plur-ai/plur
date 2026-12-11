@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runDoctor, runRepair, runSetup } from '../src/setup.js'
@@ -47,6 +47,15 @@ describe('claw setup command', () => {
     // here rather than re-encode the buggy value.
     expect(written.mcp.servers.plur).toBeDefined()
     expect(written.mcp.servers.plur.command).toBe('npx')
+  })
+
+  it.skipIf(process.platform === 'win32')('leaves openclaw.json readable by its owner only, even when it was world-readable', () => {
+    // The file holds OpenClaw's own keys. 0.25.0 tightened it on every write.
+    writeFileSync(cfgPath, '{}', 'utf8')
+    chmodSync(cfgPath, 0o644)
+    runSetup({ configPath: cfgPath })
+    expect(JSON.parse(readFileSync(cfgPath, 'utf8')).plugins.entries['plur-claw'].enabled).toBe(true)
+    expect(statSync(cfgPath).mode & 0o777).toBe(0o600)
   })
 
   it('preserves existing plugin config fields when enabling', () => {

@@ -1,7 +1,7 @@
-import { isPlainObject } from '../plain-object.js'
-import { CORE_VERSION } from '../core-version.js'
 import { createHash } from 'crypto'
+import { createRequire } from 'module'
 import { sep } from 'path'
+import { isPlainObject } from '../canonical-json.js'
 import { tokenFromEnv } from '../config.js'
 import { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -10,10 +10,23 @@ import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
 import { SENSITIVITY_CATEGORIES, type SensitivityCategory } from '../schemas/scope-metadata.js'
 import { EXPANDED_FROM, safeOrigin } from '../store-expand.js'
 import { normalizeEndpointUrl } from '../store/remote-store.js'
+import { PlurError } from '../errors.js'
 import type {
     LearnContext
 } from '../types.js'
-export { isPlainObject } from '../plain-object.js'
+export { isPlainObject } from '../canonical-json.js'
+
+/** The version in core's own package.json (beside `src` and `dist`), or undefined when core was bundled into something else. */
+const CORE_VERSION: string | undefined = (() => {
+  const req = createRequire(import.meta.url)
+  for (const rel of ['../package.json', '../../package.json']) {
+    try {
+      const pkg = req(rel) as { name?: string; version?: string }
+      if (pkg.name === '@plur-ai/core') return pkg.version
+    } catch { /* try next relative path */ }
+  }
+  return undefined
+})()
 
 
 /**
@@ -407,21 +420,6 @@ export function buildAttribution(
 export const GET_BY_IDS_REMOTE_CAP = 20
 
 
-/**
- * Reciprocal-rank-fusion score of `id` across ranked lists — the same formula
- * (`Σ 1/(k + rank + 1)`, k = 60) `hybrid-search.ts` `rrfMerge` sums. Used by
- * the PGLite recall path to report its top score.
- */
-export function rrfScoreOf(id: string, lists: ReadonlyArray<ReadonlyArray<{ id: string }>>, k = 60): number {
-  let score = 0
-  for (const list of lists) {
-    const rank = list.findIndex(e => e.id === id)
-    if (rank >= 0) score += 1 / (k + rank + 1)
-  }
-  return score
-}
-
-
 /** Budget (ms) for ONE live collision probe. */
 export const REMOTE_PROBE_TIMEOUT_MS = 5_000
 
@@ -534,15 +532,17 @@ export function serverEntryScopeRefusal(scope: string, url: string): string {
 
 /** Refusal from {@link Plur.addRemoteStore}. `code` is stable for
  *  callers; `message` never contains the token. */
-export class AddRemoteStoreError extends Error {
+export class AddRemoteStoreError extends PlurError {
+  override readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required'
   constructor(
-    readonly code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
+    code: 'invalid_url' | 'missing_token' | 'invalid_token' | 'missing_scope' | 'auth_rejected' | 'unreachable' | 'scope_not_authorised' | 'scope_conflict' | 'owner_required',
     message: string,
     readonly authorised: string[] = [],
     /** On a `scope_conflict` that `overwriteScope` would replace: the store that has the scope. */
     readonly holder?: string,
   ) {
-    super(message)
+    super(code, message)
+    this.code = code
     this.name = 'AddRemoteStoreError'
   }
 }

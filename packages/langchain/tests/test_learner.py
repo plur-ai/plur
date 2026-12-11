@@ -29,3 +29,14 @@ def test_no_false_positives_from_reasoning():
 
 def test_empty_text():
     assert extract_learning_patterns("") == []
+
+
+def test_memory_footer_lines_are_filtered_out():
+    text = (
+        "---\n🧠 I learned:\n"
+        "- Always use parameterized SQL queries\n"
+        "Memory — recalled 3 · used: ENG-2026-0101-001 · written: ENG-2026-0101-002\n"
+        "- Memory — none\n"
+        "---"
+    )
+    assert extract_learning_patterns(text) == ["Always use parameterized SQL queries"]

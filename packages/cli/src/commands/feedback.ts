@@ -1,5 +1,6 @@
 import { namedStore } from '@plur-ai/core'
 import { hintsOption, takeHint } from '../lib/hints.js'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputInfo, outputText, outputError, exit } from '../output.js'
 
@@ -9,9 +10,17 @@ import { shouldOutputJson, outputJson, outputInfo, outputText, outputError, exit
  * name. `--source auto` marks a rating nobody gave by hand: it moves ranking,
  * not commitment.
  */
-export const FLAGS_WITH_VALUES = ['--store', '--scope', '--source', '--batch', '--injection-id', '--hint', '--payload']
+export const FLAG_SPEC = {
+  store: { flag: '--store', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  source: { flag: '--source', kind: 'string' },
+  batch: { flag: '--batch', kind: 'string' },
+  injectionId: { flag: '--injection-id', kind: 'string' },
+  hint: { flag: '--hint', kind: 'strings' },
+  payload: { flag: '--payload', kind: 'string' },
+} as const satisfies FlagSpec
 
-export const FLAGS = ['--store', '--scope', '--source', '--batch', '--injection-id', '--hint', '--payload']
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--store primary|<remote scope>] [--source auto] [--injection-id <id>] [--payload <json>] [--hint key=value]\n' +
   '       plur feedback --batch \'[{"id":"ENG-1","signal":"positive","store":"primary"}]\' [--store <store>] [--source auto] [--injection-id <id>]'
@@ -19,40 +28,43 @@ const USAGE = 'Usage: plur feedback <id> <positive|negative|neutral> [--store pr
 const VALID_SIGNALS = ['positive', 'negative', 'neutral'] as const
 type Signal = (typeof VALID_SIGNALS)[number]
 
-const STORE_FLAGS = ['--store', '--scope', '--source', '--injection-id']
 interface Named { store?: string; source?: 'auto'; injectionId?: string }
-/** One of STORE_FLAGS and its value, into `into`. */
-function take(flag: string, value: string | undefined, into: Named): void {
-  if (value === undefined || value.trim() === '' || /^--[A-Za-z]/.test(value)) exit(1, `${flag} requires a value\n${USAGE}`)
-  if (flag === '--injection-id') into.injectionId = value
-  else if (flag === '--source') {
-    if (value !== 'auto' && value !== 'explicit') exit(1, `--source is auto or explicit\n${USAGE}`)
-    into.source = value === 'auto' ? 'auto' : undefined
-  } else {
-    if (into.store !== undefined && into.store !== value) exit(1, `--store and --scope name two different stores. Pass --store only.\n${USAGE}`)
-    into.store = value
-  }
-}
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
+  const named: Named = {}
+  const parsed = parseFlags(args, FLAG_SPEC, {
+    onValue: (key, flag, raw) => {
+      if (key === 'store' || key === 'scope') {
+        if (raw.trim() === '') return `${flag} requires a value\n${USAGE}`
+        if (named.store !== undefined && named.store !== raw) return `--store and --scope name two different stores. Pass --store only.\n${USAGE}`
+        named.store = raw
+      } else if (key === 'injectionId') {
+        if (raw.trim() === '') return `${flag} requires a value\n${USAGE}`
+        named.injectionId = raw
+      } else if (key === 'source') {
+        if (raw !== 'auto' && raw !== 'explicit') return `--source is auto or explicit\n${USAGE}`
+        named.source = raw === 'auto' ? 'auto' : undefined
+      }
+    },
+  })
+  if (parsed.error) {
+    const msg = parsed.error.includes('\n') ? parsed.error : `${parsed.errorFlag} requires a value\n${USAGE}`
+    exit(1, msg)
+  }
+  const v = parsed.values
 
   // Batch mode: plur feedback --batch '[{"id":"ENG-1","signal":"positive"},...]' [--scope <scope>]
   //
   // `--scope` applies to every item that does not carry its own `scope`, so a
   // batch can rate a local engram whose id also exists on a team store.
-  const batchIdx = args.indexOf('--batch')
-  if (batchIdx >= 0 && batchIdx + 1 < args.length) {
-    const batchJson = args[batchIdx + 1]
-    const batch: Named = {}
-    for (let j = 0; j < args.length; j++) {
-      if (j === batchIdx || j === batchIdx + 1) continue
-      if (STORE_FLAGS.includes(args[j])) { take(args[j], args[j + 1], batch); j++; continue }
-      exit(1, `Unexpected argument "${args[j]}" with --batch.\n${USAGE}`)
-    }
+  if (v.batch !== undefined) {
+    if (parsed.positionals.length > 0) exit(1, `Unexpected argument "${parsed.positionals[0]}" with --batch.\n${USAGE}`)
+    if (v.hint.length > 0) exit(1, `Unexpected argument "--hint" with --batch.\n${USAGE}`)
+    if (v.payload !== undefined) exit(1, `Unexpected argument "--payload" with --batch.\n${USAGE}`)
     let items: Array<{ id: string; signal: string; store?: string; scope?: string; injection_id?: string }>
     try {
-      items = JSON.parse(batchJson)
+      items = JSON.parse(v.batch)
     } catch {
       exit(1, 'Invalid --batch JSON. Expected: [{"id":"ENG-1","signal":"positive","scope":"primary"},...]')
       return
@@ -67,8 +79,8 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       }
       try {
         const own = namedStore(item, 'plur feedback')
-        const itemScope = typeof own === 'string' && own.trim() !== '' ? own : batch.store
-        const { warnings } = await plur.feedback(item.id, item.signal as Signal, { ...batch, store: itemScope, injectionId: item.injection_id ?? batch.injectionId })
+        const itemScope = typeof own === 'string' && own.trim() !== '' ? own : named.store
+        const { warnings } = await plur.feedback(item.id, item.signal as Signal, { ...named, store: itemScope, injectionId: item.injection_id ?? named.injectionId })
         results.push({ id: item.id, signal: item.signal, success: true, ...(itemScope ? { scope: itemScope } : {}), ...(warnings.length > 0 ? { warnings } : {}) })
         summary[item.signal as Signal]++
       } catch (err: any) {
@@ -95,27 +107,15 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // and an unrelated remote one, and an ambiguous id is refused; the flag picks
   // one. `primary` = the local engram; a remote store's scope = that store's.
   // An extra argument is refused.
-  let id = ''
-  let signal = ''
-  // `--injection-id`: the recall or injection this rating is about.
-  const named: Named = {}
-  // For extensions: what else is known about the outcome, and the caller's hints.
+  if (parsed.positionals.length > 2) exit(1, `Unexpected argument "${parsed.positionals[2]}".\n${USAGE}`)
+  const id = parsed.positionals[0] ?? ''
+  const signal = parsed.positionals[1] ?? ''
   let payload: unknown
-  const hints: Record<string, unknown> = {}
-
-  let i = 0
-  while (i < args.length) {
-    const arg = args[i]
-    if (arg === '--hint') { takeHint(args[++i], hints); i++ }
-    else if (arg === '--payload') {
-      try { payload = JSON.parse(args[++i] ?? '') } catch { exit(1, `--payload needs JSON\n${USAGE}`) }
-      i++
-    }
-    else if (STORE_FLAGS.includes(arg)) { take(arg, args[i + 1], named); i += 2 }
-    else if (!id) { id = arg; i++ }
-    else if (!signal) { signal = arg; i++ }
-    else exit(1, `Unexpected argument "${arg}".\n${USAGE}`)
+  if (v.payload !== undefined) {
+    try { payload = JSON.parse(v.payload) } catch { exit(1, `--payload needs JSON\n${USAGE}`) }
   }
+  const hints: Record<string, unknown> = {}
+  for (const h of v.hint) takeHint(h, hints)
 
   if (!id || !signal) {
     exit(1, USAGE)

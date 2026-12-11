@@ -1,10 +1,6 @@
 /**
- * The public interface of an extension (experimental, `apiVersion: 1`).
- *
- * An extension is code the owner chose to run inside PLUR. It can refuse or
- * hold a save, shape and narrow what is served, nudge ranking within a cap,
- * observe writes and what is served, and return data to the caller. The shapes
- * here follow docs/writing-extensions.md.
+ * Public extension interface (`apiVersion: 1`, experimental).
+ * Extensions can refuse/hold writes, shape/filter served results, nudge ranking, and observe events.
  */
 import type { ExtensionPermission } from './package-tree.js'
 import type { Engram } from '../schemas/engram.js'
@@ -35,19 +31,12 @@ export interface ExtensionRecord {
 
 /** An extension's own records. It sees only its own. */
 export interface ExtensionRecords {
-  /**
-   * Add a record. With a function, its result is added: it is given the newest
-   * record while nothing else writes to this kind, for data that builds on it.
-   */
+  /** Append a record (function form receives the newest record under lock). */
   append(kind: string, build: (last: ExtensionRecord | undefined) => unknown): Promise<void>
   append(kind: string, data: unknown): Promise<void>
   /** Oldest first. With `limit`, the newest that many. */
   list(kind: string, options?: { since?: string; limit?: number }): Promise<ExtensionRecord[]>
-  /**
-   * Read every record of a kind while nothing else writes to it. When `fn`
-   * returns a list, it replaces the records. `fn` runs under a lock: no
-   * network or model calls in it, and no other records call for this kind.
-   */
+  /** Read-modify-write all records of `kind` under lock (no network/model calls inside `fn`). */
   update(kind: string, fn: (records: ExtensionRecord[]) => ExtensionRecord[] | void | Promise<ExtensionRecord[] | void>): Promise<void>
   /** A text that differs whenever the records of this kind changed. Cheap: it reads none of them. */
   stamp(kind: string): Promise<string>
@@ -63,11 +52,7 @@ export interface MemoryPair { a: string; b: string; score: number }
 /** Memories given together: one recorded injection. */
 export interface CoInjection { injectionId: string; timestamp: string; ids: string[]; session?: string }
 
-/**
- * Reading memories. Nothing here counts as use: no recency, no frequency. What
- * is returned is a copy, within the scopes of the call or command the
- * extension works for, less what other extensions withhold.
- */
+/** Read-only memory access (untracked copies within permitted scopes). */
 export interface ExtensionMemoryReads {
   recall(query: string, options?: { limit?: number; scope?: string; domain?: string }): Promise<Engram[]>
   /** Every memory of exactly this scope (of every permitted scope when none is named). */
@@ -116,11 +101,7 @@ export type SavedMemory = Pick<Engram, 'id'> & Partial<Engram>
 
 /** Memory access for jobs and operations. Needs the permission `write-memories`. */
 export interface ExtensionMemory extends ExtensionMemoryReads {
-  /**
-   * Save a memory under the same checks as any other save. It is a draft
-   * until the owner releases it, and it carries the extension's name. An exact
-   * copy of a memory already there saves nothing and returns that one.
-   */
+  /** Save a draft memory attributed to the extension (exact duplicates return the existing one). */
   learn(statement: string, context?: ExtensionLearnContext): Promise<SavedMemory>
   update(id: string, change: ExtensionMemoryUpdate): Promise<SavedMemory>
   /** Put a contradiction between two of the owner's own memories on their review list. It resolves nothing. */
@@ -145,10 +126,7 @@ export interface HookContext {
   remoteOnly: boolean
   /** The session this belongs to, when the caller named one. */
   session?: string
-  /**
-   * What extensions listed before this one did in the same call: the data each
-   * returned, and how it narrowed a search. A copy.
-   */
+  /** Copy of data and query narrowing produced by earlier extensions in this call. */
   prior: Readonly<Record<string, PriorWork>>
   records: ExtensionRecords
   /** Reading memories. Needs the permission `memory-text`. */
@@ -180,10 +158,7 @@ export interface MigrateContext extends SetupContext {
 /** What a job or an operation receives: a hook's context with write access, and without a hooked operation. */
 export interface JobContext extends Omit<HookContext, 'operation' | 'memory' | 'prior'> {
   memory: ExtensionMemory
-  /**
-   * Ask the model the host supplies. Needs the permission `model-calls`.
-   * Throws when the host supplies none, or the day's budget is used up.
-   */
+  /** Call the host-supplied LLM (requires `model-calls` permission and remaining daily budget). */
   llm(prompt: string): Promise<string>
 }
 
@@ -258,11 +233,7 @@ export interface BeforeServeResult {
   scopes?: string[]
   /** May only lower the limit. */
   limit?: number
-  /**
-   * Ids of memories to serve as well, at most 10 per call. Each one is served
-   * only if it could be loaded automatically for this caller: not forgotten,
-   * waiting for review, replaced, out of date or outside the caller's scopes.
-   */
+  /** Extra memory IDs to include (max 10; only served if otherwise eligible for this caller). */
   include?: string[]
   /** A short block of text for the model, at most 1,000 characters. */
   context?: string
@@ -286,11 +257,7 @@ export interface RankItem {
 }
 
 export interface RankResult {
-  /**
-   * Nudges by engram id, as a share of the pool's score range: `0.25` lifts an
-   * item by a quarter of the distance between the weakest and the strongest
-   * match. Core clamps each to the extension's `rank_cap`.
-   */
+  /** Score nudges by engram ID as a fraction of the pool's score range, clamped to `rank_cap`. */
   adjustments?: Record<string, number>
   data?: unknown
 }
@@ -384,22 +351,12 @@ export interface PlurExtension {
   version: string
   /** Runs once, when core loads the extension. It may not call back into the `Plur` instance. */
   setup?(ctx: SetupContext): MaybePromise<void>
-  /**
-   * Bring this extension's records from the version that last ran here to this
-   * one. Runs before `setup`, once per version change, with a 30 second limit.
-   * A crash part way means it runs again from the same `fromVersion`.
-   */
+  /** Runs before `setup` on version change (30s limit) to migrate extension records. */
   migrate?(fromVersion: string, ctx: MigrateContext): MaybePromise<void>
-  /**
-   * The extension cannot work without its records. In a folder that keeps
-   * nothing on this machine it is not loaded.
-   */
+  /** Skip loading in remote-only folders where local records are unavailable. */
   needsLocalRecords?: boolean
   hooks?: ExtensionHooks
-  /**
-   * How a failing `beforeServe` is treated. `shape` (the default): the hook is
-   * skipped and the original query runs. `policy`: the call is refused.
-   */
+  /** Failure mode for `beforeServe`: `shape` (default, skip on error) or `policy` (call is refused). */
   beforeServeMode?: 'shape' | 'policy'
   jobs?: ExtensionJob[]
   operations?: Record<string, ExtensionOperationDefinition>
@@ -491,9 +448,5 @@ export interface ExtensionActivity {
   failed: number
 }
 
-/**
- * `result.extensions`: the data each extension returned, under its name, and
- * the report under `report`. The whole key is absent when no extension
- * returned or did anything.
- */
+/** Extension hook return data (keyed by extension name) plus `report`; absent when unused. */
 export type ExtensionsResult = { report: ExtensionReport } & { [extension: string]: unknown }

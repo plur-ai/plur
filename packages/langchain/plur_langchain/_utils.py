@@ -67,8 +67,4 @@ def save_inferred(bridge: Plur, text: str, *, source: str, rationale: str, scope
                 claim_class="inferred",
             )
         except Exception as exc:
-            # A plur-ai without claim_class: surface it rather than dropping every
-            # auto-learn, and do not retry without the injection check.
-            if isinstance(exc, TypeError) and "claim_class" in str(exc):
-                raise
             logger.warning("PLUR did not save a captured learning: %s", exc)

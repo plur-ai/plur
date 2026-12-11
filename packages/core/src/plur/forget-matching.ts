@@ -17,20 +17,21 @@ import { withLock } from '../file-lock.js'
 import type { RecallOptions } from '../types.js'
 import { OWN_READ } from './serve-pass.js'
 import { cachedFile } from './serving.js'
+import { PlurError } from '../errors.js'
 
 /** The most memories a forget by content may touch without the owner's confirmation. */
 export const MAX_WITHOUT_OWNER = 10
 
 /** A forget by content that only the owner may confirm. Nothing was changed. */
-export class ForgetNeedsOwnerError extends Error {
-  readonly code = 'owner-needed'
+export class ForgetNeedsOwnerError extends PlurError {
+  override readonly code = 'owner-needed' as const
   constructor(
     /** Why, as it reads after "because". */
     readonly because: string,
     /** What the forget would do, in plain words. */
     readonly effect: string,
   ) {
-    super(`Only the owner can confirm this, because ${because}. ${effect} Nothing was changed. The owner runs this in a terminal: plur forget --matching <value>`)
+    super('owner-needed', `Only the owner can confirm this, because ${because}. ${effect} Nothing was changed. The owner runs this in a terminal: plur forget --matching <value>`)
     this.name = 'ForgetNeedsOwnerError'
   }
 }
@@ -76,26 +77,18 @@ export type SuppressionInfo = Omit<Suppression, 'marks' | 'unseen'>
 
 export interface ForgetMatchingMethods {
   /**
-   * Find every memory that carries `value`. Without `ids` this is a dry run
-   * and changes nothing. With `ids` it retires those of the matches (none, for
-   * an empty list) and refuses the value from then on, wherever it appears in
-   * a save. Only a fingerprint of it is kept. Without `ownerConfirmed`, a value
-   * that is not specific (`isSpecificValue`) or that would touch more than
-   * {@link MAX_WITHOUT_OWNER} memories of the store, seen by the asker or not,
-   * is refused, and memories the asker may not see are left alone.
+   * Find memories carrying `value`. Dry-run without `ids`; with `ids`, retires only confirmed matches
+   * and stores a fingerprint of `value` (never the value itself) to refuse future saves.
    */
   forgetMatching(value: string, options?: OwnerConfirmedOption & { ids?: readonly string[] }): Promise<ForgetMatchingResult>
 
-  /** What was forgotten by content, newest last, lifted ones included. */
+  /** Content suppressions, oldest first (including lifted ones). */
   suppressions(): SuppressionInfo[]
 
-  /** Allow a value forgotten by content to be saved again. What was retired stays retired. Offered at a terminal only. */
+  /** Allow a suppressed value to be saved again; already-retired memories stay retired. */
   liftSuppression(id: string): SuppressionInfo
 
-  /** Null when nothing is suppressed. Throws when the list cannot be read. */
   /** @internal */ _suppressionMatcher(): SuppressionMatcher | null
-
-  /** The read side: true for a row that carries something suppressed. Undefined when nothing is. Throws when the list cannot be read: a read that ignored it would give back what was forgotten. */
   /** @internal */ _suppressedRow(): ((e: object) => boolean) | undefined
 }
 
@@ -115,7 +108,7 @@ export const forgetMatchingMethods: ForgetMatchingMethods & ThisType<Plur> = {
     const everything = [...await this._loadAllEngrams(), ...(await this._basePrimaryStore.loadCached()).filter(isRemoteOnlyQueued)].filter(e => e.status !== 'retired')
     const rows = everything.filter(e => (e as { _pack?: unknown })._pack === undefined && !isRemoteOnlyQueued(e) && readable(e))
     const close = new Set<string>()
-    if (!(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
+    if (!this._embeddingsDisabled && !(await activeEmbedderIsRemote()) && await semanticModelState() !== 'missing') {
       for (const hit of await this.similaritySearch(value, { limit: 20, include_replaced: true, [OWN_READ]: true } as RecallOptions)) if (hit.score >= NEAR_MEANING) close.add(hit.engram.id)
     }
     const found: Array<{ row: Engram; match: 'exact' | 'near' }> = []

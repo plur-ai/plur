@@ -1,8 +1,12 @@
+/**
+ * .plur capsule v1: binary envelope schema for engram packs.
+ * Layout: MAGIC | FormatVersion | Flags | HeaderLen | Header(JSON) | Payload(tar.gz) | Sig?
+ *
+ * @deprecated Removed in 0.26.
+ */
 import { z } from 'zod'
 
-// .plur capsule v1: binary envelope for engram packs.
-// Layout: MAGIC | FormatVersion | Flags | HeaderLen | Header(JSON) | Payload(tar.gz) | Sig?
-
+/** @deprecated Removed in 0.26. */
 export const CAPSULE_MAGIC = Buffer.from([0x50, 0x4c, 0x55, 0x52])
 export const CAPSULE_MAGIC_HEX = '50 4c 55 52'
 

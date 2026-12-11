@@ -67,10 +67,10 @@ it.each([404, 422])('keeps a recent HTTP %i hold when only the credential change
 
 it.each([
   { status: undefined, message: 'Remote store append failed: 403 denied', held: 0 },
-  { status: undefined, message: 'Remote store append failed: 422 invalid', held: 1 },
+  { status: undefined, message: 'Remote store append failed: 422 invalid', held: 0 },
   { status: 422, message: 'Remote store append failed: 401 denied', held: 1 },
   { status: 401, message: 'Remote store append failed: 422 invalid', held: 0 },
-])('uses explicit refusal status before legacy text: $status / $message', async ({ status, message, held }) => {
+])('uses explicit refusal status and ignores legacy text: $status / $message', async ({ status, message, held }) => {
   await queue()
   plur.close()
   const stored = storeRows(root)

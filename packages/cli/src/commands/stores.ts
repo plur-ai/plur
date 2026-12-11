@@ -4,18 +4,21 @@ import { plurRoot } from '../lib/folder-gate.js'
 import { requirePinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { readStdin } from '../lib/stdin.js'
+import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+
+export const FLAG_SPEC = {
+  url: { flag: '--url', kind: 'string' },
+  scope: { flag: '--scope', kind: 'string' },
+  token: { flag: '--token', kind: 'string', allowDashValue: true },
+  tokenEnv: { flag: '--token-env', kind: 'string' },
+  readonly: { flag: '--readonly', kind: 'boolean' },
+  overwriteScope: { flag: '--overwrite-scope', kind: 'boolean' },
+  shared: { flag: '--shared', kind: 'boolean' },
+  register: { flag: '--register', kind: 'boolean' },
+} as const satisfies FlagSpec
 
 const REMOTE_USAGE =
   'Usage: plur stores add --url <url> --scope <scope> (--token <token> | --token-env <VAR> | --token -) [--overwrite-scope]'
-
-/** Value following `name` in args, or undefined. A flag present with no value
- *  (or followed by another flag) yields '' so the caller can refuse it. */
-function flagValue(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name)
-  if (i === -1) return undefined
-  const v = args[i + 1]
-  return v === undefined || (v.startsWith('--') && v !== '-') ? '' : v
-}
 
 /**
  * `plur stores add --url <u> --scope <s> --token <t>|--token-env <VAR>|--token -`
@@ -24,11 +27,12 @@ function flagValue(args: string[], name: string): string | undefined {
  * rejected or the scope is not one it is authorised for. The token is never
  * printed: not in text output, not in --json, not in an error.
  */
-async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, flags: GlobalFlags): Promise<void> {
-  const url = flagValue(args, '--url')
-  const scope = flagValue(args, '--scope')
-  const tokenArg = flagValue(args, '--token')
-  const tokenEnv = flagValue(args, '--token-env')
+async function addRemote(
+  v: ReturnType<typeof parseFlags<typeof FLAG_SPEC>>['values'],
+  plur: ReturnType<typeof createPlur>,
+  flags: GlobalFlags,
+): Promise<void> {
+  const { url, scope, token: tokenArg, tokenEnv, readonly, overwriteScope } = v
   if (!url || !scope) exit(1, REMOTE_USAGE)
   if (tokenArg !== undefined && tokenEnv !== undefined) exit(1, 'Pass one of --token or --token-env, not both.\n' + REMOTE_USAGE)
 
@@ -46,7 +50,6 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
     exit(1, REMOTE_USAGE)
   }
 
-  const readonly = args.includes('--readonly')
   let result: Awaited<ReturnType<typeof plur.addRemoteStore>>
   try {
     result = await plur.addRemoteStore({
@@ -54,7 +57,7 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
       // Only the variable's name goes into config.yaml.
       ...(tokenEnv ? { tokenEnv } : {}),
       ...(readonly ? { readonly } : {}),
-      ...(args.includes('--overwrite-scope') ? { overwriteScope: true } : {}),
+      ...(overwriteScope ? { overwriteScope: true } : {}),
     })
   } catch (err) {
     // AddRemoteStoreError messages are already token-free; anything else (an
@@ -103,7 +106,9 @@ async function addRemote(args: string[], plur: ReturnType<typeof createPlur>, fl
 
 export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const plur = createPlur(flags)
-  const subcommand = args[0]
+  const parsed = parseFlags(args, FLAG_SPEC)
+  const v = parsed.values
+  const subcommand = parsed.positionals[0]
 
   // Finding 4 (0.24 audit): a store's pinned engrams load into every session,
   // so under pinning.agents request/deny registering one is an owner action.
@@ -116,19 +121,21 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     await requirePinPolicyConfirmation(plur, 'Register a store (its pinned engrams load into every session)')
   }
 
-  if (subcommand === 'add' && (args.includes('--url') || args.includes('--token') || args.includes('--token-env'))) {
-    await addRemote(args, plur, flags)
+  const isRemote = v.url !== undefined || v.token !== undefined || v.tokenEnv !== undefined
+    || parsed.errorFlag === '--url' || parsed.errorFlag === '--token' || parsed.errorFlag === '--token-env'
+  if (subcommand === 'add' && isRemote) {
+    if (parsed.error) exit(1, REMOTE_USAGE)
+    await addRemote(v, plur, flags)
     return
   }
 
   if (subcommand === 'add') {
-    const path = args[1]
-    const scope = args[2]
+    const path = parsed.positionals[1]
+    const scope = parsed.positionals[2]
     if (!path || !scope) {
       exit(1, 'Usage: plur stores add <path> <scope> [--shared] [--readonly]\n' + REMOTE_USAGE)
     }
-    const shared = args.includes('--shared')
-    const readonly = args.includes('--readonly')
+    const { shared, readonly } = v
     let result: ReturnType<typeof plur.addStore>
     try {
       result = plur.addStore(path, scope, { shared, readonly })
@@ -171,7 +178,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   }
 
   if (subcommand === 'discover') {
-    const register = args.includes('--register')
+    const register = v.register
     // Each new scope is a new store: the same owner rule as `stores add`
     // (0.24 review round 2).
     if (register && plur.defaultActor === 'owner') {

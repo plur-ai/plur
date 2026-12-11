@@ -28,12 +28,21 @@ import {
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
-import { resolveLlmOrExit, missingLlmMessage, takeLlmFlag, UNSPECIFIED_MODEL, type LlmBridgeOptions } from '../lib/llm-bridge.js'
+import { resolveLlmOrExit, missingLlmMessage, UNSPECIFIED_MODEL, type LlmBridgeOptions } from '../lib/llm-bridge.js'
+import { deriveFlags, LLM_FLAG_SPEC, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { requirePinPolicyConfirmation, confirmUndoPins } from '../lib/pin-confirm.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
-export const FLAGS = ['--budget', '--out', '--llm-cmd', '--llm-base-url', '--llm-api-key', '--llm-api-key-env', '--model', '--limit', '--yes', '--scope']
-export const FLAGS_WITH_VALUES = ['--budget', '--out', '--llm-cmd', '--llm-base-url', '--llm-api-key', '--llm-api-key-env', '--model', '--limit', '--scope']
+export const FLAG_SPEC = {
+  budget: { flag: '--budget', kind: 'string' },
+  out: { flag: '--out', kind: 'string' },
+  ...LLM_FLAG_SPEC,
+  limit: { flag: '--limit', kind: 'string' },
+  yes: { flag: '--yes', kind: 'boolean' },
+  scope: { flag: '--scope', kind: 'string' },
+} as const satisfies FlagSpec
+
+export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
 
 const USAGE = [
   'Usage: plur pin [--budget N]',
@@ -48,27 +57,29 @@ const USAGE = [
 interface Parsed { positional: string[]; budget?: number; out?: string; llm: LlmBridgeOptions; limit?: number; yes: boolean; scope?: string }
 
 function parse(args: string[]): Parsed {
-  const p: Parsed = { positional: [], llm: {}, yes: false }
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]
-    const value = () => {
-      if (i + 1 >= args.length) exit(1, `${a} requires a value\n${USAGE}`)
-      return args[++i]
-    }
-    if (a === '--budget') {
-      const n = Number(value())
-      if (!Number.isInteger(n) || n <= 0) exit(1, '--budget must be a positive whole number of tokens')
-      p.budget = n
-    } else if (a === '--out') p.out = value()
-    else if (a === '--limit') {
-      const n = Number(value())
-      if (!Number.isInteger(n) || n < 1) exit(1, '--limit must be a whole number of at least 1')
-      p.limit = n
-    } else if (a === '--scope') p.scope = value()
-    else if (a === '--yes') p.yes = true
-    else if (!takeLlmFlag(a, value, p.llm)) p.positional.push(a)
+  const parsed = parseFlags(args, FLAG_SPEC)
+  if (parsed.error) exit(1, `${parsed.errorFlag} requires a value\n${USAGE}`)
+  const v = parsed.values
+  let budget: number | undefined
+  if (v.budget !== undefined) {
+    const n = Number(v.budget)
+    if (!Number.isInteger(n) || n <= 0) exit(1, '--budget must be a positive whole number of tokens')
+    budget = n
   }
-  return p
+  let limit: number | undefined
+  if (v.limit !== undefined) {
+    const n = Number(v.limit)
+    if (!Number.isInteger(n) || n < 1) exit(1, '--limit must be a whole number of at least 1')
+    limit = n
+  }
+  const llm: LlmBridgeOptions = {
+    ...(v.llmCmd !== undefined ? { llmCmd: v.llmCmd } : {}),
+    ...(v.llmBaseUrl !== undefined ? { baseUrl: v.llmBaseUrl } : {}),
+    ...(v.llmApiKey !== undefined ? { apiKey: v.llmApiKey } : {}),
+    ...(v.llmApiKeyEnv !== undefined ? { apiKeyEnv: v.llmApiKeyEnv } : {}),
+    ...(v.model !== undefined ? { model: v.model } : {}),
+  }
+  return { positional: parsed.positionals, budget, out: v.out, llm, limit, yes: v.yes, scope: v.scope }
 }
 
 const short = (s: string, n = 70) => s.length > n ? `${s.slice(0, n - 1)}…` : s

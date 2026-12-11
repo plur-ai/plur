@@ -1,20 +1,19 @@
 # `lean:` names theorems RELATED to a promise. It is not a claim that the theorem proves the
 # promise sentence: the models transcribe the code, and the audit of 2026-12-06 found each
 # theorem cited by a promise weaker than its sentence. A theorem about code that no longer
-# exists is removed (fixed_never_writes_locked, for LRN-6 and LRN-9, on 2026-12-06).
+# exists is removed (fixed_never_writes_locked, for LRN-6 and LRN-9, on 2026-12-06;
+# hybrid_label_truthful and expanded_capped, for REC-3 and REC-5, on 2026-12-10).
 promises:
   REC-1:
     lean: []
   REC-2:
     lean: []
   REC-3:
-    lean:
-      - PlurSpec/R2Retrieval.lean:hybrid_label_truthful
+    lean: []
   REC-4:
     lean: []
   REC-5:
-    lean:
-      - PlurSpec/R2Retrieval.lean:expanded_capped
+    lean: []
   REC-6:
     lean: []
   REC-7:

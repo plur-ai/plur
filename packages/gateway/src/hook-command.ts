@@ -37,8 +37,7 @@ export function isPlurHookSpec(spec: { command?: string; args?: unknown }): bool
   const command = typeof spec.command === 'string' ? spec.command : ''
   const args = Array.isArray(spec.args) ? spec.args.filter((a): a is string => typeof a === 'string') : []
   if (args.length === 0) return isPlurHookCommand(command)
-  const norm = (p: string) => p.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
-  const cmd = norm(command)
+  const cmd = normEntry(command)
   if (/(^|\/)cmd(\.exe)?$/.test(cmd)) return isPlurHookCommand(args.filter((a) => a.toLowerCase() !== '/c').join(' '))
   if (!/(^|\/)node(\.exe)?$/.test(cmd)) return false
   if (!/^hook-[a-z0-9][a-z0-9-]*$/.test(args[1] ?? '')) return false
@@ -50,9 +49,14 @@ export function isPlurHookSpec(spec: { command?: string; args?: unknown }): bool
   return recordedCliEntries().some((e) => normEntry(e) === target)
 }
 
+/** Slash-normalised, lowercased path/command string for cross-platform matching. */
+function normPath(p: string): string {
+  return p.replace(/\\/g, '/').toLowerCase()
+}
+
 /** Windows paths compare without regard to slash style, quotes or case. */
 function normEntry(p: string): string {
-  return p.replace(/\\/g, '/').replace(/"/g, '').toLowerCase()
+  return normPath(p).replace(/"/g, '')
 }
 
 /** The entries a parsed meta file records: `entrypoints`, else the legacy single `entrypoint`. */
@@ -136,7 +140,7 @@ function homeShimPaths(): string[] {
   const homes = [homedir()]
   try { homes.push(realpathSync(homedir())) } catch { /* no such home: the spelled one only */ }
   return homes
-    .map((h) => `${h.replace(/\\/g, '/').toLowerCase().replace(/\/+$/, '')}/.plur/bin/`)
+    .map((h) => `${normPath(h).replace(/\/+$/, '')}/.plur/bin/`)
     .filter((bin) => !/[\r\n]/.test(bin))
     .flatMap((bin) => [`${bin}plur-hook.cmd`, `${bin}plur-hook`])
 }
@@ -205,7 +209,7 @@ export function isPlurHookCommand(command: string): boolean {
  * pattern must stay linear on its own, since the cap may be raised.
  */
 export function matchesPlurHookLauncher(command: string): boolean {
-  const normalised = command.trim().replace(/\\/g, '/').toLowerCase()
+  const normalised = normPath(command.trim())
   if (SHIM_FORM.test(normalised) || NPX_FORM.test(normalised)) return true
   return runsHomeShim(normalised)
 }
@@ -240,7 +244,7 @@ export function isThisMachinesPlurHookSpec(spec: { command?: string; args?: unkn
   const args = Array.isArray(spec.args) ? spec.args.filter((a): a is string => typeof a === 'string') : []
   if (args.length > 0) {
     // node + a recorded CLI entry (machine-bound via ~/.plur/bin); cmd.exe /c npx is not.
-    return /(^|\/)node(\.exe)?$/.test(command.replace(/\\/g, '/').replace(/"/g, '').toLowerCase())
+    return /(^|\/)node(\.exe)?$/.test(normEntry(command))
   }
-  return runsHomeShim(command.trim().replace(/\\/g, '/').toLowerCase())
+  return runsHomeShim(normPath(command.trim()))
 }
