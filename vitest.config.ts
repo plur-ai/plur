@@ -35,6 +35,7 @@ export default defineConfig({
       'packages/langchain-js',
       'packages/ui',
       'packages/gateway',
+      'packages/migrate',
       {
         test: {
           // Release tooling: the plugin core-range check, the plugin manifests
