@@ -18,6 +18,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OLD="${1:-0.24.1}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/plur-install-XXXXXX")"
+# The real path. On macOS the temp folder is reached through a link (/var -> /private/var).
+# PLUR sees a folder by its real path, so a folder rule written here with the linked path
+# (memory_on below) matched nothing there: the hook took the home for an undecided folder,
+# loaded no memory and showed no notice.
+WORK="$(cd "$WORK" && pwd -P)"
 REGISTRY_PID=""
 trap '[ -n "$REGISTRY_PID" ] && kill "$REGISTRY_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
