@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -440,7 +440,7 @@
-     if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {
-       const ws = await workspace.workspace()
-       const decision = ws === null ? workspaceUnknownAnswer() : folderGate.check(ws)
--      if (decision.plur !== 'on') return { content: [{ type: 'text', text: JSON.stringify(decision, null, 2) }] }
-+      if (decision.plur === 'off') return { content: [{ type: 'text', text: JSON.stringify(decision, null, 2) }] }
-       admittedWs = ws
-       // The instance follows the admitted workspace's folder decision
-       // (remote-only): bound on every call, in this serialized step.
+@@ -181,7 +181,7 @@
+       if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {
+         const ws = await workspace.workspace()
+         const decision = ws === null ? workspaceUnknownAnswer() : folderGate.check(ws)
+-        if (decision.plur !== 'on') return { content: [{ type: 'text', text: JSON.stringify(decision, null, 2) }] }
++        if (decision.plur === 'off') return { content: [{ type: 'text', text: JSON.stringify(decision, null, 2) }] }
+         admittedWs = ws
+         binder.bindForWorkspace(ws!)
+       } else {

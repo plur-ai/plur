@@ -344,11 +344,6 @@ items:
     what: "Keyword search that also reports what the team servers answered."
     adapter: yes
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.recallAsync:
-    kind: read
-    what: "Search filtered by a model the caller supplies; the model is sent the query and candidate memories."
-    adapter: todo
-    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
   plur.recallSemantic:
     kind: read
     what: "Meaning search with the local embedding model."
@@ -372,16 +367,6 @@ items:
     kind: read
     what: "Embedding-only search that returns similarity scores."
     adapter: yes
-    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.recallExpanded:
-    kind: read
-    what: "Search with the query first expanded by a model the caller supplies."
-    adapter: todo
-    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.recallAutoSearch:
-    kind: read
-    what: "Search that picks a strategy by itself and reports which."
-    adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
   plur.getById:
     kind: read
@@ -633,6 +618,12 @@ items:
   # ---- The Plur class (packages/core/src): public methods and getters: other ----
   plur.close: {kind: other, what: "Detach from a shared store this instance does not own."}
   plur.storageRoot: {kind: other, what: "Getter: the store folder."}
+  plur.paths: {kind: other, what: "Getter: resolved storage paths for this instance."}
+  plur.config: {kind: other, what: "Getter: loaded configuration for this instance."}
+  plur.configStamp: {kind: other, what: "Getter: change stamp of the loaded config file."}
+  plur.indexedStorage: {kind: other, what: "Getter: indexed storage handle if active."}
+  plur.pgliteAdapter: {kind: other, what: "Getter: PGLite storage adapter if active."}
+  plur.folderBinding: {kind: other, what: "Getter: immutable folder binding for a scoped view, or null on a root instance."}
   plur.defaultActor: {kind: other, what: "Getter: who this instance writes for by default."}
   plur.remedyHost: {kind: other, what: "Getter: where the user acts on next steps (terminal or desktop app)."}
   plur.recordRecall: {kind: other, what: "Note what a search returned to a session, for the session manifest."}
@@ -653,7 +644,6 @@ items:
   plur.readIdFor: {kind: other, what: "The id to use to read back a memory a save returned."}
   plur.rerankerSelfEval: {kind: other, what: "Test the reranking model on probes built from this store (local model)."}
   plur.rerankerEvalStatus: {kind: other, what: "The cached verdict of the reranker self-test."}
-  plur.checkRerankerFit: {kind: other, what: "Probe whether the reranking model separates this store's memories."}
   plur.embedderStatus: {kind: other, what: "Whether the embedding model is available."}
   plur.resetEmbedder: {kind: other, what: "Forget a cached embedding model failure."}
   plur.rerankerStatus: {kind: other, what: "Reranking model counters and last failure."}
@@ -703,6 +693,8 @@ items:
   plur.bindFolder: {kind: other, what: "Bind this instance to a folder's decision."}
   plur.bindFolderPolicy: {kind: other, what: "Bind this instance to an already resolved folder decision."}
   plur.bindFolderUnresolved: {kind: other, what: "Bind to a folder whose decision could not be read: nothing is read or written."}
+  plur.forFolder: {kind: other, what: "Return a scoped view bound to a folder's resolved policy without mutating the root instance."}
+  plur.forFolderPolicy: {kind: other, what: "Return a scoped view bound to an already resolved folder policy without mutating the root instance."}
   plur.remoteOnlyFolder: {kind: other, what: "The remote-only folder this instance is bound to."}
   plur.listFolders: {kind: other, what: "The folder map entries."}
   plur.setFolder: {kind: other, what: "Record a decision for a folder."}
@@ -936,13 +928,6 @@ items:
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
 
   # ---- MCP tools (packages/mcp/src/tools.ts), every profile: egress ----
-  mcp.plur_packs_discover:
-    kind: egress
-    what: "Browse the pack registry."
-    promises:
-      PRV-1: "out-of-scope: downloads a pack list; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
   mcp.plur_sync:
     kind: egress
     what: "Git sync of the store folder and sending of queued team saves."
@@ -1309,8 +1294,6 @@ items:
   cli.hook-session-mark: {kind: other, what: "Tool hook: notes that the session was started."}
   cli.hook-session-remind: {kind: other, what: "Session hook: tells the agent to start a session."}
   cli.hook-session-resume: {kind: other, what: "Resume hook: clears the ask-once record."}
-  cli.hook-correction-detect: {kind: other, what: "Prompt hook: reminds the agent to save a correction."}
-  cli.hook-revert-detect: {kind: other, what: "Tool hook: reminds the agent to reflect after a revert."}
   cli.hook-cursor-guard: {kind: other, what: "Cursor tool hook: blocks tools until the session was started."}
   cli.hook-cursor-post-tool: {kind: other, what: "Cursor tool hook: marks the session started, reminds about saving."}
   cli.hook-codex-guard: {kind: other, what: "Codex tool hook: blocks tools until the session was started."}
@@ -1384,35 +1367,35 @@ items:
       PRV-1: "out-of-scope: sends a keyed hash of the question; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: "covered-by: evals/team/test_promise_TEAM5_offline_no_network_calls.test.ts"
-  "egress.mcp/src/desktop.ts#prepareDesktop:fetch":
+  "egress.core/src/device-sign-in.ts#fetchMe:fetch":
     kind: egress
-    what: "Claude Desktop extension: asks the company server who the key is."
+    what: "Sign-in & Claude Desktop extension: asks the company server who the token or key is."
     promises:
       PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/doctor.ts#mcpHandshake:spawn(?)":
+  "egress.cli/src/commands/doctor/probes.ts#mcpHandshake:spawn(?)":
     kind: egress
     what: "plur doctor: starts the MCP server as a child to test the handshake."
     promises:
       PRV-1: "out-of-scope: a local child process; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/doctor.ts#checkEmbedder:spawn(?)":
+  "egress.cli/src/commands/doctor/probes.ts#checkEmbedder:spawn(?)":
     kind: egress
     what: "plur doctor: loads the embedding model in a child process (a first load downloads it)."
     promises:
       PRV-1: "out-of-scope: downloads model files; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/hook-inject.ts#startEmbeddingWarmup:spawn(?)":
+  "egress.cli/src/lib/embedding-warmup.ts#startEmbeddingWarmup:spawn(?)":
     kind: egress
     what: "Prompt hook: starts a background process that loads the embedding model (a first load downloads it)."
     promises:
       PRV-1: "out-of-scope: downloads model files; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/init.ts#runCodex:execFileSync(?)":
+  "egress.cli/src/commands/init/harnesses.ts#runCodex:execFileSync(?)":
     kind: egress
     what: "plur init: runs the codex command to register the MCP server."
     promises:
@@ -1437,14 +1420,7 @@ items:
     kind: egress
     what: "plur ui: the viewer listens on a port and serves memories to whoever can reach it."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  "egress.cli/src/enterprise/sign-in-shared.ts#fetchMe:fetch":
-    kind: egress
-    what: "Sign-in: asks the server who the token is."
-    promises:
-      PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
-      OFF-1: not-covered
-      TEAM-5: not-covered
-  "egress.cli/src/lib/auto-rate.ts#spawnWorker:spawn(?)":
+  "egress.cli/src/lib/auto-rate-queue.ts#spawnWorker:spawn(?)":
     kind: egress
     what: "End-of-turn hook: starts the background rating worker."
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
@@ -1521,14 +1497,14 @@ items:
       PRV-1: "out-of-scope: a download; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.mcp/src/index.ts#runInit:spawn(?)":
+  "egress.mcp/src/index.ts#runCli:spawn(?)":
     kind: egress
-    what: "plur-mcp init: runs plur init, which can install the embedding library and upload local memories."
+    what: "plur-mcp init/doctor: runs plur CLI subcommands, which can install the embedding library and upload local memories."
     promises:
       PRV-1: not-covered
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/doctor.ts#askExtensions:spawnSync(?)":
+  "egress.cli/src/commands/doctor/checks-store.ts#askExtensions:spawnSync(?)":
     kind: egress
     what: "plur doctor: runs plur extensions doctor in a process of its own; the extensions run there."
     promises:
@@ -1567,7 +1543,7 @@ items:
   # ---- Egress sites: network and process primitives in package source: other ----
   "egress.core/src/owner-only.ts#defaultOwnerOnlyExec:execFileSync(?)": {kind: other, what: "Windows only: runs icacls and whoami to restrict a file to its owner."}
   "egress.core/src/sync.ts#hasGitCli:execFileSync(git)": {kind: other, what: "Runs git --version to see whether git is installed."}
-  "egress.mcp/src/folder-gate.ts#ancestorHosts:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
+  "egress.mcp/src/folder-gate.ts#readPsProcess:execFileSync(ps)": {kind: other, what: "Runs ps to find which editor started the server."}
   "egress.cli/src/commands/ui-server.ts#(module):import(net)": {kind: other, what: "Imports isIPv6 only, to format an address."}
   "egress.cli/src/index.ts#(module):import(?)": {kind: other, what: "Loads the module of the command being run, from the fixed COMMANDS table."}
   "egress.cli/src/lib/hook-command.ts#resolveShortPath:spawnSync(?)": {kind: other, what: "Windows only: resolves a short path with a local command."}

@@ -1,9 +1,8 @@
 diff --git a/packages/core/src/scope-util.ts b/packages/core/src/scope-util.ts
-index 7dccc118..f0cea87f 100644
 --- a/packages/core/src/scope-util.ts
 +++ b/packages/core/src/scope-util.ts
-@@ -69,8 +69,7 @@ export function isPersonalScope(scope: string): boolean {
-  */
+@@ -22,8 +22,7 @@
+ /** Segment-aware membership (`project:app` matches `project:app:sub` and `project:app/x`, not `project:application`). Kept in lockstep with SQL filters. */
  export function isScopeWithin(scope: string, queryScope: string): boolean {
    return scope === queryScope
 -    || scope.startsWith(queryScope + ':')
@@ -11,4 +10,4 @@ index 7dccc118..f0cea87f 100644
 +    || scope.startsWith(queryScope)
  }
  
- /**
+ /** Read-side visibility filter (in-memory twin of SQL arms): matches `scopeFilter`, personal scopes, or mounted `grants`; never fold into authorization. */

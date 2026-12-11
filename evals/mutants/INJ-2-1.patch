@@ -1,12 +1,13 @@
-diff --git a/packages/core/src/plur/injection.ts b/packages/core/src/plur/injection.ts
---- a/packages/core/src/plur/injection.ts
-+++ b/packages/core/src/plur/injection.ts
-@@ -990,7 +990,7 @@
-     }
-     // Session context widens the search, not the intent: the INJ-1
-     // asked-word check reads the user's own task.
--    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes(), maxTokens: budget }
-+    const ctx = { prompt: task, ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}), scope: options?.scope, grantedScopes: this._grantedScopes() } // MUTANT: the budget is not passed on, so the default applies
-     const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
-     const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)
-     if (pool.candidates.length === 0) return packUnified(ctx, pool, [], config)
+diff --git a/packages/core/src/injection/pool.ts b/packages/core/src/injection/pool.ts
+--- a/packages/core/src/injection/pool.ts
++++ b/packages/core/src/injection/pool.ts
+@@ -259,8 +259,7 @@
+     prompt: task,
+     ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}),
+     scope: options?.scope,
+-    grantedScopes: plur._grantedScopes(),
+-    maxTokens: budget,
++    grantedScopes: plur._grantedScopes(), // MUTANT: the budget is not passed on, so the default applies
+   }
+   const pool: UnifiedPool = buildUnifiedPool(ctx, engrams, packs, config)
+   const limit = Math.max(0, config.recall_limit ?? UNIFIED_RECALL_LIMIT)

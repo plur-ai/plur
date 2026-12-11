@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/hybrid-search.ts b/packages/core/src/hybrid-search.ts
 --- a/packages/core/src/hybrid-search.ts
 +++ b/packages/core/src/hybrid-search.ts
-@@ -254,10 +254,6 @@
+@@ -239,10 +239,6 @@
      now?: Date
    },
  ): Promise<HybridSearchResult> {
@@ -12,12 +12,12 @@ diff --git a/packages/core/src/hybrid-search.ts b/packages/core/src/hybrid-searc
    const exhaustive = isAggregationQuery(query)
    const effectiveLimit = exhaustive ? Math.max(limit, 50) : limit
    const bm25Limit = Math.min(engrams.length, exhaustive ? effectiveLimit * 5 : effectiveLimit * 3)
-@@ -303,7 +299,7 @@
-   // counted in full, the scale the miss-signal threshold is set on), captured
-   // BEFORE the optional rerank stage — the miss-signal reasons about fusion
-   // strength, not the cross-encoder's reordering.
+@@ -275,7 +271,7 @@
+   const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now, new Map(meaningHits.map(h => [h.engram.id, h.score])))
+   opts?.onRanking?.(merged)
+   const ranked = merged.slice(0, effectiveLimit)
 -  const topScore = ranked.length > 0 ? rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults]) : null
 +  const topScore = rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults])
    opts?.onFused?.({ engrams: ranked.slice(0, limit).map(s => s.engram), mode, embedderError, topScore, reranked: 0 })
-   // Optional cross-encoder rerank: reorders the top-K by joint relevance.
-   // Off by default; on failure applyReranker logs + falls back to RRF order, so
+   // Optional cross-encoder rerank; falls back to RRF order on error so recall always returns results.
+   const reranked = await applyReranker(ranked.map(s => s.engram), query, rerank)

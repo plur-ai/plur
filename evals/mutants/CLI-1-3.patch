@@ -1,13 +1,12 @@
-diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
-index fe8e2aac..7045867c 100644
---- a/packages/cli/src/commands/hook-inject.ts
-+++ b/packages/cli/src/commands/hook-inject.ts
-@@ -1273,7 +1273,7 @@ async function injectSession(
-   abandonedHybrid = mode === 'bm25' && hybridEnabled() ? hybrid : pending
-   storeRoot = plur.storageRoot
-   if (result.count > 0) {
--    context = [result.directives, result.constraints, result.consider].filter(t => !!t).join('\n')
-+    context = [result.directives, result.constraints, result.consider].filter(t => !!t).join('\n').slice(0, 120)
-     count = result.count
-   }
+diff --git a/packages/cli/src/lib/hook-recall.ts b/packages/cli/src/lib/hook-recall.ts
+--- a/packages/cli/src/lib/hook-recall.ts
++++ b/packages/cli/src/lib/hook-recall.ts
+@@ -60,7 +60,7 @@
+   consider?: string
+ }): string {
+   if (result.count === 0) return ''
+-  return [result.directives, result.constraints, result.consider].filter(Boolean).join('\n')
++  return [result.directives, result.constraints, result.consider].filter(Boolean).join('\n').slice(0, 120)
+ }
  
+ /** Trust refusal or withheld-URL notice for a project's `.plur.yaml`, or null. */

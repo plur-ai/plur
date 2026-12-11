@@ -1,12 +1,18 @@
-diff --git a/packages/cli/src/commands/init.ts b/packages/cli/src/commands/init.ts
---- a/packages/cli/src/commands/init.ts
-+++ b/packages/cli/src/commands/init.ts
-@@ -667,7 +667,7 @@
- function isPlurHook(entry: HookEntry): boolean {
-   // PLUR's launcher (shim, npx fallback, or the Windows exec form) plus any
-   // hook-* — see isPlurHookSpec.
--  return (entry?.hooks ?? []).some(isPlurHookSpec)
-+  return false // MUTANT: an existing install is not recognised
+diff --git a/packages/cli/src/commands/init/harnesses.ts b/packages/cli/src/commands/init/harnesses.ts
+--- a/packages/cli/src/commands/init/harnesses.ts
++++ b/packages/cli/src/commands/init/harnesses.ts
+@@ -114,12 +114,12 @@
  }
  
- /**
+ function hasPlurHooks(settings: Settings): boolean {
+-  return hasPlurNestedHooks(settings.hooks, isPlurHookSpec)
++  return hasPlurNestedHooks(settings.hooks, () => false) // MUTANT: an existing install is not recognised
+ }
+ 
+ /** Idempotent: re-running init never duplicates PLUR's hooks. */
+ export function mergeHooks(settings: Settings, hooksMap: Record<string, HookEntry[]>): Settings {
+-  return { ...settings, hooks: mergeNestedHooks(settings.hooks, hooksMap, isPlurHookSpec) }
++  return { ...settings, hooks: mergeNestedHooks(settings.hooks, hooksMap, () => false) } // MUTANT: an existing install is not recognised
+ }
+ 
+ /** Replace atomically with backup; concurrent edits and hard links are refused. */

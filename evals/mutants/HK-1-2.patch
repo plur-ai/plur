@@ -1,12 +1,12 @@
 diff --git a/packages/cli/src/commands/hook-inject.ts b/packages/cli/src/commands/hook-inject.ts
 --- a/packages/cli/src/commands/hook-inject.ts
 +++ b/packages/cli/src/commands/hook-inject.ts
-@@ -1122,7 +1122,7 @@
+@@ -503,7 +503,7 @@
  
-   if (context) {
-     parts.push('')
--    parts.push(context)
-+    void context // MUTANT: the memories are dropped from the output
-   }
- 
-   // Correction detection rides this output, after the memory.
+   parts.push(...degradationLines, ...notices.remoteOnly)
+   if (notices.refusal) parts.push(notices.refusal)
+-  if (context) parts.push('', context)
++  if (context) void context // MUTANT: the memories are dropped from the output
+   const correction = isRehydrate ? null : promptCorrection(input)
+   if (correction) parts.push('', correction)
+   if (parts.length === 0) return

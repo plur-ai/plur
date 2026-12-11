@@ -1,12 +1,12 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -410,7 +410,7 @@
-       // an ACTIONABLE error, not a dead-end "Unknown tool" — agents following
-       // docs, engrams or templates call hidden tools by name and need a
-       // machine-readable recovery path in the error itself.
--      const hidden = getToolDefinitions('full').find(t => t.name === request.params.name)
-+      const hidden = undefined // MUTANT: a hidden or old name is just an unknown tool
-       if (hidden) {
-         return {
-           content: [{ type: 'text', text: JSON.stringify({
+@@ -60,7 +60,7 @@
+ }
+ 
+ function unknownToolResponse(name: string) {
+-  const hidden = getToolDefinitions('full').find(t => t.name === name)
++  const hidden = undefined // MUTANT: a hidden or old name is just an unknown tool
+   if (hidden) {
+     return {
+       content: [{ type: 'text' as const, text: JSON.stringify({
