@@ -1,7 +1,7 @@
 {
   "name": "@plur-ai/plur",
   "mcpName": "io.github.plur-ai/plur",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "private": true,
   "type": "module",
   "bin": {
