@@ -1,13 +1,13 @@
 # Changelog
 
-## 0.25.1 (unreleased)
+## 0.25.1
 
 Less code, the same memory.
 
-- About 8,000 fewer lines of product code
-- The largest files are split up
-- Gone: migrate, the OpenCode 1.x adapter, unused search functions
-- The Hermes plugin now builds on plur-ai
+- About 8,000 fewer lines of code
+- Largest files split up
+- Gone: migrate, the OpenCode 1.x adapter
+- Hermes plugin builds on plur-ai
 
 This release restructures PLUR's code (130,741 lines of product source became 122,609).
 What you can notice is listed below.
