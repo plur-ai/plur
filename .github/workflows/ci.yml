@@ -338,6 +338,12 @@ jobs:
         run: node scripts/ci-stamp-version.mjs ci.smoke
       - run: pnpm build
       - run: scripts/smoke-install.sh
+      # release.sh runs the same smoke upgrading from the latest published version (Step 3.92).
+      # The run above upgrades from the script's default, 0.24.1. Without this second run, a
+      # check that holds only for the older version first fails inside a release, as it did
+      # for 0.25.1.
+      - name: The install smoke, upgrading from the latest published version
+        run: scripts/smoke-install.sh "$(npm view @plur-ai/cli version)"
 
   smoke-packaged:
     runs-on: ubuntu-latest
