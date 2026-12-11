@@ -142,6 +142,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       // config.yaml `injection_budget` on every turn, as in every harness (#2001).
       budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
       include_pinned: true,
+      trigger: 'hook:prompt' as const, // #1973: runs before each model turn
       ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
       ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
     }

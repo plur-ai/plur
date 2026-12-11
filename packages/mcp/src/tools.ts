@@ -223,6 +223,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
       remote_timeout_ms: 2000, // MCP recall remote budget
       deadline_at,
       session_id: _resolveInjectionSession(args),
+      trigger: 'tool', // #1973: the agent called a tool
       ...hintsOf(args),
       // The session default scope (including mid-session plur_session_scope
       // changes) establishes the remote dialing org context when no explicit
@@ -294,6 +295,7 @@ const recallHandlerInner: ToolDefinition['handler'] = async (args, plur) => {
     remote_timeout_ms: 2000, // MCP recall remote budget
     deadline_at,
     session_id: _resolveInjectionSession(args),
+    trigger: 'tool', // #1973: the agent called a tool
     ...hintsOf(args),
     // The session default scope (including mid-session plur_session_scope
     // changes) establishes the remote dialing org context when no explicit
@@ -1218,6 +1220,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
       budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
       scope: args.scope as string | undefined,
       source: 'inject',
+      trigger: 'tool', // #1973
       session_id,
       deadline_at,
       ...hintsOf(args),
@@ -1259,6 +1262,7 @@ const injectHandler: ToolDefinition['handler'] = async (args, plur) => {
     budget: (args.budget as number | undefined) ?? plur.injectionBudget(),
     scope: args.scope as string | undefined,
     source: 'inject',
+    trigger: 'tool', // #1973
     session_id,
     ...hintsOf(args),
   })
@@ -4162,6 +4166,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             budget: plur.injectionBudget(), // #2001: the same budget as every harness
             session_id, // stamped on the co_injection provenance event
             source: 'session_start',
+            trigger: 'tool', // #1973: plur_session_start is a tool call
             remote_timeout_ms: WARM_REMOTE_RECALL_TIMEOUT_MS, // session_start warm budget
             deadline_at,
           })
@@ -4206,6 +4211,7 @@ function getAllToolDefinitions(): ToolDefinition[] {
             budget: plur.injectionBudget(),
             session_id,
             source: 'session_start',
+            trigger: 'tool', // #1973
           })
           remoteOnlyStatus = result.remote_only
           fromExtensions = { ...extensionFields(result), ...(result.count === 0 && result.warnings ? { injection_warnings: result.warnings } : {}) }

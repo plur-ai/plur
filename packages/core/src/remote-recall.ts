@@ -18,6 +18,7 @@ import { join, dirname } from 'path'
 import { z } from 'zod'
 import type { Engram } from './schemas/engram.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
+import { requestTriggerHeaders, type RequestTrigger } from './request-trigger.js'
 import { outOfScopeMessage, normalizeEndpointUrl, nestValidity, salvageRemoteRow, safeOrigin, readBodyCapped } from './store/remote-store.js'
 import { isScopeWithin, isSharedScope } from './scope-util.js'
 import { namespaceEngramId } from './engrams.js'
@@ -429,6 +430,12 @@ export interface RemoteRecallOptions {
    * request ignores its abort signal.
    */
   deadlineAt?: number
+  /**
+   * What triggered this read (#1973), sent as the `X-Plur-Source` header.
+   * Omitted: no trigger header. The client header is sent either way. A
+   * server that does not know the headers ignores them.
+   */
+  trigger?: RequestTrigger
 }
 
 // ---------------------------------------------------------------------------
@@ -1023,6 +1030,7 @@ export async function remoteRecall(
   const health = readRemoteHealth(statePath)
   const today = new Date().toISOString().slice(0, 10)
   const truncatedQuery = query.length > MAX_REMOTE_QUERY_CHARS ? query.slice(0, MAX_REMOTE_QUERY_CHARS) : query
+  const triggerHeaders = requestTriggerHeaders(opts.trigger)
   // Each host's entry as read at entry, so the end of the
   // call can persist only what THIS call changed — and only for hosts it
   // actually dialed. A call that did not dial has nothing new to say.
@@ -1153,6 +1161,9 @@ export async function remoteRecall(
           Authorization: `Bearer ${host.token}`,
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          // What triggered the read and which client sent it (#1973): no
+          // query, folder or user detail.
+          ...triggerHeaders,
         },
         body: JSON.stringify({
           query: truncatedQuery,

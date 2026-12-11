@@ -73,6 +73,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       const injectOpts = {
         budget,
         include_pinned: includePinned,
+        trigger: 'hook:prompt' as const, // #1973
         ...(scope ? { scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }

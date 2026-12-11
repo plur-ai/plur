@@ -67,6 +67,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
         // config.yaml `injection_budget`, the same budget as every harness (#2001).
         budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
         include_pinned: false,
+        trigger: 'hook:session-start' as const, // #1973
         ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }

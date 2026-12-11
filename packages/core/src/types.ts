@@ -3,6 +3,7 @@ import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
 import type { Engram, MeasuredUnder } from './schemas/engram.js'
 import type { InjectionSource } from './history.js'
+import type { RequestTrigger } from './request-trigger.js'
 import type { RecallRemoteReport } from './remote-recall.js'
 import type { LearnStructuredData } from './enrich.js'
 export type { Engram, KnowledgeAnchor, Association, MeasuredUnder } from './schemas/engram.js'
@@ -312,6 +313,12 @@ export interface RemoteProjectConfig {
 export interface RecallOptions {
   /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
   hints?: Record<string, unknown>
+  /**
+   * What triggered this read: a hook, a tool call or the command line (#1973).
+   * Sent to a team server as the `X-Plur-Source` header; never stored locally.
+   * Omitted: no trigger is sent, and the server counts the read as any source.
+   */
+  trigger?: RequestTrigger
   /** `false`: reading this does not count as use. No recency, no frequency, no miss signal. */
   track?: boolean
   /** The session this recall belongs to, for the session's receipt only. */
@@ -417,6 +424,12 @@ export type DegradedReason = 'embedding_model_missing' | 'semantic_deadline' | '
 export interface InjectOptions {
   /** Opaque values for extensions. Passed to every hook, not read or stored by core. */
   hints?: Record<string, unknown>
+  /**
+   * What triggered this read: a hook, a tool call or the command line (#1973).
+   * Sent to a team server as the `X-Plur-Source` header; never stored locally.
+   * Omitted: no trigger is sent, and the server counts the read as any source.
+   */
+  trigger?: RequestTrigger
   /**
    * Aborted when the caller stopped waiting for this injection: the search
    * still finishes, but nothing is recorded as given, because nothing was (#1394).

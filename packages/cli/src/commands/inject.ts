@@ -71,7 +71,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const { session: dial_session, remote } = folderReadContext(plur, scope)
   const result = flags.fast
     ? await plur.inject(task, { budget, scope, include_pinned: includePinned, requester: takeRequester(args), ...hintsOption(hints) })
-    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned, requester: takeRequester(args), ...hintsOption(hints) })
+    : await plur.injectHybrid(task, { budget, scope, dial_session, remote, include_pinned: includePinned, trigger: 'cli', requester: takeRequester(args), ...hintsOption(hints) })
 
   let directives = result.directives || ''
   if (withProtocol) {
