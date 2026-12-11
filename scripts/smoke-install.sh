@@ -116,11 +116,23 @@ is "plur-mcp --version" "$(on plur-mcp --version)" "$NEW"
 is "without init: the server Claude Code starts" "$(ask_entry claude_entry)" "$NEW"
 is "without init: the server opencode starts" "$(ask_entry opencode_entry)" "$NEW"
 is "without init: the hook launcher" "$(hook)" "$NEW"
-is "without init: plur status names the command for semantic search" "$(on plur status | grep -c 'npx @plur-ai/plur init')" 1
-memory_on
+# What OLD's own `plur init` left behind decides what the upgrade finds. Up to 0.24 the
+# embedding library came inside the package, so the upgraded install has none until
+# `plur init` runs, and it says so once. From 0.25.0 on, `plur init` puts the library into
+# ~/.plur/embedder, where the upgrade still finds it: there is nothing to say.
+OLD_INIT_INSTALLS_LIBRARY=$(node -e 'const [major, minor] = process.argv[1].split(".").map(Number); console.log(major > 0 || minor >= 25 ? 1 : 0)' "$OLD")
 first_message() { echo "{\"session_id\":\"$1\",\"cwd\":\"$M/home\",\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"how do we deploy\"}" | on sh -c '"$HOME/.plur/bin/plur-hook" hook-inject' | grep -c 'npx @plur-ai/plur init' || true; }
-is "without init: the first conversation says so" "$(first_message s1)" 1
-is "and the next one does not" "$(first_message s2)" 0
+if [ "$OLD_INIT_INSTALLS_LIBRARY" = 1 ]; then
+  is "without init: the embedding library $OLD installed is still found" "$(on plur doctor --json --no-handshake 2>/dev/null | grep -c 'embedding library is not installed' || true)" 0
+  is "without init: plur status has nothing to say about semantic search" "$(on plur status | grep -c 'npx @plur-ai/plur init' || true)" 0
+  memory_on
+  is "without init: the first conversation does not mention it" "$(first_message s1)" 0
+else
+  is "without init: plur status names the command for semantic search" "$(on plur status | grep -c 'npx @plur-ai/plur init' || true)" 1
+  memory_on
+  is "without init: the first conversation says so" "$(first_message s1)" 1
+  is "and the next one does not" "$(first_message s2)" 0
+fi
 on plur init --no-prompt >/dev/null 2>&1 && ok "plur init" || bad "plur init"
 is "after init: plur status has nothing to say" "$(on plur status | grep -c 'npx @plur-ai/plur init' || true)" 0
 is "after init: the server Claude Code starts" "$(ask_entry claude_entry)" "$NEW"
