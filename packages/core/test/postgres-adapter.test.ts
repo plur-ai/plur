@@ -4,8 +4,11 @@
  * Requires a real Postgres with pgvector. Point `PLUR_TEST_POSTGRES_URL` at
  * one, e.g.
  *
- *   docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=... pgvector/pgvector:pg16
+ *   docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=... pgvector/pgvector:1.0.0-pg16
  *   PLUR_TEST_POSTGRES_URL=postgres://user:pw@127.0.0.1:5432/db npx vitest run --project core-pglite
+ *
+ * CI pins that image by digest (.github/workflows/ci.yml, #2037). The suite
+ * needs pgvector >= 0.8.0: the HNSW-tier tests set `hnsw.iterative_scan`.
  *
  * ## On the gate
  *
@@ -279,6 +282,12 @@ describe.skipIf(!DSN)('PostgresAdapter (requires PLUR_TEST_POSTGRES_URL)', () =>
  * many candidates, so a query asking for more than 40 rows gets fewer — with no
  * error, no warning, and results that look plausible. These tests demonstrate
  * the failure against a real index and then demonstrate the fix.
+ *
+ * Both set `hnsw.iterative_scan = off` (#2037). pgvector 1.0.0 turns iterative
+ * scans on by default (`strict_order`): when the first ef_search candidates run
+ * out, the scan keeps going, so the truncation no longer happens and the "fix"
+ * test would pass whatever ef_search the adapter chose. Off is pgvector 0.8.x's
+ * default, so the two tests measure the same thing on both versions.
  */
 describe.skipIf(!DSN)('PostgresAdapter — HNSW tier (requires PLUR_TEST_POSTGRES_URL)', async () => {
   const hnswSchema = `${SCHEMA}_hnsw`
@@ -328,6 +337,7 @@ describe.skipIf(!DSN)('PostgresAdapter — HNSW tier (requires PLUR_TEST_POSTGRE
     try {
       await client.query('BEGIN')
       await client.query('SET LOCAL enable_seqscan = off')
+      await client.query('SET LOCAL hnsw.iterative_scan = off')
       await client.query(`SET LOCAL hnsw.ef_search = ${PGVECTOR_DEFAULT_EF_SEARCH}`)
       const res = await client.query(
         `SELECT em.engram_id FROM "${hnswSchema}".engram_embeddings em
@@ -348,6 +358,7 @@ describe.skipIf(!DSN)('PostgresAdapter — HNSW tier (requires PLUR_TEST_POSTGRE
     try {
       await client.query('BEGIN')
       await client.query('SET LOCAL enable_seqscan = off')
+      await client.query('SET LOCAL hnsw.iterative_scan = off')
       await client.query(`SET LOCAL hnsw.ef_search = ${efSearchFor(LIMIT)}`)
       const res = await client.query(
         `SELECT em.engram_id FROM "${hnswSchema}".engram_embeddings em
