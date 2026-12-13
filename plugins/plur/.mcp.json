@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@plur-ai/plur@0.25.0",
+        "@plur-ai/plur@0.25.1",
         "mcp"
       ],
       "env": {
