@@ -1,17 +1,17 @@
-# plur-ai
+# plur-memory
 
 **Local-first shared memory for AI agents — as a Python SDK.**
 
 [PLUR](https://plur.ai) gives an agent persistent memory: corrections,
 preferences, and conventions that survive across sessions, tools, and machines,
-stored as plain YAML on your disk with zero-cost local search. `plur-ai` is the
+stored as plain YAML on your disk with zero-cost local search. `plur-memory` is the
 Pythonic way to use it from any Python agent stack.
 
 ```bash
-pip install "plur-ai @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"
+pip install plur-memory
 ```
 
-> **Note:** `plur-ai` is not yet on PyPI — use the git install above until [#915](https://github.com/plur-ai/plur/issues/915) is resolved.
+> **Note:** on PyPI the package is called `plur-memory` (PyPI does not accept the name `plur-ai`, [#915](https://github.com/plur-ai/plur/issues/915)); in Python you still `import plur_ai`. For the development version: `pip install "plur-memory @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"`.
 
 ## Quickstart
 
@@ -35,7 +35,7 @@ the *same* store your other agents read.
 
 ## Requirements
 
-`plur-ai` is a thin wrapper over the [`@plur-ai/cli`](https://www.npmjs.com/package/@plur-ai/cli)
+`plur-memory` is a thin wrapper over the [`@plur-ai/cli`](https://www.npmjs.com/package/@plur-ai/cli)
 (Node). Install it once:
 
 ```bash
@@ -55,14 +55,14 @@ stdin, which every CLI version reads.
 
 Both are Python and both bridge to the same CLI/store — the difference is audience:
 
-| | `plur-ai` | `plur-hermes` |
+| | `plur-memory` | `plur-hermes` |
 |---|-----------|---------------|
 | **What** | General-purpose memory SDK | [Hermes Agent](https://github.com/) plugin |
 | **Use it for** | LangChain, llama.cpp, custom agent loops, scripts | Drop-in memory for a Hermes agent |
 | **Surface** | A `Plur` client you call directly | Auto-registers via Hermes' plugin system |
 | **Control** | You decide when to learn / recall / inject | Automatic inject-before-call, learn-after-response |
 
-Reach for `plur-ai` when you're wiring memory into your own Python stack; reach
+Reach for `plur-memory` when you're wiring memory into your own Python stack; reach
 for `plur-hermes` when you're running Hermes and want it to "just work."
 
 ## Integrations

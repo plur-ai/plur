@@ -4,7 +4,7 @@
 
 Part of [PLUR](https://plur.ai) — the engram exchange layer connecting agents across tools. Compatible with the MCP server ([`@plur-ai/mcp`](https://npmjs.com/package/@plur-ai/mcp)) for Claude Code, Cursor, and Windsurf, and with [`@plur-ai/claw`](https://npmjs.com/package/@plur-ai/claw) for OpenClaw. One store, shared across every PLUR-compatible tool.
 
-From 0.25.1 the plugin supports OpenCode 2 only. It does not work on OpenCode 1.x
+From 0.25.2 the plugin supports OpenCode 2 only. It does not work on OpenCode 1.x
 (no recall, no learning): there, keep `@plur-ai/opencode@0.25.0`, the last version
 with the 1.x adapter, and run `plur init --keep-opencode-plugin` so that init does
 not move the pin. The older 0.2.1 plugin fails to load on OpenCode 2. `plur doctor` checks configuration and package availability, but a
@@ -52,7 +52,7 @@ Upgrade with the same install/init commands above. `plur doctor` reports plugin 
 
 Tested with actual **OpenCode 2.0.23**, launched with **Node 24.13.0**; the adapter is
 typechecked against `@opencode/plugin` 2.0.23. Older 2.x releases have not been
-verified. OpenCode 1.x is not supported from 0.25.1 on.
+verified. OpenCode 1.x is not supported from 0.25.2 on.
 
 The plugin registers native context and compaction hooks and observes completed
 execution events. It places memory in the model's request without adding

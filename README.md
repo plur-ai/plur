@@ -255,11 +255,11 @@ The plugin registers automatically via Hermes' plugin system. It injects relevan
 For Python environments that aren't Hermes:
 
 ```bash
-pip install "plur-ai @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"
+pip install plur-memory
 npm install -g @plur-ai/plur  # bridge (required)
 ```
 
-> **Note:** `plur-ai` is not yet on PyPI — use the git install above until [#915](https://github.com/plur-ai/plur/issues/915) is resolved.
+> **Note:** on PyPI the package is called `plur-memory` (PyPI does not accept the name `plur-ai`, [#915](https://github.com/plur-ai/plur/issues/915)); in Python you still `import plur_ai`. For the development version: `pip install "plur-memory @ git+https://github.com/plur-ai/plur.git#subdirectory=packages/python"`.
 
 ```python
 from plur_ai import Plur
@@ -270,7 +270,7 @@ results = plur.recall("streaming patterns")
 context = plur.inject("write a streaming endpoint", limit=10)
 ```
 
-`plur-ai` bridges to the same on-disk store as Claude Code and OpenClaw — memory written from Python is immediately visible across all your tools. See [`packages/python/examples/`](packages/python/examples/) for LangChain and llama.cpp integration examples.
+`plur-memory` bridges to the same on-disk store as Claude Code and OpenClaw — memory written from Python is immediately visible across all your tools. See [`packages/python/examples/`](packages/python/examples/) for LangChain and llama.cpp integration examples.
 
 ### Verify it works
 
@@ -610,7 +610,7 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | [`@plur-ai/langchain`](packages/langchain-js) | LangChain 1.x for JavaScript: agent middleware, LangGraph store, retriever, tools |
 | [`@plur-ai/opencode`](packages/opencode) | opencode plugin — engrams in the prompt, no tool call |
 | [`plur-hermes`](packages/hermes) | Hermes Agent plugin (Python, via CLI bridge) |
-| [`plur-ai`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
+| [`plur-memory`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
 | [`plur-langchain`](packages/langchain) | LangChain 1.x: agent middleware, LangGraph store, retriever, tools, chat history |
 
 `packages/ui` is internal — the memory viewer's pages, bundled into the CLI and
@@ -635,7 +635,7 @@ the DeepSeek Harness plugin rather than published. It is not on npm.
 @plur-ai/mcp          Wraps core as MCP tools
 @plur-ai/claw          OpenClaw ContextEngine hooks (assemble/compact/afterTurn)
 plur-hermes            Python plugin for Hermes Agent (auto inject/learn)
-plur-ai                Python SDK — direct learn/recall/inject for scripts and frameworks
+plur-memory            Python SDK — direct learn/recall/inject for scripts and frameworks
 ```
 
 ### Storage
