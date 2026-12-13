@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.25.2
+## 0.25.1
 
 Less code, the same memory.
 
@@ -11,9 +11,6 @@ Less code, the same memory.
 
 This release restructures PLUR's code (130,741 lines of product source became 122,609).
 What you can notice is listed below.
-
-Version 0.25.1 was tagged and never published. 0.25.2 is that release, with the Python SDK
-under the name PyPI accepts.
 
 ### When you upgrade
 
@@ -84,7 +81,7 @@ under the name PyPI accepts.
 - **`@plur-ai/migrate` is retired** (#2033). It found PLUR calls left un-awaited by the 0.16
   async migration. It is no longer built or published with PLUR. Version 0.25.0 stays on npm
   and still works: `npx @plur-ai/migrate@0.25.0`.
-- **The OpenCode 1.x adapter is gone** (#2033). `@plur-ai/opencode` 0.25.2 needs OpenCode 2
+- **The OpenCode 1.x adapter is gone** (#2033). `@plur-ai/opencode` 0.25.1 needs OpenCode 2
   (tested with 2.0.23; earlier 2.x releases are not verified). It does not work on
   OpenCode 1.x: there is no recall and no learning there. To stay on OpenCode 1.x, keep
   `@plur-ai/opencode@0.25.0` in the `plugin` list of your OpenCode config and run `plur init`
