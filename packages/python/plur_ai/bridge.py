@@ -1,7 +1,7 @@
 """Thin stdlib bridge to the PLUR CLI binary.
 
 Resolves the ``plur`` command, runs a subcommand with ``--json``, and parses the
-result. Shared by ``plur-ai``, ``plur-hermes``, and ``plur-langchain`` so
+result. Shared by ``plur-memory``, ``plur-hermes``, and ``plur-langchain`` so
 process-group teardown, binary lookup, error extraction, lock retry,
 folder-off handling, hint encoding, and exit-code-2 semantics live in one place.
 
@@ -26,7 +26,7 @@ import subprocess
 import time
 from typing import Any, Callable, Sequence, TypeVar
 
-# Canonical @plur-ai/cli pin for the npx fallback across plur-ai, plur-hermes,
+# Canonical @plur-ai/cli pin for the npx fallback across plur-memory, plur-hermes,
 # and plur-langchain. Enforced by packages/hermes/scripts/check_version_sync.py.
 _NPX_CLI_VERSION = "0.25.1"
 _DEFAULT_TIMEOUT = 30

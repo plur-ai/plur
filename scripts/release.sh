@@ -861,17 +861,17 @@ echo "  ✓ skills/plur-memory/SKILL.md"
 sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-create-engrams/SKILL.md
 echo "  ✓ skills/plur-create-engrams/SKILL.md"
 
-# plur-hermes imports the CLI bridge from plur-ai, and plur-langchain calls its newer
-# client methods. Both must require the plur-ai of THIS release: with an older minimum,
-# pip pairs them with a plur-ai that lacks the code, and the import fails. Refuse to go
+# plur-hermes imports the CLI bridge from plur-memory, and plur-langchain calls its newer
+# client methods. Both must require the plur-memory of THIS release: with an older minimum,
+# pip pairs them with a plur-memory that lacks the code, and the import fails. Refuse to go
 # on when the line is not there to raise (a silent miss here ships a broken plugin).
 for pyproject in packages/hermes/pyproject.toml packages/langchain/pyproject.toml; do
-  sed -i '' "s/\"plur-ai>=[^\"]*\"/\"plur-ai>=$VERSION\"/" "$pyproject"
-  if ! grep -q "\"plur-ai>=$VERSION\"" "$pyproject"; then
-    echo "✗ $pyproject has no \"plur-ai>=...\" dependency to raise to $VERSION."
+  sed -i '' "s/\"plur-memory>=[^\"]*\"/\"plur-memory>=$VERSION\"/" "$pyproject"
+  if ! grep -q "\"plur-memory>=$VERSION\"" "$pyproject"; then
+    echo "✗ $pyproject has no \"plur-memory>=...\" dependency to raise to $VERSION."
     exit 1
   fi
-  echo "  ✓ $pyproject (needs plur-ai >= $VERSION)"
+  echo "  ✓ $pyproject (needs plur-memory >= $VERSION)"
 done
 
 # Python SDK (packages/python) — the npx-fallback CLI pin (#1). The fallback write path
@@ -1605,16 +1605,16 @@ echo ""
 
 # --- 6. Publish PyPI ---
 echo "--- Step 6: Publish PyPI ---"
-# plur-hermes requires plur-ai of this version and imports from it. plur-ai is published
+# plur-hermes requires plur-memory of this version and imports from it. plur-memory is published
 # by the publish-python.yml workflow (trusted publishing), never by this script. Uploading
-# plur-hermes first would make every `pip install plur-hermes` fail until plur-ai follows,
-# and a PyPI upload cannot be taken back. So: plur-ai first, or nothing goes to PyPI here
+# plur-hermes first would make every `pip install plur-hermes` fail until plur-memory follows,
+# and a PyPI upload cannot be taken back. So: plur-memory first, or nothing goes to PyPI here
 # and the last lines of this run say what is left.
 PYPI_PENDING=""
-echo -n "  Is plur-ai==$VERSION on PyPI... "
+echo -n "  Is plur-memory==$VERSION on PyPI... "
 plur_ai_ok=false
 for _attempt in $(seq 1 20); do
-  if curl -sf "https://pypi.org/pypi/plur-ai/$VERSION/json" > /dev/null 2>&1; then
+  if curl -sf "https://pypi.org/pypi/plur-memory/$VERSION/json" > /dev/null 2>&1; then
     plur_ai_ok=true; break
   fi
   if [ "$_attempt" = 1 ]; then
@@ -1685,11 +1685,11 @@ else
 fi
 else
   echo ""
-  PYPI_PENDING="plur-ai $VERSION is not on PyPI, so plur-hermes $VERSION was not uploaded"
+  PYPI_PENDING="plur-memory $VERSION is not on PyPI, so plur-hermes $VERSION was not uploaded"
   echo "  ✗ $PYPI_PENDING."
   echo "    Nothing is broken: the previous plur-hermes stays the latest on PyPI. To finish, in this order:"
   echo "      1. gh workflow run publish-python.yml --repo plur-ai/plur --ref v$VERSION"
-  echo "      2. once https://pypi.org/project/plur-ai/$VERSION/ exists:"
+  echo "      2. once https://pypi.org/project/plur-memory/$VERSION/ exists:"
   echo "         (cd packages/hermes && rm -rf dist && python3 -m build && python3 -m twine check dist/* \\"
   echo "           && TWINE_USERNAME=__token__ TWINE_PASSWORD=\$PYPI_TOKEN_PLUR_HERMES python3 -m twine upload dist/*)"
 fi

@@ -1,11 +1,11 @@
-name: Publish plur-ai (PyPI)
+name: Publish plur-memory (PyPI)
 
-# Publishes the plur-ai Python SDK on manual dispatch only: nothing is
+# Publishes the plur-memory Python SDK (packages/python, import name plur_ai) on manual dispatch only: nothing is
 # published because a GitHub release was created.
 #
 # Uses PyPI Trusted Publishing (OIDC) — no API token stored in the repo.
 # One-time PyPI setup before the first release:
-#   PyPI → project "plur-ai" → Publishing → add a trusted publisher:
+#   PyPI → project "plur-memory" → Publishing → add a trusted publisher:
 #     owner=plur-ai, repo=plur, workflow=publish-python.yml, environment=pypi
 on:
   workflow_dispatch:

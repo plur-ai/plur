@@ -25,7 +25,7 @@ entries (`buildMcpServerEntry`, opencode, claw, the Python bridges) still name
 | Package | PyPI name |
 |---|---|
 | `hermes` | `plur-hermes` |
-| `python` | `plur-ai` |
+| `python` | `plur-memory` |
 | `langchain` | `plur-langchain` |
 
 This guide covers the npm release workflow. Python packages follow the same versioning cadence but ship via `python -m build` + `twine upload`.
@@ -268,12 +268,12 @@ prints the recovery path: check the project history (usually just lag), re-run `
 if the filename is already registered from a partial upload — bump to the next patch, because the
 version is burned and cannot be reused.
 
-## Python packages: plur-ai first
+## Python packages: plur-memory first
 
-`plur-hermes` imports from `plur-ai` and requires the `plur-ai` of its own release;
+`plur-hermes` imports from `plur-memory` and requires the `plur-memory` of its own release;
 `plur-langchain` requires it too. `release.sh` raises both minimums to the release
-version (Step 1) and uploads `plur-hermes` (Step 6) only once `plur-ai==<version>` is on
-PyPI. `plur-ai` is published by the `publish-python.yml` workflow (trusted publishing),
+version (Step 1) and uploads `plur-hermes` (Step 6) only once `plur-memory==<version>` is on
+PyPI. `plur-memory` is published by the `publish-python.yml` workflow (trusted publishing),
 started by hand once the tag is pushed, for example while npm validates the staged
 packages:
 
@@ -281,12 +281,12 @@ packages:
 gh workflow run publish-python.yml --repo plur-ai/plur --ref v<version>
 ```
 
-If `plur-ai` is not there after five minutes, Step 6 uploads nothing, the release
+If `plur-memory` is not there after five minutes, Step 6 uploads nothing, the release
 finishes, and its last lines say `STILL TO DO — PyPI`. Nothing is broken in that state:
 the previous `plur-hermes` stays the latest. Finish in this order:
 
-1. Publish `plur-ai` (the command above) and wait until
-   `https://pypi.org/project/plur-ai/<version>/` exists.
+1. Publish `plur-memory` (the command above) and wait until
+   `https://pypi.org/project/plur-memory/<version>/` exists.
 2. Upload `plur-hermes` from the release tag:
 
    ```sh
@@ -295,10 +295,10 @@ the previous `plur-hermes` stays the latest. Finish in this order:
    ```
 
 Never upload `plur-hermes` first: `pip install plur-hermes` would fail for everyone
-until `plur-ai` follows, and a PyPI upload cannot be taken back.
+until `plur-memory` follows, and a PyPI upload cannot be taken back.
 
-The first publish of `plur-ai` needs a one-time set-up: on pypi.org, a pending trusted
-publisher for the project `plur-ai` (owner `plur-ai`, repository `plur`, workflow
+The first publish of `plur-memory` needs a one-time set-up: on pypi.org, a pending trusted
+publisher for the project `plur-memory` (owner `plur-ai`, repository `plur`, workflow
 `publish-python.yml`, environment `pypi`), and `gh workflow enable publish-python.yml`.
 
 ## Claude Desktop extension (issue #1970)

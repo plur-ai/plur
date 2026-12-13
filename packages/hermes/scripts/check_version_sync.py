@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify version-sync invariants across the plur-hermes AND plur-ai (python) packages.
+"""Verify version-sync invariants across the plur-hermes AND plur-memory (packages/python) packages.
 
 Source of truth: pyproject.toml [project].version
 

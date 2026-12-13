@@ -6,7 +6,7 @@ lives in PLUR — `plur.inject()` returns plain strings you drop into any prompt
 For agents, `plur-langchain` does this for you (packages/langchain).
 
 Run:
-    pip install plur-ai langchain-core langchain-openai
+    pip install plur-memory langchain-core langchain-openai
     npm install -g @plur-ai/cli   # or rely on the npx fallback
     python langchain_memory.py
 """
