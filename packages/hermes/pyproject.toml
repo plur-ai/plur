@@ -1,6 +1,6 @@
 [project]
 name = "plur-hermes"
-version = "0.25.0"
+version = "0.25.1"
 description = "PLUR persistent memory plugin for Hermes Agent"
 readme = "README.md"
 license = "Apache-2.0"
@@ -10,7 +10,7 @@ keywords = ["hermes", "agent", "memory", "plur", "engram"]
 
 # Depends only on plur-ai (itself pure stdlib with zero transitive dependencies)
 # so the plugin never pulls a third-party dependency tree into the host agent.
-dependencies = ["plur-ai>=0.24.1"]
+dependencies = ["plur-ai>=0.25.1"]
 
 classifiers = [
     "Development Status :: 3 - Alpha",

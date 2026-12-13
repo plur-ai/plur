@@ -27,7 +27,7 @@ dependencies = [
   "langchain>=1.3.9,<2",
   "langgraph>=1.2.14,<2",
   "langgraph-checkpoint>=4.1.1,<5",
-  "plur-ai>=0.25.0",
+  "plur-ai>=0.25.1",
 ]
 
 [project.optional-dependencies]
