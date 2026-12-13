@@ -28,7 +28,7 @@ export function credentialChanged(previous: string | undefined, current: string 
   return !!previous && !!current && previous !== current
 }
 
-/** @deprecated Since 0.25.2, nothing in PLUR parses HTTP statuses out of error text; removed in 0.26. */
+/** @deprecated Since 0.25.1, nothing in PLUR parses HTTP statuses out of error text; removed in 0.26. */
 export function statusFromErrorText(_text: string | undefined): number | undefined {
   return undefined
 }
