@@ -16,7 +16,7 @@ Nine packages (six npm, three Python/PyPI):
 @plur-ai/opencode    — opencode plugin (recall + render hooks, no tool call)
 @plur-ai/cli         — CLI (plur learn / recall / inject / status)
 plur-hermes          — Hermes Agent plugin (Python, via CLI bridge)
-plur-ai              — Python SDK (LangChain, llama.cpp, scripts)
+plur-memory          — Python SDK (LangChain, llama.cpp, scripts); import name plur_ai
 @plur-ai/langchain   — LangChain 1.x for JavaScript: middleware, LangGraph store, retriever, tools (packages/langchain-js)
 plur-langchain       — LangChain 1.x middleware, LangGraph store, retriever, tools, chat history
 ```
@@ -87,7 +87,7 @@ it from `plur init`, into `~/.plur/embedder`, at the versions locked in
 7. `packages/hermes/pyproject.toml`
 8. `packages/hermes/plugin.yaml` — top-level `version:` field
 9. `packages/hermes/plur_hermes/skills/plur-memory.SKILL.md` — frontmatter `version:`
-10. `packages/hermes/pyproject.toml` and `packages/langchain/pyproject.toml` — the `plur-ai>=` minimum (both plugins need the plur-ai of the release; RELEASING.md, "Python packages: plur-ai first")
+10. `packages/hermes/pyproject.toml` and `packages/langchain/pyproject.toml` — the `plur-memory>=` minimum (both plugins need the plur-memory of the release; RELEASING.md, "Python packages: plur-memory first")
 12. `packages/python/pyproject.toml`
 13. `packages/python/plur_ai/bridge.py` — `_NPX_CLI_VERSION` (the one copy; `plur-hermes` imports it)
 14. `skills/plur-memory/SKILL.md` — frontmatter `version:` (standalone skills.sh copy)
@@ -160,7 +160,7 @@ for p in plur cli mcp; do (cd packages/plur/dist/$p && pnpm publish --access pub
 pnpm --filter @plur-ai/claw publish --access public --no-git-checks
 ```
 
-Python packages (`plur-hermes`, `plur-ai`, `plur-langchain`) ship via PyPI — see RELEASING.md for the build/twine workflow.
+Python packages (`plur-hermes`, `plur-memory`, `plur-langchain`) ship via PyPI — see RELEASING.md for the build/twine workflow.
 
 ## Testing a change
 

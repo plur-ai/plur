@@ -5,7 +5,7 @@ engrams relevant to the prompt and splice them into the context window before
 calling the model. Local model + local memory = no data leaves the machine.
 
 Run:
-    pip install plur-ai llama-cpp-python
+    pip install plur-memory llama-cpp-python
     npm install -g @plur-ai/cli   # or rely on the npx fallback
     python llamacpp_memory.py /path/to/model.gguf
 """

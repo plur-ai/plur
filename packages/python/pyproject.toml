@@ -3,7 +3,7 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "plur-ai"
+name = "plur-memory"
 version = "0.25.1"
 description = "Local-first shared memory for AI agents — Python SDK over the @plur-ai/cli"
 readme = "README.md"

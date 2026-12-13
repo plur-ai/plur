@@ -1,4 +1,4 @@
-"""plur-ai — Local-first shared memory for AI agents, as a Python SDK.
+"""plur-memory (import name ``plur_ai``) — Local-first shared memory for AI agents, as a Python SDK.
 
 A thin, Pythonic wrapper over the `@plur-ai/cli`. Use it to give any Python
 agent stack (LangChain, llama.cpp, custom loops) the same persistent memory the

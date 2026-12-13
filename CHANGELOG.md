@@ -7,15 +7,19 @@ Less code, the same memory.
 - About 8,000 fewer lines of code
 - Largest files split up
 - Gone: migrate, the OpenCode 1.x adapter
-- Hermes plugin builds on plur-ai
+- Hermes plugin builds on plur-memory
 
 This release restructures PLUR's code (130,741 lines of product source became 122,609).
 What you can notice is listed below.
 
 ### When you upgrade
 
-- **Hermes:** `plur-hermes` now depends on `plur-ai` (it had no dependencies before).
-  `pip install -U plur-hermes` brings it in.
+- **Hermes:** `plur-hermes` now depends on `plur-memory`, the Python SDK (it had no
+  dependencies before). `pip install -U plur-hermes` brings it in.
+- **Python SDK:** it is on PyPI for the first time, as `plur-memory`: PyPI does not accept
+  the name `plur-ai`. In Python you still `import plur_ai`. If you installed it from git
+  under the old name, remove that copy first: `pip uninstall plur-ai`, then
+  `pip install plur-memory`.
 - **OpenCode 1.x:** stay on `@plur-ai/opencode@0.25.0`; see "Removed".
 
 ### Changes
@@ -59,7 +63,7 @@ What you can notice is listed below.
   `edit` parameter; `SHIPPED_PLUR_SECTIONS`, `SHIPPED_CURSOR_RULES` and
   `SHIPPED_CLAW_SECTIONS` hold digests, not texts. New: `Plur.forFolder()`,
   `Plur.forFolderPolicy()` and a `defaultScope` option on recall, inject and learn.
-- **`plur-ai` (Python)** gains `recall_raw`, `list`, `forget`, `feedback` and `stores_list`,
+- **`plur-memory` (Python, `import plur_ai`)** gains `recall_raw`, `list`, `forget`, `feedback` and `stores_list`,
   and `scope` and `domain` on `recall` (#2033).
 
 ### Fixes
