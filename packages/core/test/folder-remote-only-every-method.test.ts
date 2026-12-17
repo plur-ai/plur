@@ -150,7 +150,7 @@ describe('every public Plur method in a remote-only folder', () => {
       previewPack: [pack], installPack: [pack], uninstallPack: ['pack-src'],
       exportPack: [[], join(base, 'export-out'), { name: 'x', version: '1.0', license: 'MIT' }], listPacks: [],
       migratePackIntegrity: [{ dryRun: true }], getStorageRoot: [], sync: [], syncStatus: [], outboxCount: [], listOutbox: [],
-      outboxSummary: [], flushOutbox: [{ force: true }], episodeToEngram: [episode.id], getEngramHistory: [pid],
+      outboxSummary: [], flushOutbox: [{ force: true }], episodeToEngram: [episode.id], getEngramHistory: [pid], associationHistory: [],
       reportFailure: [pid, 'it failed'], status: [], receipt: [], listTensions: [], suppressedTensionPairKeys: [],
       recordTensions: [[{ id_a: pid, id_b: pinned.id, statement_a: 'a', statement_b: 'b', confidence: 0.9, reason: 'x' }]],
       confirmTension: [tensionId], dismissTension: [tensionId], resolveTension: [tensionId, pid], hasUnresolvedTension: [pid],

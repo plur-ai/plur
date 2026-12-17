@@ -60,3 +60,7 @@ anchors:
     kind: guarantee
     rule: "A server that answers to a network name cannot also offer to open the store folder; constructing one is refused."
     tests: ["packages/ui/test/host-policy.test.ts::throws at construction for any non-loopback allowlist entry"]
+  packages/ui/src/graph.ts#youngest:
+    kind: guarantee
+    rule: "In the graph over time, a link is never drawn before both its engrams exist."
+    tests: ["packages/ui/test/graph.test.ts::are one per pair with the stronger side, and leave out targets that are not shown"]

@@ -46,6 +46,7 @@ export {
   type InjectionEventCounts,
   type InjectionSource,
 } from './history-analytics.js'
+export { readAssociationHistory, type AssociationChange, type AssociationPoint, type AssociationSeries } from './association-history.js'
 
 export interface HistoryEvent {
   event: 'engram_created' | 'engram_updated' | 'engram_merged' | 'feedback_received' | 'engram_retired' | 'engram_decremented' | 'engram_promoted' | 'engram_rescoped' | 'failure_reported' | 'procedure_evolved' | 'recurrence_detected' | 'contradiction_detected' | 'scope_promoted' | 'buffer_pruned' | 'weekly_review' | 'engram_route_failed' | 'removal_dismissed' | 'co_injection' | 'injection_outcome' | 'session_scope_changed' | 'dedup_near_duplicate' | 'engram_duplicate_absorbed' | 'checkpoint'
@@ -63,6 +64,8 @@ export interface HistoryEvent {
     | 'consolidated_into'
     /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */
     | 'extension_activity'
+    /** A recall created or strengthened co-access links. `data.links` is an array of {@link AssociationChange}. */
+    | 'associations_changed'
   /**
    * Engram this event belongs to. Session-level events
    * (`session_scope_changed`) carry no engram — they use `''`, which by

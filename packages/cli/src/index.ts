@@ -75,6 +75,7 @@ const COMMANDS: Record<string, string> = {
   // Both names users guess land here — `dashboard` (minikube's convention,
   // and the word the release copy teaches) and `ui` (mlflow's convention).
   dashboard: './commands/ui.js',
+  graph: './commands/graph.js',
   provenance: './commands/provenance.js',
   identity: './commands/identity.js',
   receipt: './commands/receipt.js',

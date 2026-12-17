@@ -66,6 +66,7 @@ plur forget ENG-2026-0329-001
 | `plur timeline [query]` | Query the episodic timeline |
 | `plur status` | System health check |
 | `plur ui` | Open the memory viewer in a browser |
+| `plur graph [--out <file>]` | Your memories as a graph that grows over time, in one offline page (see below) |
 | `plur sync` | Cross-device sync via git (engram data only — secrets and derived files are never committed) |
 | `plur packs list` | List installed engram packs |
 | `plur packs install <source>` | Install an engram pack |
@@ -139,6 +140,25 @@ connections from this machine.
 
 Only run widened on a network you fully control, and stop the viewer when you
 are done.
+
+## The graph
+
+```bash
+plur graph                         # write the page to a private temporary folder and open it
+plur graph --out graph.html        # keep it (the file is readable by you only)
+plur graph --anonymise --out g.html   # to share: no ids, text, scopes, domains or store path
+```
+
+Dots are engrams, lines are associations: memories that were recalled together. Play it
+from the first engram to today, search it, or export the timeline or a New Year card as a
+video (Chrome and Edge give an MP4).
+
+- Without `--anonymise` the page holds memory text, like your store. Dates, types and the
+  shape of the graph stay in an anonymised page.
+- The page is one file and loads nothing from a network. Forgotten memories are not in it.
+- From this version on, every recall that changes a link records its strength in the history
+  log, and the graph shows those values. For older changes only the latest strength is known,
+  so the page draws the rise to it as a straight line and says so.
 
 ## Importing from other memory systems
 
