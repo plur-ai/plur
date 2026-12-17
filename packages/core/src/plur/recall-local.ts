@@ -17,6 +17,7 @@ import {
   storePrefix,
 } from '../engrams.js'
 import { feedbackShare } from '../feedback-order.js'
+import { roundStrength, type AssociationChange } from '../association-history.js'
 import { extendCorpusStats, ftsTokenize, searchEngramsScored } from '../fts.js'
 import {
   assembleRrfHybridResult,
@@ -432,7 +433,8 @@ function updateCoAccessEdges(
   results: Engram[],
   today: string,
   touched: Map<string, Engram>,
-): void {
+): AssociationChange[] {
+  const changes: AssociationChange[] = []
   const topHalf = results.slice(0, Math.max(2, Math.ceil(results.length / 2)))
   const topIds = topHalf.map(e => e.id)
   for (const sourceId of topIds) {
@@ -443,15 +445,20 @@ function updateCoAccessEdges(
       if (targetId === sourceId) continue
       const existing = source.associations.find(a => a.type === 'co_accessed' && a.target === targetId)
       if (existing) {
+        const was = roundStrength(existing.strength)
         existing.strength = Math.min(0.95, existing.strength + 0.05)
+        const now = roundStrength(existing.strength)
+        if (now !== was) changes.push([sourceId, targetId, was, now])
         existing.updated_at = today
         touched.set(source.id, source)
       } else if (source.associations.filter(a => a.type === 'co_accessed').length < 5) {
         source.associations.push({ target_type: 'engram', target: targetId, type: 'co_accessed', strength: 0.3, updated_at: today })
+        changes.push([sourceId, targetId, null, 0.3])
         touched.set(source.id, source)
       }
     }
   }
+  return changes
 }
 
 export async function reactivateRecallResults(
@@ -493,12 +500,17 @@ export async function reactivateRecallResults(
         touched.set(e.id, e)
       }
     }
+    let linkChanges: AssociationChange[] = []
     if (results.length >= 2 && plur.config.injection?.co_access !== false) {
-      updateCoAccessEdges(allEngrams, results, today, touched)
+      linkChanges = updateCoAccessEdges(allEngrams, results, today, touched)
     }
     if (touched.size === 0 || tooLate()) return
     if (canTarget) await store.updateMany!([...touched.values()])
     else await plur._writeEngrams(plur.paths.engrams, allEngrams)
+    // After the store write: the log tells what the store holds.
+    if (linkChanges.length > 0) {
+      plur._appendHistory({ event: 'associations_changed', engram_id: '', timestamp: plur._now().toISOString(), data: { links: linkChanges } })
+    }
     await plur._syncIndex()
   }, lockOptions)
 

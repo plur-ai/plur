@@ -1,3 +1,4 @@
+import { readAssociationHistory, type AssociationSeries } from '../association-history.js'
 import { isFileStoreRow } from '../store/remote-store.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { isOwnerLocked } from '../locked.js'
@@ -31,6 +32,9 @@ export interface StatusReportMethods {
 
   /** Return all history events across months for `engramId`. */
   getEngramHistory(engramId: string): import('../history.js').HistoryEvent[]
+
+  /** How this store's co-access links developed, as far as it was recorded: one series per direction. */
+  associationHistory(): AssociationSeries[]
 
   /** @internal */
   _idWithOldForms(engramId: string): Set<string>
@@ -68,6 +72,11 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     })
 
     return engram
+  },
+
+  associationHistory(): AssociationSeries[] {
+    // remote-only: history is personal-store bookkeeping.
+    return this._remoteOnly ? [] : readAssociationHistory(this.paths.root)
   },
 
   getEngramHistory(engramId: string): import('../history.js').HistoryEvent[] {
