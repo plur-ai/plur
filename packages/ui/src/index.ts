@@ -33,3 +33,13 @@ export {
   type StoreSpan,
 } from './query.js'
 export { CSS } from './theme.js'
+export {
+  buildGraph,
+  renderGraph,
+  type GraphData,
+  type GraphEngram,
+  type GraphInput,
+  type GraphLink,
+  type GraphLinkHistory,
+  type GraphNode,
+} from './graph.js'

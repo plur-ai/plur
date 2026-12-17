@@ -60,6 +60,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
   ["Setup and health", [
     ["status", "System health check"],
     ["dashboard", "Open the memory dashboard in a browser (alias: ui)", "[--port N] [--host <addr>] [--allow-host <name>]... [--no-open]"],
+    ["graph [--out <file>]", "Your memories as a graph that grows over time, in one offline page", "[--anonymise] (no ids, text, scopes or domains, to share it) [--no-open]"],
     ["migrate [up|down|status]", "Run schema migrations"],
     ["reindex-tokens", "Re-derive BM25 tokens after a tokenizer change (Postgres only)"],
     ["reindex-hashes", "Repair engrams whose content_hash is stale or missing"],

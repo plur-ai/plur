@@ -289,6 +289,13 @@ browser. Inside DeepSeek Harness the same page is one `/plur-memory` away.
 
 Available in English and 中文; it follows your browser, or `?lang=zh`.
 
+```bash
+plur graph
+```
+
+Draws your memories and the links between them as a graph, and plays how it grew from
+the first engram to today. One offline page; `--anonymise` makes a copy you can share.
+
 ### See it in action
 
 Once it's running, teach your agent something once:

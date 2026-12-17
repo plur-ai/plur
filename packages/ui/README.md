@@ -72,10 +72,11 @@ That is the whole integration. Serve the string, write it to a file, or hand it 
 | `recallCount(row)` / `createdOn(row)` | The two derived fields the views depend on |
 | `htmlEscape(text)` | Escaping, exported so hosts can extend the markup safely |
 | `CSS` | The stylesheet, if you are composing your own page |
+| `buildGraph({ engrams, history?, now, anonymise? })` / `renderGraph(data)` | The graph over time behind `plur graph`, as one offline page |
 
 ## Design notes
 
-**No JavaScript.** Expanding a record uses native `<details>`. That keeps the page identical whether it is served from a bare HTTP server or embedded in a host's web shell, makes it keyboard-operable for free, and means no bundler and no CSP exemption.
+**No JavaScript** in the viewer (the page of `plur graph` is an animation and has its own script, under a policy that blocks every network request). Expanding a record uses native `<details>`. That keeps the page identical whether it is served from a bare HTTP server or embedded in a host's web shell, makes it keyboard-operable for free, and means no bundler and no CSP exemption.
 
 **Everything is escaped.** Engram statements are user data and people store code in their memory.
 
