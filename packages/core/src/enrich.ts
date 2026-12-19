@@ -10,12 +10,15 @@
  * to one `memory_class`: experiences and failure lessons are episodic, rules
  * and tool pointers procedural, facts and preferences semantic.
  *
- * Writes. `learn` accepts `structured_data: { body?, kind?, outcome? }` and
- * nothing else. The body is the structured form (when to apply, what to do,
- * why, pitfalls, anchors) and is part of the search text (`engramSearchText`,
- * search-text v2). Every other `structured_data` key is either PLUR's own
- * bookkeeping (`_routed`, `_outbox`, …), which a caller must not be able to
- * forge, or an extension nobody validates — so both are refused.
+ * Writes. `learn` validates the core capture keys (`body`, `kind`, `outcome`)
+ * strictly and preserves caller-supplied custom/vertical keys (e.g. `vertical`,
+ * `epistemic_status`, `hypothesis_id`, `evidence`, `falsification_reason`, or
+ * namespaced vertical sidecar objects such as `quant`) as clean JSON values
+ * (RFC v2.1). `body` is part of the search text (`engramSearchText`,
+ * search-text v2). PLUR's own bookkeeping keys (`_`-prefixed such as `_routed`,
+ * `_outbox`, …) and core-managed control/enrichment keys (`pin_request`,
+ * `enrichment`, `constructor`, `prototype`) are refused so a caller cannot
+ * forge internal state or pollute prototypes.
  *
  * Enrichment. A host-supplied model labels existing engrams; the label goes
  * to `structured_data.enrichment` and nowhere else. `knowledge_type` is never
@@ -59,13 +62,32 @@ export const ENRICHER_VERSION = 'plur-enrich-1'
 export const MAX_STRUCTURED_BODY_CHARS = 2000
 /** Longest stated outcome. An outcome is a word or a phrase, not a story. */
 export const MAX_OUTCOME_CHARS = 200
+/** Maximum UTF-8 JSON size for a single caller-supplied custom/vertical `structured_data` key (8 KB, matching extension slots). */
+export const MAX_CUSTOM_STRUCTURED_KEY_BYTES = 8 * 1024
+/** Maximum nesting depth for caller-supplied custom/vertical `structured_data` values. */
+const MAX_CUSTOM_STRUCTURED_DEPTH = 16
 
-/** The `structured_data` a write may supply. */
+/** Non-underscore `structured_data` keys reserved for PLUR core or JS prototype safety. */
+export const RESERVED_STRUCTURED_DATA_KEYS: ReadonlySet<string> = new Set([
+  'pin_request',
+  'enrichment',
+  'constructor',
+  'prototype',
+])
+
+const FORBIDDEN_NESTED_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+])
+
+/** The `structured_data` a write may supply: core capture fields plus caller-supplied vertical/custom keys. */
 export interface LearnStructuredData {
   body?: string
   kind?: EngramKind
   /** `success` / `failure`, or a short phrase when the source states something more specific. */
   outcome?: string
+  [key: string]: unknown
 }
 
 /** Thrown for a `structured_data` that does not validate. */
@@ -76,13 +98,69 @@ export class StructuredDataError extends TypeError {
   }
 }
 
+/** Validate and deep-clone a JSON-compatible value for a caller-supplied `structured_data` key. */
+function cloneCustomStructuredValue(value: unknown, key: string, depth: number, seen: Set<object>): unknown {
+  if (depth > MAX_CUSTOM_STRUCTURED_DEPTH) {
+    throw new StructuredDataError(`"${key}" exceeds maximum nesting depth of ${MAX_CUSTOM_STRUCTURED_DEPTH}`)
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new StructuredDataError(`"${key}" must contain only finite numbers`)
+    return value
+  }
+  if (typeof value !== 'object') {
+    throw new StructuredDataError(`"${key}" contains unsupported value of type ${typeof value}`)
+  }
+  if (seen.has(value)) {
+    throw new StructuredDataError(`"${key}" must not contain circular references`)
+  }
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return value.map(item => {
+        if (item === undefined) {
+          throw new StructuredDataError(`"${key}" array elements must be JSON values (not undefined)`)
+        }
+        return cloneCustomStructuredValue(item, key, depth + 1, seen)
+      })
+    }
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) {
+      throw new StructuredDataError(`"${key}" must contain plain JSON objects`)
+    }
+    const out: Record<string, unknown> = {}
+    for (const [nestedKey, nestedValue] of Object.entries(value as Record<string, unknown>)) {
+      if (nestedValue === undefined) continue
+      if (FORBIDDEN_NESTED_KEYS.has(nestedKey)) {
+        throw new StructuredDataError(`"${key}" contains reserved key "${nestedKey}"`)
+      }
+      out[nestedKey] = cloneCustomStructuredValue(nestedValue, key, depth + 1, seen)
+    }
+    return out
+  } finally {
+    seen.delete(value)
+  }
+}
+
+function sanitizeCustomStructuredValue(key: string, value: unknown): unknown {
+  const cloned = cloneCustomStructuredValue(value, key, 0, new Set())
+  const bytes = Buffer.byteLength(JSON.stringify(cloned), 'utf8')
+  if (bytes > MAX_CUSTOM_STRUCTURED_KEY_BYTES) {
+    throw new StructuredDataError(`"${key}" is ${bytes} bytes; keep each custom key under ${MAX_CUSTOM_STRUCTURED_KEY_BYTES} bytes`)
+  }
+  return cloned
+}
+
 /**
  * Validate a write's `structured_data`; returns a clean copy (only the keys
- * present) or undefined. Throws {@link StructuredDataError}.
+ * present) or undefined. Core fields (`body`, `kind`, `outcome`) are strictly
+ * validated; PLUR bookkeeping keys (`_`-prefixed) and core-reserved keys are
+ * refused; caller-supplied custom/vertical keys are validated as bounded JSON
+ * values and preserved. Throws {@link StructuredDataError}.
  */
 export function validateLearnStructuredData(sd: unknown): LearnStructuredData | undefined {
   if (sd === undefined || sd === null) return undefined
-  if (typeof sd !== 'object' || Array.isArray(sd)) throw new StructuredDataError('must be an object with body, kind and/or outcome')
+  if (typeof sd !== 'object' || Array.isArray(sd)) throw new StructuredDataError('must be an object')
   const out: LearnStructuredData = {}
   for (const [key, value] of Object.entries(sd as Record<string, unknown>)) {
     if (value === undefined) continue
@@ -115,11 +193,14 @@ export function validateLearnStructuredData(sd: unknown): LearnStructuredData | 
         break
       }
       default:
-        throw new StructuredDataError(
-          key.startsWith('_')
-            ? `"${key}" is reserved for PLUR's own bookkeeping`
-            : `unknown key "${key}"; a write may set body, kind and outcome`,
-        )
+        if (!key.trim()) {
+          throw new StructuredDataError('key must be a non-empty string')
+        }
+        if (key.startsWith('_') || RESERVED_STRUCTURED_DATA_KEYS.has(key)) {
+          throw new StructuredDataError(`"${key}" is reserved for PLUR's own bookkeeping`)
+        }
+        out[key] = sanitizeCustomStructuredValue(key, value)
+        break
     }
   }
   return Object.keys(out).length > 0 ? out : undefined

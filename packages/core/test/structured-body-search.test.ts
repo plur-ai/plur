@@ -15,8 +15,9 @@
  *  - the search-text version is part of the stamp the Postgres tier stores, so
  *    rows written before the body counted are stale and rebuilt in the
  *    background (gated on PLUR_TEST_POSTGRES_URL);
- *  - learn and the remote-routed constructor accept a validated
- *    `structured_data` {body, kind, outcome} and refuse anything else.
+ *  - learn and the remote-routed constructor validate `structured_data`
+ *    ({body, kind, outcome} + caller-supplied custom keys) and refuse invalid
+ *    core fields or forged bookkeeping/reserved keys.
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
@@ -199,8 +200,9 @@ describe('learn validates structured_data', () => {
     ['an unknown outcome', { outcome: 'maybe' }],
     ['a non-string body', { body: 42 }],
     ['an over-long body', { body: 'x '.repeat(1500) }],
-    ['an unknown key', { colour: 'blue' }],
     ['a forged bookkeeping key', { _routed: { scope: 'group:x' } }],
+    ['a reserved core key (pin_request)', { pin_request: { by: 'agent' } }],
+    ['a reserved core key (enrichment)', { enrichment: { kind: 'rule' } }],
   ])('refuses %s', async (_label, sd) => {
     await expect(plur.learn('Some statement', { scope: 'global', structured_data: sd as any })).rejects.toThrow(/structured_data/)
   })

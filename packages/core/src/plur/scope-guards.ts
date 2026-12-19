@@ -397,7 +397,8 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
         throw new TypeError(`plur.${fn}: pinned_priority must be an integer from 1 to 100, got ${String(p)}`)
       }
     }
-    // Body / kind / outcome only, validated before any lock or routing.
+    // Validate structured_data (core capture fields + caller-supplied vertical/custom keys;
+    // reserved bookkeeping keys refused) before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
     validateLearnStructuredData(context?.structured_data)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
