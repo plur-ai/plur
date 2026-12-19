@@ -20,6 +20,23 @@ import type { LearnContext } from '../types.js'
 import { LLM_BREAKER_COOLDOWN_MS, LLM_BREAKER_THRESHOLD, LLM_BREAKER_WINDOW_MS } from './helpers.js'
 import type { WritePass } from './write-pass.js'
 
+/** Deep equality for validated JSON-compatible `structured_data` values (independent of object key order). */
+function deepJsonEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a)) {
+    const ba = b as unknown[]
+    return a.length === ba.length && a.every((v, i) => deepJsonEqual(v, ba[i]))
+  }
+  const ao = a as Record<string, unknown>
+  const bo = b as Record<string, unknown>
+  const aKeys = Object.keys(ao)
+  const bKeys = Object.keys(bo)
+  if (aKeys.length !== bKeys.length) return false
+  return aKeys.every(k => Object.hasOwn(bo, k) && deepJsonEqual(ao[k], bo[k]))
+}
+
 export interface LearnDedupMethods {
   /** @internal */
   _recordDuplicate(hit: Engram, engrams: Engram[], scope: string, context: LearnContext | undefined, statement?: string): Promise<Engram>
@@ -463,9 +480,8 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
     try { incoming = validateLearnStructuredData(context?.structured_data) } catch { incoming = undefined }
     const sd = (hit.structured_data ?? {}) as Record<string, unknown>
     if (incoming) {
-      for (const key of ['body', 'kind', 'outcome'] as const) {
-        const v = incoming[key]
-        if (v !== undefined && v !== sd[key]) return true
+      for (const [key, v] of Object.entries(incoming)) {
+        if (v !== undefined && !deepJsonEqual(v, sd[key])) return true
       }
     }
     const why = typeof context?.rationale === 'string' ? context.rationale.trim() : ''

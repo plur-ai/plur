@@ -86,7 +86,7 @@ export interface LearnContext {
   defaultScope?: string | null
   /** Fallback for `learn.reinforce_exact` when absent from config.yaml. Not persisted. */
   reinforce_exact_default?: boolean
-  /** Structured memory (`body`, `kind`, optional `outcome`). `body` is indexed for recall; `_`-prefixed keys are reserved. */
+  /** Structured memory (`body`, `kind`, optional `outcome`, plus caller-supplied custom/vertical keys). `body` is indexed for recall; `_`-prefixed and core-managed keys are reserved. */
   structured_data?: LearnStructuredData
 }
 

@@ -334,6 +334,7 @@ export {
 } from './consolidate.js'
 export {
   ENRICH_KINDS, KIND_TO_MEMORY_CLASS, TASK_FAMILIES, OUTCOMES, ENRICHER_VERSION, MAX_STRUCTURED_BODY_CHARS,
+  MAX_CUSTOM_STRUCTURED_KEY_BYTES, RESERVED_STRUCTURED_DATA_KEYS,
   validateLearnStructuredData, StructuredDataError, buildEnrichPrompt, parseEnrichReply, isEnriched, enrichRow,
   type EngramKind, type TaskFamily, type Outcome, type LearnStructuredData, type EnrichLabel, type EnrichmentBlock,
 } from './enrich.js'
