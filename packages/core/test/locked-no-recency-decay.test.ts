@@ -6,7 +6,8 @@
  * fresh 0.65. An unlocked memory still fades.
  */
 import { describe, it, expect } from 'vitest'
-import { scoreEngram, selectAndSpread } from '../src/inject.js'
+import { fadedStrength } from '../src/feedback-order.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const DAY_MS = 86_400_000
@@ -22,8 +23,7 @@ const mk = (id: string, statement: string, strength: number, daysUnused: number,
   })
 
 const PROMPT = 'deploy the billing service rollout'
-const words = new Set(PROMPT.split(/\W+/).filter(w => w.length > 2))
-const score = (e: ReturnType<typeof mk>) => scoreEngram(e as never, PROMPT, words, [], undefined, false)
+const score = (e: ReturnType<typeof mk>) => fadedStrength(e as never)
 
 describe('a locked memory keeps its rank with disuse', () => {
   it('a locked memory unused for 60 days scores like the same memory used today', () => {
@@ -42,7 +42,7 @@ describe('a locked memory keeps its rank with disuse', () => {
     const locked = mk('ENG-2026-1019-005', 'Deploy the billing service rollout using plan alpha', 0.7, 60, 'locked')
     const unlocked = mk('ENG-2026-1019-006', 'Deploy the billing service rollout using plan bravo', 0.7, 60, 'decided')
     const fresh = mk('ENG-2026-1019-007', 'Deploy the billing service rollout using plan charlie', 0.65, 0, 'decided')
-    const r = selectAndSpread({ prompt: PROMPT }, [unlocked, fresh, locked] as never, [])
+    const r = selectUnified({ prompt: PROMPT }, [unlocked, fresh, locked] as never, [])
     const order = [...r.directives, ...r.constraints, ...r.consider].map(e => e.id)
     expect(order).toEqual(expect.arrayContaining([locked.id, unlocked.id, fresh.id]))
     expect(order.indexOf(locked.id)).toBeLessThan(order.indexOf(fresh.id))

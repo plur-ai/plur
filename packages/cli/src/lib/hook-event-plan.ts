@@ -199,6 +199,15 @@ export function extractEventTask(input: Record<string, unknown>, event: string):
   }
 }
 
+/**
+ * Strip the synthetic event label prefix ("skill:", "agent:", "subagent:")
+ * before passing an event task to retrieval so the prefix word never pollutes
+ * BM25 or semantic ranking (#2030).
+ */
+export function eventSearchQuery(task: string): string {
+  return task.replace(/^(?:skill|agent|subagent):\s*/i, '').trim() || task
+}
+
 /** The agent a hook payload names, for agent-scoped memory isolation. */
 export function hookAgent(input: Record<string, unknown>): { requester?: { agent: string } } {
   const agent = typeof input.agent_type === 'string' ? input.agent_type.trim() : ''

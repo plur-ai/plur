@@ -5,7 +5,8 @@
  * Model: spec/formal/PlurSpec/ScopeInject.lean (`estimate_covers_render`).
  */
 import { describe, it, expect } from 'vitest'
-import { estimateTokens, formatLayer1, formatLayer3, selectAndSpread } from '../src/inject.js'
+import { estimateTokens, formatLayer1, formatLayer3 } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const base = {
@@ -20,7 +21,7 @@ describe('estimateTokens covers the rendered entry', () => {
         domain: 'ops.deploy', temporal: { learned_at: '2026-08-01', valid_until: '2026-09-01' } }),
       claim_class: 'inferred', commitment: 'leaning',
     }
-    const r = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [e as never], [],
+    const r = selectUnified({ prompt: 'deploy', maxTokens: 5000 }, [e as never], [],
       { expiry: { mode: 'soft', grace_days: 3650 } })
     const wire = [...r.directives, ...r.constraints][0]
     const out = formatLayer3(wire)

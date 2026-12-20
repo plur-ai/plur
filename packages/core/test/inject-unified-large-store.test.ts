@@ -38,13 +38,6 @@ describe('unified injection on a large store', () => {
     expect(rank).toBeLessThan(3)
   }, 60_000)
 
-  it('legacy injection crowds the target out', async () => {
-    const plur = new Plur({ path: dir })
-    const r = await plur.inject(LARGE_QUERY, { mode: 'legacy' })
-    expect(r.injected_ids).not.toContain(TARGET_ID)
-    expect(r.selection).toBe('legacy')
-  }, 60_000)
-
   it('unified injection delivers the target, within the budget, with pins in their share', async () => {
     const plur = new Plur({ path: dir })
     const r = await plur.inject(LARGE_QUERY, { mode: 'unified' })

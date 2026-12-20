@@ -38,7 +38,6 @@ const reads = (p: Plur, requester: Requester | undefined, limit = 20) => Promise
   p.recallHybrid(Q, { requester, limit }).then(r => r.map(e => e.id)),
   p.list({ requester }).then(r => r.map(e => e.id)),
   p.inject(Q, { requester, mode: 'unified' }).then(r => r.injected_ids),
-  p.inject(Q, { requester, mode: 'legacy' }).then(r => r.injected_ids),
 ])
 
 describe('readers', () => {

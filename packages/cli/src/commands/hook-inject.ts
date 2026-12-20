@@ -33,7 +33,7 @@ import {
   EVENT_HYBRID_DEADLINE_DEFAULT_MS, EVENT_CEILING_DEFAULT_MS, EVENT_WATCHDOG_LOCK_WAIT_MS,
   EVENT_MODEL_CHECK_MS, EVENT_HYBRID_DEADLINE_MS, EVENT_CEILING_MS, eventWatchdogBudgetMs,
   planEventRetrieval, eventInjectOptions, injectForHook, ABANDONED_HYBRID_WAIT_MS,
-  settleWithin, extractEventTask, hookAgent, hookQueryContext, type EventRetrievalPlan,
+  settleWithin, extractEventTask, eventSearchQuery, hookAgent, hookQueryContext, type EventRetrievalPlan,
 } from '../lib/hook-event-plan.js'
 
 export {
@@ -299,6 +299,7 @@ async function runEventInjection(
   const pinEpoch = pins.contextId ? readPinMarker(pins.contextId)?.epoch ?? 0 : 0
   const remoteOnly = !!plur.remoteOnlyFolder()
   const queryContext = hookQueryContext(plur, input, task, true, projectConfig.scope, dir)
+  const searchTask = eventSearchQuery(task)
   const eventOpts = {
     ...hookAgent(input),
     ...eventInjectOptions({
@@ -327,11 +328,11 @@ async function runEventInjection(
   let outcome: Awaited<ReturnType<typeof injectForHook<typeof eventOpts, Awaited<ReturnType<Plur['inject']>>>>>
   try {
     outcome = plan.mode === 'hybrid'
-      ? await injectForHook(plur, task, eventOpts, EVENT_HYBRID_DEADLINE_MS, {
+      ? await injectForHook(plur, searchTask, eventOpts, EVENT_HYBRID_DEADLINE_MS, {
         onHybridError,
         onHybridInFlight: v => { ctx.hybridInFlight = v },
       })
-      : { result: await plur.inject(task, eventOpts), mode: 'bm25', hybrid: null, pending: null }
+      : { result: await plur.inject(searchTask, eventOpts), mode: 'bm25', hybrid: null, pending: null }
   } finally {
     if (!(outcome! && outcome.mode === 'bm25' && outcome.hybrid)) {
       releaseInjectLock(plan.hold)

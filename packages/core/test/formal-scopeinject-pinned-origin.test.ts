@@ -11,7 +11,8 @@
  * Model: spec/formal/PlurSpec/ScopeInject.lean (`pinned_priority`).
  */
 import { describe, it, expect } from 'vitest'
-import { selectAndSpread, estimateTokens } from '../src/inject.js'
+import { estimateTokens } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const mk = (id: string, statement: string, extra: Record<string, unknown> = {}) => ({
@@ -35,7 +36,7 @@ describe('pinned origin priority across section passes', () => {
   it('a pack pinned directive does not displace a primary pinned constraint', () => {
     const P = sized('ENG-2026-0920-101', 450, { pinned: true, polarity: 'dont' }) // primary, constraint
     const Q = sized('ENG-2026-0920-102', 300, { pinned: true, polarity: 'do' })   // pack, directive
-    const r = selectAndSpread({ prompt: 'anything', maxTokens: 1000 }, [P], [pack('pk', [Q])])
+    const r = selectUnified({ prompt: 'anything', maxTokens: 1000 }, [P], [pack('pk', [Q])])
     const got = [...r.directives, ...r.constraints].map(e => e.id)
     expect(got).toContain(P.id)
     expect(got).not.toContain(Q.id)
@@ -45,7 +46,7 @@ describe('pinned origin priority across section passes', () => {
   it('good case: both pins arrive when they fit the pinned sub-budget', () => {
     const P = sized('ENG-2026-0920-103', 300, { pinned: true, polarity: 'dont' })
     const Q = sized('ENG-2026-0920-104', 150, { pinned: true, polarity: 'do', _pack: 'pk' }) // the rendered entry names the pack
-    const r = selectAndSpread({ prompt: 'anything', maxTokens: 1000 }, [P], [pack('pk', [Q])])
+    const r = selectUnified({ prompt: 'anything', maxTokens: 1000 }, [P], [pack('pk', [Q])])
     expect(r.constraints.map(e => e.id)).toEqual([P.id])
     expect(r.directives.map(e => e.id)).toEqual([Q.id])
     expect(r.omitted_pinned).toEqual([])

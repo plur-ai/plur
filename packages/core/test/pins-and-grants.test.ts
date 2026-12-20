@@ -26,7 +26,7 @@ const pinsFor = async (plur: Plur, options: object) => {
 const TEAM = 'stores:\n  - path: /nonexistent/team.yaml\n    scope: group:team/x\n'
 
 describe('which pins load without matching the task', () => {
-  for (const mode of ['unified', 'legacy']) {
+  for (const mode of ['unified']) {
     const cases: Array<[string, string, object, string[]]> = [
       ['a project session: general pins, this machine\'s, and the project\'s', '', { scope: 'project:a' }, ['global', 'local', 'project:a', 'project:a:ui']],
       ['no scope: general pins and this machine\'s', '', {}, ['global', 'local']],

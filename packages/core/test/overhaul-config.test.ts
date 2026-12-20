@@ -46,8 +46,8 @@ describe('overhaul config keys', () => {
     expect(resolveLearnConfig(empty)).toEqual({ reinforce_exact: false })
   })
 
-  it('keeps legacy injection reachable as the rollback path', () => {
-    expect(resolveInjectionOverhaul(PlurConfigSchema.parse({ injection: { mode: 'legacy' } })).mode).toBe('legacy')
+  it('drops removed legacy injection mode and falls back to unified', () => {
+    expect(resolveInjectionOverhaul(PlurConfigSchema.parse({ injection: { mode: 'legacy' } })).mode).toBe('unified')
     // An invalid value is dropped on its own, so the default (unified) applies.
     expect(resolveInjectionOverhaul(PlurConfigSchema.parse({ injection: { mode: 'bogus' } })).mode).toBe('unified')
   })

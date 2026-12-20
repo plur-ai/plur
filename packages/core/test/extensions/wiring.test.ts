@@ -186,7 +186,6 @@ const READS: Record<string, Read> = {
   recallSemantic: async (p, q, o) => ids(await p.recallSemantic(q, o)),
   similaritySearch: async (p, q, o) => (await p.similaritySearch(q, o)).map(r => r.engram.id),
   inject: async (p, q, o) => (await p.inject(q, o)).injected_ids,
-  injectLegacy: async (p, q, o) => (await p.inject(q, { ...o, mode: 'legacy' })).injected_ids,
   injectHybrid: async (p, q, o) => (await p.injectHybrid(q, o)).injected_ids,
 }
 

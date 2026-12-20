@@ -258,8 +258,8 @@ export interface InjectOptions {
   remote_project?: RemoteProjectConfig
   /** Include the always-on pinned slot (default true; pass false when pins are already in context). */
   include_pinned?: boolean
-  /** Per-call override of `injection.mode` (`legacy` or `unified`). */
-  mode?: 'legacy' | 'unified'
+  /** Selection mode (`unified` only; legacy mode was removed in 0.26). */
+  mode?: 'unified'
   /** Unified mode: rewrite lexical query (default true, except false for `source: 'hook'` unless enabled). */
   query_rewrite?: boolean
   /** Session context appended to the local search query (`buildInjectionQuery`); remote leg receives task alone. */
@@ -301,8 +301,8 @@ export interface InjectionResult {
   omitted_pinned?: Array<{ id: string; cost: number; reason: 'pinned-sub-budget' | 'total-budget' | 'hard-tier-cap' | 'soft-tier-budget' }>
   /** The query this injection searched with, exactly, when `query_context` extended it. */
   query?: string
-  /** Which selection built the block (`injection.mode` or the per-call `mode`). */
-  selection?: 'legacy' | 'unified'
+  /** Which selection built the block (`unified`). */
+  selection?: 'unified'
   /** Whether the always-on slot was offered (`include_pinned`). */
   pins_included?: boolean
   /** The pinned share of the budget in tokens, when pins were offered. */

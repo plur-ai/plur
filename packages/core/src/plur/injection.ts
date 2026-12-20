@@ -38,13 +38,13 @@ export interface InjectionMethods {
   injectHybrid(task: string, options?: InjectOptions): Promise<InjectionResult>
 
   /** @internal */
-  _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined>
+  _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined>
 
   /** @internal */
   _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string, pass?: ServePass | null): Promise<InjectionResult>
 
   /** @internal */
-  _injectionMode(options?: InjectOptions): 'legacy' | 'unified'
+  _injectionMode(options?: InjectOptions): 'unified'
 
   /** Resolved injection settings with defaults applied (e.g. `query_min_terms` for adapters). */
   injectionSettings(): ReturnType<typeof resolveInjectionOverhaul>
@@ -76,7 +76,6 @@ async function runSemanticLeg(
   plur: Plur,
   query: string,
   local: InjectOptions | undefined,
-  unifiedSelection: boolean,
   storePath: boolean,
   deadlineAt: number,
 ): Promise<SemanticLegOutcome> {
@@ -91,7 +90,7 @@ async function runSemanticLeg(
     if (await semanticModelState() === 'missing') { modelMissing = true; return }
     if (storePath) { embeddingBoosts = new Map(); return }
     try {
-      embeddingBoosts = await plur._corpusMeaningBoosts(query, local, unifiedSelection, semanticAbort.signal, deadlineAt)
+      embeddingBoosts = await plur._corpusMeaningBoosts(query, local, semanticAbort.signal, deadlineAt)
     } catch (err) {
       embedFailure = (err as Error)?.message ?? String(err)
       logger.warning(`[plur] injectHybrid: embeddings failed (${embedFailure}) — keyword-only injection.`)
@@ -204,10 +203,9 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       remote_project: options?.remote_project,
     }, deadlineAt)
 
-    const unifiedSelection = this._injectionMode(options) === 'unified'
     const storePath = this._injectionStore() !== null
     const { boosts, semanticComplete, modelMissing, embedFailure: legFailure } =
-      await runSemanticLeg(this, query, local, unifiedSelection, storePath, deadlineAt)
+      await runSemanticLeg(this, query, local, storePath, deadlineAt)
     let embedFailure = legFailure
     // Embeddings the user turned off are never flagged as a degraded injection.
     let st = this.embedderStatus()
@@ -228,8 +226,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     return applyHybridStatus(this, result, semanticComplete, modelMissing, embedFailure, st)
   },
 
-  async _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, unifiedSelection: boolean, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined> {
-    return computeCorpusMeaningBoosts(this, query, options, unifiedSelection, signal, deadlineAt)
+  async _corpusMeaningBoosts(query: string, options: InjectOptions | undefined, signal: AbortSignal | undefined, deadlineAt: number | undefined): Promise<Map<string, number> | undefined> {
+    return computeCorpusMeaningBoosts(this, query, options, signal, deadlineAt)
   },
 
   async _formatInjection(task: string, options?: InjectOptions, embeddingBoosts?: Map<string, number>, remote?: { engrams: Engram[]; boosts: Map<string, number> }, deadlineAt?: number, intentTask?: string, pass?: ServePass | null): Promise<InjectionResult> {
@@ -250,8 +248,8 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
     return finishExtensionInjection(this, pass, result, included, options, budget, contextTokens, meaning)
   },
 
-  _injectionMode(options?: InjectOptions): 'legacy' | 'unified' {
-    return options?.mode ?? resolveInjectionOverhaul(this.config).mode
+  _injectionMode(): 'unified' {
+    return 'unified'
   },
 
   injectionSettings(): ReturnType<typeof resolveInjectionOverhaul> {

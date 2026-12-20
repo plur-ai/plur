@@ -182,38 +182,6 @@ anchors:
       marker.
     tests:
       - packages/core/test/pinned-quota.test.ts::a row cannot claim primary origin by shipping its own marker
-  packages/core/src/inject.ts#remainingAfterSections:
-    kind: guarantee
-    rule: The whole injection, including the consider pool and spreading activation, never exceeds the token budget.
-    lean:
-      - PlurSpec/ScopeInject.lean:total_le_budget
-      - PlurSpec/ScopeInject.lean:tokens_used_bound
-      - PlurSpec/ScopeInject.lean:sections_le_budget
-      - PlurSpec/ScopeInject.lean:pools_le_budget
-    tests:
-      - packages/core/test/formal-apply-budget-inject.test.ts::holds across budgets, including tiny ones
-      - packages/core/test/formal-inject-budget-sections.test.ts::holds across pinned shares and budgets
-    promises:
-      - INJ-2
-  packages/core/src/inject.ts#scoreEngram:
-    kind: guarantee
-    rule: >-
-      Under a project scope filter, personal scopes and scopes granted by mounted stores stay visible; only shared
-      scopes matching neither are excluded.
-    tests:
-      - packages/core/test/inject-scopes.test.ts::the mounted scope passes a project-scope VISIBILITY filter
-      - "packages/core/test/inject-scopes.test.ts::REGRESSION: without a mount the same group scope stays excluded"
-  packages/core/src/inject.ts#selectAndSpread:
-    kind: guarantee
-    rule: A visible pinned memory is delivered even when it shares no keywords with the task.
-    lean:
-      - PlurSpec/ScopeInject.lean:good_case_reachable
-      - PlurSpec/ScopeInject.lean:tokens_used_bound
-    tests:
-      - packages/core/test/inject.test.ts::pinned engram with no keyword overlap survives the minRelevance filter
-      - >-
-        packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
-        floor gets nothing more
   packages/core/src/inject.ts#pinAlwaysLoads:
     kind: guarantee
     rule: >-

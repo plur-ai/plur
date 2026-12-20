@@ -31,14 +31,11 @@ function inject(s: { dir: string; env: NodeJS.ProcessEnv }): Record<string, unkn
 
 describe('plur inject --json relevance', () => {
   let unified: { dir: string; env: NodeJS.ProcessEnv }
-  let legacy: { dir: string; env: NodeJS.ProcessEnv }
   beforeAll(() => {
     unified = setup('injection:\n  mode: unified\n')
-    legacy = setup('injection:\n  mode: legacy\n')
   }, 60_000)
   afterAll(() => {
     rmSync(unified.dir, { recursive: true, force: true })
-    rmSync(legacy.dir, { recursive: true, force: true })
   })
 
   it('unified mode reports the relevance signals', () => {
@@ -47,9 +44,5 @@ describe('plur inject --json relevance', () => {
     expect(out.relevance).toHaveProperty('top_fused')
     expect(out.relevance).toHaveProperty('top_keyword')
     expect(out.relevance).toHaveProperty('gated', false)
-  }, 60_000)
-
-  it('legacy mode leaves the field out', () => {
-    expect(inject(legacy)).not.toHaveProperty('relevance')
   }, 60_000)
 })

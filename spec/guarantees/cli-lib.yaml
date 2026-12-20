@@ -622,6 +622,11 @@ anchors:
       plan-mode tool call, and the first prompt already read the team store for this context.'
     tests:
     - packages/cli/test/hook-inject-event-safety.test.ts
+  packages/cli/src/lib/hook-event-plan.ts#eventSearchQuery:
+    kind: guarantee
+    rule: 'Strip the synthetic event label prefix ("skill:", "agent:", "subagent:") before retrieval so the prefix word never pollutes BM25 or semantic ranking (#2030).'
+    tests:
+    - packages/cli/test/hook-query.test.ts::strips synthetic event label prefixes before retrieval (#2030)
   packages/cli/src/lib/hook-event-plan.ts#hookQueryContext:
     kind: guarantee
     rule: Never throws.

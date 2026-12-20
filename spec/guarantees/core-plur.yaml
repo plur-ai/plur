@@ -784,13 +784,6 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::the workspace dial scope is never recorded as a
         session
-  packages/core/src/injection/format.ts#legacySelection.grantedScopes:
-    kind: guarantee
-    rule: Mounted-store visibility grants never widen the caller's scope authorization list during injection.
-    tests:
-      - "packages/core/test/scope-pushdown.test.ts::#775 SECURITY: grants never widen the scopes authorization allow-list"
-    promises:
-      - PRV-3
   packages/core/src/plur/injection.ts#st:
     kind: guarantee
     rule: Embeddings the user turned off are never flagged as a degraded injection.

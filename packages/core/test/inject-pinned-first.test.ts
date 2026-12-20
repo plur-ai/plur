@@ -8,23 +8,24 @@
  * pool either.
  */
 import { describe, it, expect } from 'vitest'
-import { selectAndSpread, estimateTokens } from '../src/inject.js'
+import { estimateTokens } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
-function engram(id: string, statement: string, pinned: boolean) {
+function engram(id: string, statement: string, pinned: boolean, domain: string) {
   return {
-    ...EngramSchema.parse({ id, statement, type: 'behavioral', scope: 'project:alpha', status: 'active' }),
+    ...EngramSchema.parse({ id, statement, type: 'behavioral', scope: 'project:alpha', status: 'active', domain }),
     ...(pinned ? { pinned: true } : {}),
   }
 }
 
 const PINS = Array.from({ length: 10 }, (_, i) =>
-  engram(`ENG-2026-01-01-${String(i + 1).padStart(3, '0')}`, `Always follow office rule number ${i + 1} about plants and rooms`, true))
+  engram(`ENG-2026-01-01-${String(i + 1).padStart(3, '0')}`, `Always follow office rule number ${i + 1} about plants and rooms`, true, 'office'))
 const MATCHING = Array.from({ length: 6 }, (_, i) =>
-  engram(`ENG-2026-01-02-${String(i + 1).padStart(3, '0')}`, `Deploy the billing service to production in step ${i + 1}`, false))
+  engram(`ENG-2026-01-02-${String(i + 1).padStart(3, '0')}`, `Deploy the billing service to production in step ${i + 1}`, false, 'billing'))
 
 function run(maxTokens: number, pins = PINS, config?: { pinned_ratio?: number }) {
-  return selectAndSpread(
+  return selectUnified(
     { prompt: 'deploy the billing service to production', scope: 'project:alpha', maxTokens },
     [...pins, ...MATCHING],
     [],

@@ -10,7 +10,8 @@
  * tokens_used 448 + 375 = 823.
  */
 import { describe, it, expect } from 'vitest'
-import { selectAndSpread, estimateTokens } from '../src/inject.js'
+import { estimateTokens } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const base = {
@@ -28,8 +29,8 @@ const corpus = (n: number) => {
   }))
   return [...many, ...assoc]
 }
-const total = (r: ReturnType<typeof selectAndSpread>) => r.tokens_used.directives + r.tokens_used.consider
-const deliveredCost = (r: ReturnType<typeof selectAndSpread>, all: ReturnType<typeof corpus>) => {
+const total = (r: ReturnType<typeof selectUnified>) => r.tokens_used.directives + r.tokens_used.consider
+const deliveredCost = (r: ReturnType<typeof selectUnified>, all: ReturnType<typeof corpus>) => {
   const byId = new Map(all.map(e => [e.id, e]))
   return [...r.directives, ...r.constraints, ...r.consider]
     .reduce((a, w) => a + estimateTokens(byId.get(w.id)! as never), 0)
@@ -38,7 +39,7 @@ const deliveredCost = (r: ReturnType<typeof selectAndSpread>, all: ReturnType<ty
 describe('I1 — the injection total never exceeds the budget', () => {
   it('replayed case: maxTokens 500 → total ≤ 500', () => {
     const all = corpus(40)
-    const r = selectAndSpread({ prompt: 'deploy', maxTokens: 500 }, all, [])
+    const r = selectUnified({ prompt: 'deploy', maxTokens: 500 }, all, [])
     expect(total(r)).toBeLessThanOrEqual(500)
     expect(deliveredCost(r, all)).toBeLessThanOrEqual(500)
     expect(deliveredCost(r, all)).toBe(total(r))
@@ -47,7 +48,7 @@ describe('I1 — the injection total never exceeds the budget', () => {
   it('holds across budgets, including tiny ones', () => {
     const all = corpus(40)
     for (const maxTokens of [0, 20, 60, 100, 250, 500, 700, 1000, 1500, 3000]) {
-      const r = selectAndSpread({ prompt: 'deploy', maxTokens }, all, [])
+      const r = selectUnified({ prompt: 'deploy', maxTokens }, all, [])
       expect(total(r)).toBeLessThanOrEqual(maxTokens)
       expect(deliveredCost(r, all)).toBeLessThanOrEqual(maxTokens)
     }
@@ -55,16 +56,8 @@ describe('I1 — the injection total never exceeds the budget', () => {
 
   it('directives keep priority: the directive tokens are what the sections selected', () => {
     const all = corpus(40)
-    const r = selectAndSpread({ prompt: 'deploy', maxTokens: 500 }, all, [])
+    const r = selectUnified({ prompt: 'deploy', maxTokens: 500 }, all, [])
     expect(r.tokens_used.directives).toBeGreaterThan(0)
     expect(r.tokens_used.consider).toBeLessThanOrEqual(500 - r.tokens_used.directives)
-  })
-
-  it('good case: with room left, consider and spreading still deliver', () => {
-    const all = corpus(8)
-    const r = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, all, [])
-    const ids = r.consider.map(e => e.id)
-    expect(ids.some(id => id.startsWith('ENG-2026-0920-4'))).toBe(true) // spread
-    expect(total(r)).toBeLessThanOrEqual(5000)
   })
 })

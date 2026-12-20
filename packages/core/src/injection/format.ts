@@ -21,7 +21,6 @@ import {
   isInjectVisible,
   pinAlwaysLoads,
   pinnedShareRatio,
-  selectAndSpread,
   splitWireSections,
   stripAssociations,
   stripScoring,
@@ -73,7 +72,7 @@ async function resolveFallbackMeaning(
   options: InjectOptions | undefined,
   deadlineAt: number | undefined,
 ): Promise<{ embeddingBoosts: Map<string, number> | undefined; degraded?: StoreRanking['degraded'] }> {
-  const leg = plur._corpusMeaningBoosts(task, options, plur._injectionMode(options) === 'unified', undefined, deadlineAt)
+  const leg = plur._corpusMeaningBoosts(task, options, undefined, deadlineAt)
   const settled: { done: boolean; value?: Map<string, number>; error?: unknown } = deadlineAt === undefined
     ? await leg.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
     : await settleBy(leg, deadlineAt)
@@ -139,55 +138,6 @@ function filterPermittedCorpus(
     ? allPacks
     : allPacks.map(p => ({ ...p, engrams: p.engrams.filter(inScope) })).filter(p => p.engrams.length > 0)
   return { engrams, packs }
-}
-
-async function runLegacyWithPass(
-  plur: Plur,
-  task: string,
-  options: InjectOptions | undefined,
-  engrams: Engram[],
-  packs: LoadedPack[],
-  budget: number,
-  embeddingBoosts: Map<string, number> | undefined,
-  intentTask: string | undefined,
-  includePinned: boolean,
-  pass: ServePass | null | undefined,
-): Promise<InternalInjectionResult> {
-  const admit = pass ? { admit: (e: Engram): boolean => pass.matches(e) && (e.pinned === true || pass.closeEnough(e.id, embeddingBoosts)) } : {}
-  const legacySelection = (more: { onScored?: (s: ReadonlyArray<{ id: string; score: number }>) => void; rescored?: ReadonlyMap<string, number> } = {}): InternalInjectionResult => selectAndSpread(
-    {
-      prompt: task,
-      ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}),
-      scope: options?.scope,
-      // Mounted-scope visibility grants never widen `options.scopes`.
-      grantedScopes: plur._grantedScopes(),
-      maxTokens: budget,
-    },
-    engrams,
-    packs,
-    {
-      spread_cap: plur.config.injection?.spread_cap,
-      spread_budget: plur.config.injection?.spread_budget,
-      expiry: plur.config.expiry,
-      pinned_hard_ratio: plur.config.injection?.pinned_hard_ratio,
-      pinned_ratio: plur.config.injection?.pinned_ratio,
-      include_pinned: includePinned,
-      load: plur._loadContext(engrams, options),
-      now: plur._now(),
-      ...admit,
-      ...more,
-    },
-    embeddingBoosts,
-  )
-  if (!pass) return legacySelection()
-  let scored: ReadonlyArray<{ id: string; score: number }> = []
-  let result = legacySelection({ onScored: s => { scored = s } })
-  if (pass.has.rank && scored.length > 0) {
-    scored = await pass.rank(scored)
-    result = legacySelection({ rescored: new Map(scored.map(s => [s.id, s.score])) })
-  }
-  for (const s of scored) pass.scores.set(s.id, s.score)
-  return result
 }
 
 function countInjectedPacks(result: InternalInjectionResult): Record<string, number> | undefined {
@@ -413,14 +363,11 @@ export async function formatInjection(
   const storeOrder = merged.storeOrder
 
   const { engrams, packs } = filterPermittedCorpus(allEngrams, allPacks, options?.scopes)
-  const selection = plur._injectionMode(options)
+  const selection = 'unified' as const
   const includePinned = options?.include_pinned !== false
-  const unifiedResult = selection === 'unified'
-    ? await plur._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
-      storePool ? { ...storePool, order: storeOrder! } : undefined, pass)
-    : null
+  const unifiedResult = await plur._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
+    storePool ? { ...storePool, order: storeOrder! } : undefined, pass)
   let result: InternalInjectionResult = unifiedResult
-    ?? await runLegacyWithPass(plur, task, options, engrams, packs, budget, embeddingBoosts, intentTask, includePinned, pass)
 
   let extensionContext: string[] = []
   if (pass) ({ result, context: extensionContext } = await plur._finishInjection(pass, result, included, options, wholeBudget, contextTokens, embeddingBoosts))

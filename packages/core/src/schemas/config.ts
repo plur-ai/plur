@@ -189,7 +189,7 @@ export const TensionsConfigSchema = partialKeepAbsent(z.object({
 /** Strict schemas for keys validated by `invalidOverhaulConfigKeys` (main parse drops bad values individually). */
 const OVERHAUL_KEY_SCHEMAS = {
   injection: {
-    mode: z.enum(['legacy', 'unified']),
+    mode: z.literal('unified'),
     recall_limit: z.number().int().min(1),
     prohibition_ratio: z.number().min(0).max(1),
     query_min_terms: z.number().int().min(0),
@@ -258,7 +258,7 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
     pinned_ratio: z.number().min(0).max(1).default(0.5),
     /** Share of the pinned quota allowed for hard pins (bounded to [0, 1]; can never exceed pinned quota). Default 0.5. */
     pinned_hard_ratio: z.number().min(0).max(1).default(0.5),
-    /** Selection mode (`unified` default, `legacy` fallback). Absent keys stay absent and are never written back. */
+    /** Selection mode (`unified`; legacy mode was removed in 0.26). Absent keys stay absent and are never written back. */
     mode: OVERHAUL_KEY_SCHEMAS.injection.mode.optional().catch(undefined),
     /** Unified mode: max recall results considered for the task list (default 20). */
     recall_limit: OVERHAUL_KEY_SCHEMAS.injection.recall_limit.optional().catch(undefined),
@@ -361,7 +361,7 @@ export type PlurConfig = z.infer<typeof PlurConfigSchema>
  * absent key absent (see `partialKeepAbsent`), so the defaults live here.
  */
 export const INJECTION_OVERHAUL_DEFAULTS = {
-  mode: 'unified' as 'legacy' | 'unified',
+  mode: 'unified' as const,
   recall_limit: 20,
   prohibition_ratio: 0.2,
   query_min_terms: 4,
