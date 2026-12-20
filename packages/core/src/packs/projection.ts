@@ -1,3 +1,5 @@
+import { loadEngrams, saveEngrams } from '../engrams.js'
+import { withLock } from '../file-lock.js'
 import type { Engram } from '../schemas/engram.js'
 
 /**
@@ -286,6 +288,23 @@ export function retirePackProjectionsInRows(
     return withPackTombstone(r, nowIso, retireReason)
   })
   return { rows: nextRows, retiredIds }
+}
+
+/**
+ * Synchronously retire all active projected engrams for `packName` in `projPath`.
+ */
+export function retirePackProjectionsFileSync(
+  projPath: string,
+  packName: string,
+  nowIso: string,
+): number {
+  return withLock(projPath, () => {
+    const rows = loadEngrams(projPath)
+    const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, packName, nowIso)
+    if (retiredIds.length === 0) return 0
+    saveEngrams(projPath, nextRows, { allowShrink: true })
+    return retiredIds.length
+  })
 }
 
 /**

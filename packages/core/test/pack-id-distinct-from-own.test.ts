@@ -133,10 +133,12 @@ describe('pack memory ids are distinct from my own memory ids', () => {
     expect((await plur.getById(mine.id))?.statement).toContain('run the migrations first')
 
     await plur.feedback(packId, 'positive')
+    expect((await plur.getById(packId))?.feedback_signals?.positive).toBe(1)
+    // Pack artifact stays immutable on disk (#1023)
     const installed = join(dir, 'packs', 'deploy-tips', 'engrams.yaml')
     const raw = yaml.load(readFileSync(installed, 'utf8')) as { engrams: Array<{ id: string; feedback_signals?: { positive?: number } }> }
     expect(raw.engrams[0].id, 'the pack file keeps its own id').toBe(mine.id)
-    expect(raw.engrams[0].feedback_signals?.positive).toBe(1)
+    expect(raw.engrams[0].feedback_signals?.positive ?? 0).toBe(0)
 
     // Once my memory is gone, its id still does not lead to the pack's text.
     await plur.forget(mine.id)
@@ -191,11 +193,12 @@ describe('pack memory ids are distinct from my own memory ids', () => {
     const listed = (await plur.list({ include_replaced: true })).find(e => e.id === id('ENG-PACK-OLD'))
     expect(listed?.relations?.superseded_by).toEqual([id('ENG-PACK-NEW')])
 
-    // Feedback on a namespaced id still writes back, and the pack file keeps its own references.
+    // Feedback on a namespaced id lands on the projected pack row while the pack artifact stays immutable (#1023).
     await plur.feedback(id('ENG-PACK-NEW'), 'positive')
+    expect((await plur.getById(id('ENG-PACK-NEW')))?.feedback_signals?.positive).toBe(1)
     const raw = yaml.load(readFileSync(join(dir, 'packs', 'release-rules', 'engrams.yaml'), 'utf8')) as { engrams: Array<{ id: string; relations?: { supersedes?: string[] }; feedback_signals?: { positive?: number } }> }
     const rawNew = raw.engrams.find(e => e.id === 'ENG-PACK-NEW')
-    expect(rawNew?.feedback_signals?.positive).toBe(1)
+    expect(rawNew?.feedback_signals?.positive ?? 0).toBe(0)
     expect(rawNew?.relations?.supersedes).toEqual(['ENG-PACK-OLD'])
   })
 
@@ -218,9 +221,11 @@ describe('pack memory ids are distinct from my own memory ids', () => {
       packEngramId('ENG-2026-0101-001', 'release-rules'),
     ]))
     await plur.feedback(packEngramId('ENG-2026-0101-001', 'Release Rules'), 'positive')
+    expect((await plur.getById(packEngramId('ENG-2026-0101-001', 'Release Rules')))?.feedback_signals?.positive).toBe(1)
+    expect((await plur.getById(packEngramId('ENG-2026-0101-001', 'release-rules')))?.feedback_signals?.positive ?? 0).toBe(0)
     const rawOne = yaml.load(readFileSync(join(dir, 'packs', 'one', 'engrams.yaml'), 'utf8')) as { engrams: Array<{ feedback_signals?: { positive?: number } }> }
     const rawTwo = yaml.load(readFileSync(join(dir, 'packs', 'two', 'engrams.yaml'), 'utf8')) as { engrams: Array<{ feedback_signals?: { positive?: number } }> }
-    expect(rawOne.engrams[0].feedback_signals?.positive).toBe(1)
+    expect(rawOne.engrams[0].feedback_signals?.positive ?? 0).toBe(0)
     expect(rawTwo.engrams[0].feedback_signals?.positive ?? 0).toBe(0)
   })
 })

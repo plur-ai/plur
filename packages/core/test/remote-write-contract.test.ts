@@ -111,6 +111,10 @@ const NOT_MODELLED = new Set([
   // that would overrun the local hard-tier cap, because the remote-failure
   // fallback stores the tier locally.
   'pinned_tier', 'pinned_priority',
+  // Open Engram Format v2.1 (0.26.0): vertical metadata, epistemic status, and
+  // reconsider_when triggers. Not transmitted yet until servers accept v2.1
+  // keys on POST /engrams without rejecting unknown fields.
+  'verticals', 'epistemic', 'reconsider_when',
 ])
 
 describe('the remote write contract covers every schema field (#1151)', () => {

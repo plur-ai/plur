@@ -57,8 +57,10 @@ describe('M1: a pack id that only looks like an old-form store id is left alone'
     // rewritten into a store's namespaced form.
     expect((await plur.getById('ENG-PFR-001'))?.id).toBe(packEngramId('ENG-PFR-001', 'fin'))
     await plur.feedback('ENG-PFR-001', 'positive')
+    expect((await plur.getById('ENG-PFR-001'))?.feedback_signals?.positive).toBe(1)
+    // Pack artifact stays immutable on disk (#1023)
     const raw = yaml.load(readFileSync(join(packDir, 'engrams.yaml'), 'utf8')) as any
-    expect(raw.engrams[0].feedback_signals.positive).toBe(1)
+    expect(raw.engrams[0].feedback_signals?.positive ?? 0).toBe(0)
   })
 
   it('a dated old-form id with no row in the store is left unchanged, not rewritten', async () => {

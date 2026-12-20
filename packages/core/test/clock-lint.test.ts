@@ -109,7 +109,6 @@ const ALLOWED: Allowed[] = [
   { file: 'fresh-tail.ts', has: 'const today = now ?? new Date()', why: FALLBACK },
   { file: 'validity.ts', has: 'if (!now) return Date.now()', why: 'evaluationInstant with no value, or an empty one, is the present moment' },
   { file: 'inject.ts', has: 'nowMs: number = Date.now()', why: FALLBACK },
-  { file: 'inject.ts', has: 'const now = config?.now ?? new Date()', why: FALLBACK },
   { file: 'inject-unified.ts', has: 'config.now ? config.now.getTime() : Date.now()', why: FALLBACK },
   { file: 'intent/apply.ts', has: 'now ? now.getTime() : Date.now()', why: FALLBACK },
   { file: 'learn-async.ts', has: '(deps.now?.() ?? new Date()).toISOString()', lines: 2, why: FALLBACK },

@@ -149,11 +149,14 @@ describe('Plur.feedback with source: "auto"', () => {
     }] }))
     const plur = new Plur({ path: dir })
     await plur.feedback(id, 'positive', undefined, { source: 'auto' })
-    const stored = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams[0]
-    // The signal did reach the pack engram, so the unchanged commitment is the rule, not a miss.
-    expect(stored.feedback_signals.positive).toBe(1)
-    expect(stored.activation.retrieval_strength).toBe(0.5)
-    expect(stored.commitment).toBe('exploring')
+    const stored = await plur.getById(id)
+    // The signal did reach the projected pack engram, so the unchanged commitment is the rule, not a miss.
+    expect(stored?.feedback_signals.positive).toBe(1)
+    expect(stored?.activation.retrieval_strength).toBe(0.5)
+    expect(stored?.commitment).toBe('exploring')
+    // Pack artifact stays immutable on disk (#1023)
+    const raw = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams[0]
+    expect(raw.feedback_signals.positive).toBe(0)
   })
 
   it('refuses to send automatic feedback to a remote store', async () => {

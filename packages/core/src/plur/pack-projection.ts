@@ -1,8 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { loadEngrams, matchLegacyPackId, namespacePackEngrams, packEngramId, saveEngrams } from '../engrams.js'
+import { matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
 import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
-import { withLock } from '../file-lock.js'
 import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import type { InstallOptions, InstallResult } from '../packs/install.js'
@@ -13,7 +12,7 @@ import {
   buildProjectedEngram,
   projectPackEngramsIntoRows,
   projectedPackMembership,
-  retirePackProjectionsInRows,
+  retirePackProjectionsFileSync,
 } from '../packs/projection.js'
 import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import type { Engram } from '../schemas/engram.js'
@@ -80,7 +79,8 @@ export async function loadProjectedPackRows(plur: Plur): Promise<Engram[]> {
   if (plur._remoteOnly) return []
   const projPath = packProjectionsPath(plur)
   if (!fs.existsSync(projPath)) return []
-  return await plur._loadCached(projPath)
+  const rows = await plur._loadCached(projPath)
+  return rows.map(e => (typeof e.pack === 'string' && e.pack.length > 0 ? { ...e, _pack: e.pack } as Engram : e))
 }
 
 export async function projectInstalledPack(
@@ -123,13 +123,7 @@ export function retireUninstalledPackSync(plur: Plur, manifestName: string | und
   if (!fs.existsSync(projPath)) return 0
 
   const nowIso = plur._now().toISOString()
-  const retiredCount = withLock(projPath, () => {
-    const rows = loadEngrams(projPath)
-    const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, manifestName, nowIso)
-    if (retiredIds.length === 0) return 0
-    saveEngrams(projPath, nextRows, { allowShrink: true })
-    return retiredIds.length
-  })
+  const retiredCount = retirePackProjectionsFileSync(projPath, manifestName, nowIso)
 
   if (retiredCount > 0) {
     plur._storeAt(projPath).invalidate?.()
@@ -221,6 +215,7 @@ export async function updateInstalledPack(
 
 export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectionMigrationReport> {
   plur._assertWritable()
+  plur._remoteOnlyRefuseLocalStore('Migrating pack projections')
   const installed = plur._loadInstalledPacks()
   if (installed.length === 0) {
     return { migrated_packs: [], projected_engrams: 0, skipped_packs: [] }
@@ -266,8 +261,8 @@ function findPackMatchById(
   id: string,
 ): { packName: string; engram: Engram } | null {
   for (const pack of packs) {
-    const hit = pack.engrams.find(e => e.id === id)
-      ?? pack.engrams.find(e => packEngramId(e.id, pack.manifest.name) === id)
+    const namespaced = packEngramId(id, pack.manifest.name)
+    const hit = pack.engrams.find(e => e.id === id || e.id === namespaced)
     if (hit) return { packName: pack.manifest.name, engram: hit }
   }
   const allRows = packs.flatMap(p => p.engrams.map(row => ({ row, pack: p.manifest.name })))
@@ -275,6 +270,21 @@ function findPackMatchById(
   if (!legacy) return null
   const owner = packs.find(p => p.engrams.some(e => e.id === legacy.id))
   return owner ? { packName: owner.manifest.name, engram: legacy } : null
+}
+
+async function findRawPackDirMatch(
+  plur: Plur,
+  id: string,
+): Promise<{ packName: string; engram: Engram } | null> {
+  if (!fs.existsSync(plur.paths.packs)) return null
+  for (const entry of fs.readdirSync(plur.paths.packs)) {
+    const engramsPath = path.join(plur.paths.packs, entry, 'engrams.yaml')
+    if (!fs.existsSync(engramsPath)) continue
+    const rows = await plur._storeAt(engramsPath).load()
+    const hit = rows.find(e => e.id === id || packEngramId(e.id, entry) === id)
+    if (hit) return { packName: entry, engram: { ...hit, id: packEngramId(hit.id, entry) } }
+  }
+  return null
 }
 
 /**
@@ -291,7 +301,7 @@ export async function feedbackPackWithoutMutatingArtifact(
 ): Promise<void> {
   const day = plur._now().toISOString().slice(0, 10)
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
-  const resolved = findPackMatchById(packs, id)
+  const resolved = findPackMatchById(packs, id) ?? await findRawPackDirMatch(plur, id)
 
   const projPath = packProjectionsPath(plur)
   const handled = await plur._withStoreLock(projPath, async () => {

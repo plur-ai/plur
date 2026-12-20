@@ -176,18 +176,24 @@ describe('pack feedback holds the pack file lock', () => {
 
     await Promise.all([p1.feedback(ids[0], 'positive'), p2.feedback(ids[1], 'positive')])
 
-    const after = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
+    const projFile = join(shared, 'packs', 'projected-engrams.yaml')
+    const after = (yaml.load(readFileSync(projFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
     expect(
       after.map(e => e.feedback_signals?.positive ?? 0),
       'one increment was erased by the other whole-file write',
     ).toEqual([1, 1])
+    // Pack artifact stays immutable on disk (#1023)
+    const artifact = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
+    expect(artifact.map(e => e.feedback_signals?.positive ?? 0)).toEqual([0, 0])
   }, TIMEOUT)
 
   it('a single pack feedback still persists — the lock must not skip the write', async () => {
     const p1 = new Plur({ path: dirA })
     await p1.ready()
     await p1.feedback(ids[0], 'positive')
-    const after = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
-    expect(after.find(e => e.id === ids[0])?.feedback_signals?.positive).toBe(1)
+    const rated = await p1.getById(ids[0])
+    expect(rated?.feedback_signals?.positive).toBe(1)
+    const artifact = (yaml.load(readFileSync(packFile, 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
+    expect(artifact.find(e => e.id === ids[0])?.feedback_signals?.positive ?? 0).toBe(0)
   }, TIMEOUT)
 })
