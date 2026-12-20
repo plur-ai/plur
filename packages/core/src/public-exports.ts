@@ -138,7 +138,7 @@ export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, 
 export { freshTailBoost } from './fresh-tail.js'
 export { type Clock, type ClockOption } from './clock.js'
 export { withoutForgottenText, historyQuotes } from './history.js'
-export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
+export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readAssociationHistory, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type AssociationChange, type AssociationPoint, type AssociationSeries, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
@@ -253,7 +253,8 @@ export type {
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.
 export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
-export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, perSaveRecordsProblem, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
+export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, loadApprovedExtension, perSaveRecordsProblem, type ApprovedExtensionTarget, type ExtensionInspection, type ExtensionState, type LoadApprovedExtensionOptions } from './extensions/loader.js'
+export { policesOf, policyStandIn, type Polices } from './extensions/policy-fallback.js'
 export {
   approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,
 } from './extensions/manage.js'

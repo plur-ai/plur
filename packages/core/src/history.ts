@@ -49,3 +49,9 @@ export {
   type InjectionEventCounts,
   type InjectionSource,
 } from './history-analytics.js'
+export {
+  readAssociationHistory,
+  type AssociationChange,
+  type AssociationPoint,
+  type AssociationSeries,
+} from './association-history.js'

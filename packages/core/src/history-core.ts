@@ -22,6 +22,8 @@ export interface HistoryEvent {
     | 'consolidated_into'
     /** What one extension did in one operation, as counts. `data.extension_id`, `data.session_id`, and the counts of `ExtensionActivity`. */
     | 'extension_activity'
+    /** Co-access associations a recall created or strengthened. `data.links` holds `[source, target, strength_before | null, strength_after]`. */
+    | 'associations_changed'
   /**
    * Engram this event belongs to. Session-level events
    * (`session_scope_changed`) carry no engram — they use `''`, which by
