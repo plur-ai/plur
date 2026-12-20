@@ -1,9 +1,9 @@
 // packages/core/test/meta/pipeline.test.ts
 import { describe, it, expect } from 'vitest'
-import { extractMetaEngrams, type ExtractionResult } from '../../src/meta/pipeline.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { LlmFunction } from '../../src/types.js'
-import type { MetaField } from '../../src/schemas/meta-engram.js'
+import { extractMetaEngrams, type ExtractionResult } from '../src/pipeline.js'
+import type { Engram } from '@plur-ai/core'
+import type { LlmFunction } from '@plur-ai/core'
+import type { MetaField } from '@plur-ai/core'
 
 function makeEngram(id: string, statement: string, domain: string, tags: string[] = []): Engram {
   return {

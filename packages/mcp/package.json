@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/mcpb": "2.1.2",
+    "@plur-ai/ext-meta": "workspace:*",
     "@plur-ai/gateway": "workspace:*",
     "@types/node": "^25.5.0"
   },

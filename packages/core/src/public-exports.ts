@@ -26,7 +26,7 @@ export type {
 
 export { AsyncMutex, KeyedAsyncMutex } from './async-mutex.js'
 export { computeConfidence, computeMetaConfidence, confidenceBand } from './confidence.js'
-export * from './meta/index.js'
+export { givenRatings } from './feedback.js'
 export { classifyPolarity } from './polarity.js'
 export { canonicalize, findProjectConfigPath, readProjectConfig, readProjectConfigFromPath, type ProjectConfig } from './project-config.js'
 export { NO_SESSION, SessionScopeRegistry } from './session-scopes.js'

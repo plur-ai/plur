@@ -228,6 +228,21 @@ importers:
         specifier: ^25.5.0
         version: 25.5.0
 
+  packages/ext-meta:
+    devDependencies:
+      '@plur-ai/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/js-yaml':
+        specifier: ^4.0.0
+        version: 4.0.9
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
+      js-yaml:
+        specifier: '>=4.3.2 <5'
+        version: 4.3.2
+
   packages/gateway:
     dependencies:
       '@plur-ai/core':
@@ -281,6 +296,9 @@ importers:
       '@anthropic-ai/mcpb':
         specifier: 2.1.2
         version: 2.1.2
+      '@plur-ai/ext-meta':
+        specifier: workspace:*
+        version: link:../ext-meta
       '@plur-ai/gateway':
         specifier: workspace:*
         version: link:../gateway

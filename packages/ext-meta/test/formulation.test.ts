@@ -1,10 +1,10 @@
 // packages/core/test/meta/formulation.test.ts
 import { describe, it, expect } from 'vitest'
-import { formulateMetaEngram } from '../../src/meta/formulation.js'
-import type { AlignmentResult } from '../../src/meta/alignment.js'
-import type { LlmFunction } from '../../src/types.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { MetaField } from '../../src/schemas/meta-engram.js'
+import { formulateMetaEngram } from '../src/formulation.js'
+import type { AlignmentResult } from '../src/alignment.js'
+import type { LlmFunction } from '@plur-ai/core'
+import type { Engram } from '@plur-ai/core'
+import type { MetaField } from '@plur-ai/core'
 
 const baseAlignment: AlignmentResult = {
   cluster_id: 'cluster-0',

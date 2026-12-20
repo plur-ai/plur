@@ -1,7 +1,8 @@
 import {
-  confidenceBand, extractMetaEngrams, validateMetaEngram,
+  confidenceBand,
   type LearnContext, type LlmFunction, type MetaField, type TimelineQuery,
 } from '@plur-ai/core'
+import { extractMetaEngrams, validateMetaEngram } from '@plur-ai/ext-meta'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import type { WriteSessionTarget } from './types.js'
 import { VISIBILITY_INPUT, llmEndpointProps } from './schemas.js'

@@ -36,6 +36,7 @@ export default defineConfig({
       'packages/ui',
       'packages/gateway',
       'packages/ext-importers',
+      'packages/ext-meta',
       {
         test: {
           // Release tooling: the plugin core-range check, the plugin manifests

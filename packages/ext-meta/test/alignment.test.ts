@@ -1,8 +1,8 @@
 // packages/core/test/meta/alignment.test.ts
 import { describe, it, expect } from 'vitest'
-import { alignCluster, type AlignmentResult } from '../../src/meta/alignment.js'
-import type { EngramCluster } from '../../src/meta/clustering.js'
-import type { LlmFunction } from '../../src/types.js'
+import { alignCluster, type AlignmentResult } from '../src/alignment.js'
+import type { EngramCluster } from '../src/clustering.js'
+import type { LlmFunction } from '@plur-ai/core'
 
 const mockLlm: LlmFunction = async (prompt: string) => {
   if (prompt.includes('assumes-independence-of')) {

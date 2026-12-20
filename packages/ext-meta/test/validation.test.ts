@@ -1,9 +1,9 @@
 // packages/core/test/meta/validation.test.ts
 import { describe, it, expect } from 'vitest'
-import { validateMetaEngram, type ValidationResult } from '../../src/meta/validation.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { LlmFunction } from '../../src/types.js'
-import type { MetaField } from '../../src/schemas/meta-engram.js'
+import { validateMetaEngram, type ValidationResult } from '../src/validation.js'
+import type { Engram } from '@plur-ai/core'
+import type { LlmFunction } from '@plur-ai/core'
+import type { MetaField } from '@plur-ai/core'
 
 function makeMeta(overrides?: Partial<Engram>): Engram {
   const metaField: MetaField = {

@@ -1,6 +1,5 @@
 import type { EngramCluster } from './clustering.js'
-import type { StructuralTemplate } from '../schemas/meta-engram.js'
-import type { LlmFunction } from '../types.js'
+import type { LlmFunction, StructuralTemplate } from '@plur-ai/core'
 import { isPlatitude } from './platitudes.js'
 import { sanitizeForPrompt } from './sanitize.js'
 

@@ -1,7 +1,4 @@
-import type { Engram } from '../schemas/engram.js'
-import type { MetaField } from '../schemas/meta-engram.js'
-import type { LlmFunction } from '../types.js'
-import { computeMetaConfidence } from '../confidence.js'
+import { computeMetaConfidence, type Engram, type LlmFunction, type MetaField } from '@plur-ai/core'
 import { sanitizeForPrompt } from './sanitize.js'
 
 export interface ValidationResult {

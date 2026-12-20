@@ -1,5 +1,4 @@
-import type { Engram } from '../schemas/engram.js'
-import type { MetaField } from '../schemas/meta-engram.js'
+import type { Engram, MetaField } from '@plur-ai/core'
 import { tokenSimilarity } from './similarity.js'
 
 const SUBSUMPTION_THRESHOLD = 0.75

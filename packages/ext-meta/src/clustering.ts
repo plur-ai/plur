@@ -31,7 +31,7 @@ async function computeSimilarityMatrix(
 
   // Try embeddings first, unless the caller's store has them switched off.
   if (useEmbeddings) try {
-    const { embed, cosineSimilarity } = await import('../embeddings.js')
+    const { embed, cosineSimilarity } = await import('@plur-ai/core')
     const embeddings: (Float32Array | null)[] = []
     for (const t of templates) {
       embeddings.push(await embed(t))

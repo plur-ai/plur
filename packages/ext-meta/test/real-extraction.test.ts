@@ -11,10 +11,10 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync, existsSync } from 'fs'
 import * as yaml from 'js-yaml'
-import { extractMetaEngrams } from '../../src/meta/pipeline.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { LlmFunction } from '../../src/types.js'
-import type { MetaField } from '../../src/schemas/meta-engram.js'
+import { extractMetaEngrams } from '../src/pipeline.js'
+import type { Engram } from '@plur-ai/core'
+import type { LlmFunction } from '@plur-ai/core'
+import type { MetaField } from '@plur-ai/core'
 
 // Load real engrams from user's personal collection
 async function loadRealEngrams(): Promise<Engram[]> {

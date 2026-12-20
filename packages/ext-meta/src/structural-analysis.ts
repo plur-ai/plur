@@ -1,7 +1,4 @@
-import { givenRatings } from '../feedback.js'
-import type { Engram } from '../schemas/engram.js'
-import type { LlmFunction } from '../types.js'
-import { classifyPolarity } from '../polarity.js'
+import { classifyPolarity, givenRatings, type Engram, type LlmFunction } from '@plur-ai/core'
 import { sanitizeForPrompt } from './sanitize.js'
 
 export interface TypedRole {

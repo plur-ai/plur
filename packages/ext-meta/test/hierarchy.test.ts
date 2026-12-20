@@ -1,8 +1,8 @@
 // packages/core/test/meta/hierarchy.test.ts
 import { describe, it, expect } from 'vitest'
-import { organizeHierarchy } from '../../src/meta/hierarchy.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { MetaField } from '../../src/schemas/meta-engram.js'
+import { organizeHierarchy } from '../src/hierarchy.js'
+import type { Engram } from '@plur-ai/core'
+import type { MetaField } from '@plur-ai/core'
 
 function makeMeta(id: string, template: string, domainCount: number, validatedDomains: string[] = []): Engram {
   const metaField: MetaField = {

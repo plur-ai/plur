@@ -1,11 +1,23 @@
-// packages/core/test/meta/clustering-embeddings-off.test.ts
+// packages/ext-meta/test/clustering-embeddings-off.test.ts
 //
 // Clustering for meta memories must not call the embedding model when the caller
 // says embeddings are switched off. It falls back to comparing the wording.
-import { afterEach, describe, expect, it } from 'vitest'
-import { clusterByStructure } from '../../src/meta/clustering.js'
-import type { RelationalAnalysis } from '../../src/meta/structural-analysis.js'
-import { _setCachedEmbedder, resetEmbedder } from '../../src/embeddings.js'
+import { describe, expect, it, vi } from 'vitest'
+
+let reached = 0
+vi.mock('@plur-ai/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@plur-ai/core')>()
+  return {
+    ...actual,
+    embed: async () => {
+      reached++
+      return new Float32Array(384).fill(0.05)
+    },
+  }
+})
+
+import { clusterByStructure } from '../src/clustering.js'
+import type { RelationalAnalysis } from '../src/structural-analysis.js'
 
 function makeAnalysis(engram_id: string): RelationalAnalysis {
   return {
@@ -23,17 +35,9 @@ function makeAnalysis(engram_id: string): RelationalAnalysis {
   } as RelationalAnalysis
 }
 
-afterEach(() => resetEmbedder())
-
 describe('clusterByStructure with embeddings switched off', () => {
   it('never calls the embedding model, and still clusters by wording', async () => {
-    let reached = 0
-    const vec = () => new Float32Array(384).fill(0.05)
-    _setCachedEmbedder({
-      name: 'stub', dim: 384, modelId: 'stub/stub', isLoaded: () => true,
-      embed: async () => { reached++; return vec() },
-      embedBatch: async (texts: string[]) => { reached++; return texts.map(vec) },
-    } as never)
+    reached = 0
     const analyses = [makeAnalysis('ENG-1'), makeAnalysis('ENG-2'), makeAnalysis('ENG-3')]
 
     // Control: without the switch the stand-in model is used.

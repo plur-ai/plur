@@ -1,7 +1,7 @@
 // packages/core/test/meta/clustering.test.ts
 import { describe, it, expect } from 'vitest'
-import { clusterByStructure, type EngramCluster } from '../../src/meta/clustering.js'
-import type { RelationalAnalysis } from '../../src/meta/structural-analysis.js'
+import { clusterByStructure, type EngramCluster } from '../src/clustering.js'
+import type { RelationalAnalysis } from '../src/structural-analysis.js'
 
 function makeAnalysis(overrides: Partial<RelationalAnalysis>): RelationalAnalysis {
   return {

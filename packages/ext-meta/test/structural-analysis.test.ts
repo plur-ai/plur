@@ -1,8 +1,8 @@
 // packages/core/test/meta/structural-analysis.test.ts
 import { describe, it, expect } from 'vitest'
-import { analyzeStructure, type RelationalAnalysis } from '../../src/meta/structural-analysis.js'
-import type { Engram } from '../../src/schemas/engram.js'
-import type { LlmFunction } from '../../src/types.js'
+import { analyzeStructure, type RelationalAnalysis } from '../src/structural-analysis.js'
+import type { Engram } from '@plur-ai/core'
+import type { LlmFunction } from '@plur-ai/core'
 
 function makeEngram(overrides: Partial<Engram>): Engram {
   return {
