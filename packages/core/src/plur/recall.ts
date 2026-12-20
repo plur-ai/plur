@@ -14,7 +14,9 @@ import { applyFeedbackOrder } from '../feedback-order.js'
 import { searchEngrams, searchEngramsScored } from '../fts.js'
 import {
   applyReranker,
+  elapsedMs,
   hybridSearchWithMeta,
+  type HybridRecallTimings,
   type HybridSearchResult,
   type RankingInfo,
   type RerankOptions,
@@ -268,6 +270,31 @@ function buildKeywordOnlyFallback(query: string, limit: number, cands: Engram[],
   }
 }
 
+function runReactivationBookkeeping(
+  plur: Plur,
+  engrams: Engram[],
+  deadlineAt: number,
+  defer?: boolean,
+): Promise<void> {
+  if (defer) {
+    void plur._reactivateWithinDeadline(engrams, deadlineAt).catch(() => {})
+    return Promise.resolve()
+  }
+  return plur._reactivateWithinDeadline(engrams, deadlineAt)
+}
+
+function mergeLocalTimings(
+  existing: HybridRecallTimings | undefined,
+  candidatesMs: number | undefined,
+  startedAt: number,
+): HybridRecallTimings {
+  return {
+    ...(existing ?? {}),
+    ...(candidatesMs !== undefined ? { candidates_ms: candidatesMs } : {}),
+    total_ms: elapsedMs(startedAt),
+  }
+}
+
 async function runLocalHybridRecall(
   plur: Plur,
   query: string,
@@ -277,6 +304,8 @@ async function runLocalHybridRecall(
   localAbort: AbortController,
   state: HybridLocalState,
 ): Promise<HybridSearchResult> {
+  const startedAt = performance.now()
+  let candidatesMs: number | undefined
   const searchOpts = {
     signal: localAbort.signal,
     deadlineAt,
@@ -286,7 +315,11 @@ async function runLocalHybridRecall(
   // In a remote-only folder, hybrid recall never asks the personal primary store's own searches.
   const storeLegs = plur._remoteOnly ? null : plur._primaryHybridAdapter()
   const loadCandidates = async (): Promise<Engram[]> => {
-    state.candidates ??= await plur._hybridCandidates(query, options)
+    if (!state.candidates) {
+      const cStart = performance.now()
+      state.candidates = await plur._hybridCandidates(query, options)
+      candidatesMs = elapsedMs(cStart)
+    }
     return state.candidates
   }
   if (!storeLegs) await loadCandidates()
@@ -294,11 +327,13 @@ async function runLocalHybridRecall(
     return {
       engrams: searchEngrams(await loadCandidates(), isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query), limit),
       mode: 'bm25-only', embedderError: null, topScore: null, reranked: 0,
+      timings: mergeLocalTimings(undefined, candidatesMs, startedAt),
     }
   }
   if (!plur._embeddingsDisabled && await semanticModelState() === 'missing') {
     state.semanticSkipped = 'embedding_model_missing'
-    return buildKeywordOnlyFallback(query, limit, await loadCandidates(), 'embedding_model_missing')
+    const degraded = buildKeywordOnlyFallback(query, limit, await loadCandidates(), 'embedding_model_missing')
+    return { ...degraded, timings: mergeLocalTimings(undefined, candidatesMs, startedAt) }
   }
   const rerank = await plur._resolveRerankOptions(options?.rerank)
   const intent = plur._resolveIntentProfile(query, options?.intentOverride)
@@ -327,7 +362,7 @@ async function runLocalHybridRecall(
   const post = await plur._postRankCandidates(result.engrams, query, limit, {
     intent, rerank, ranking: result.ranking, runRerank: Boolean(intent),
   })
-  return { ...result, ...post }
+  return { ...result, ...post, timings: mergeLocalTimings(result.timings, candidatesMs, startedAt) }
 }
 
 // When the recall deadline passes, local results gathered so far are always returned, never an empty answer.
@@ -417,7 +452,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
         ...(localComplete ? {} : { local_complete: false }),
         ...(found && merged === found.engrams ? { ranking: found.ranking } : {}),
       }
-    }, result => this._reactivateWithinDeadline(result.engrams, deadlineAt))
+    }, result => runReactivationBookkeeping(this, result.engrams, deadlineAt, callerOptions?.deferReactivation))
   },
 
   async _primaryKeywordLeg(adapter: StorageAdapter, query: string, limit: number, options?: Omit<RecallOptions, 'mode' | 'llm'>, preloadedOutsiders?: Engram[], onScores?: (scores: Map<string, number>) => void): Promise<Engram[]> {
@@ -516,7 +551,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
       if (result.engrams.length > limit) result = { ...result, engrams: result.engrams.slice(0, limit) }
       return result
     }, async result => {
-      await this._reactivateWithinDeadline(result.engrams, deadlineAt)
+      await runReactivationBookkeeping(this, result.engrams, deadlineAt, callerOptions?.deferReactivation)
       // Miss signal carries a query fingerprint, never the raw query, and never disturbs recall.
       const oneLeg = result.mode !== 'hybrid'
       if (!(oneLeg && result.engrams.length > 0)) {
@@ -551,7 +586,9 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     if (this._rerankerEvalAdvisoryDone) return
     this._rerankerEvalAdvisoryDone = true
     try {
-      logRerankerEvalAdvisory(this.paths.root, rerankerName, (await this._filterEngrams()).length)
+      const primary = this._remoteOnly ? null : this._primaryQueryAdapter()
+      const total = typeof primary?.count === 'function' ? await primary.count() : (await this._filterEngrams()).length
+      logRerankerEvalAdvisory(this.paths.root, rerankerName, total)
     } catch { /* advisory must never break recall */ }
   },
 

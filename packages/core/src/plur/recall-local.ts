@@ -21,6 +21,7 @@ import { roundStrength, type AssociationChange } from '../association-history.js
 import { extendCorpusStats, ftsTokenize, searchEngramsScored } from '../fts.js'
 import {
   assembleRrfHybridResult,
+  elapsedMs,
   hybridSearchWithMeta,
   type HybridSearchResult,
   type RerankOptions,
@@ -115,6 +116,7 @@ export async function pgliteHybridRecall(
   if (filtered.length === 0) {
     return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
   }
+  const startedAt = performance.now()
   const { embed } = await import('../embeddings.js')
   const queryVec = plur._embeddingsDisabled ? null : await embed(query, 'query')
   const status = plur.embedderStatus()
@@ -125,6 +127,7 @@ export async function pgliteHybridRecall(
   const embLimit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 2)
   let pgHits: Engram[] = []
   const cosine = new Map<string, number>()
+  const vecStart = performance.now()
   try {
     const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
     const hits = await plur._permittedVectorHits(n => plur.pgliteAdapter!.searchVector(queryVec, n, {
@@ -138,12 +141,15 @@ export async function pgliteHybridRecall(
     logger.warning(`[plur] PGLite searchVector failed in hybrid: ${(err as Error).message}.`)
     return hybridSearchWithMeta(filtered, query, limit, plur.paths.root, rerank, { now: plur._now() })
   }
+  const vector_ms = elapsedMs(vecStart)
   if (pgHits.length === 0) {
     return hybridSearchWithMeta(filtered, query, limit, plur.paths.root, rerank, { now: plur._now() })
   }
   const bm25Limit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 3)
   const lexicalQuery = isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query)
+  const kwStart = performance.now()
   const bm25Hits = searchEngramsScored(filtered, lexicalQuery, bm25Limit)
+  const keyword_ms = elapsedMs(kwStart)
   return await assembleRrfHybridResult({
     query,
     limit,
@@ -152,6 +158,8 @@ export async function pgliteHybridRecall(
     closeness: cosine,
     mode: status.disabled ? 'bm25-only' : 'hybrid',
     rerank,
+    timings: { vector_ms, keyword_ms },
+    startedAt,
   })
 }
 
@@ -241,20 +249,23 @@ export async function primaryHybridRecall(
   onKeyword?: (engrams: Engram[]) => void,
   legsOpts?: PrimaryHybridExtra,
 ): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }> {
+  const startedAt = performance.now()
   const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
   const embLimit = wantReranker ? Math.max(limit * 3, 50) : limit * 2
   const bm25Limit = wantReranker ? Math.max(limit * 3, 50) : limit * 3
   const lexicalQuery = legsOpts?.lexicalQuery ?? (isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query))
 
   const keywordEarly = (async () => {
+    const kwStart = performance.now()
     const outsiders = await plur._engramsOutsidePrimaryStore(options)
     let scores: ReadonlyMap<string, number> = new Map()
     const keyword = await plur._primaryKeywordLeg(adapter, lexicalQuery, bm25Limit, options, outsiders, s => { scores = s })
     onKeyword?.(keyword)
-    return { outsiders, keyword, scores }
+    return { outsiders, keyword, scores, keyword_ms: elapsedMs(kwStart) }
   })()
   keywordEarly.catch(() => {})
 
+  const vecStart = performance.now()
   const { embed } = await import('../embeddings.js')
   const queryVec = plur._embeddingsDisabled ? null : await embed(query, 'query')
   if (!queryVec) return { fallback: null }
@@ -284,9 +295,10 @@ export async function primaryHybridRecall(
     const primaryScored: SimilarityResult[] = hits.map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
     if (primaryScored.length === 0 && !gated) return { fallback: null }
 
-    const { outsiders, keyword, scores } = await keywordEarly
+    const { outsiders, keyword, scores, keyword_ms } = await keywordEarly
     const extra = await plur._servedRows(outsiders, options)
     const outsiderScored = extra.length > 0 ? await embeddingSearchWithScores(extra, query, embLimit, plur.paths.root) : []
+    const vector_ms = elapsedMs(vecStart)
     const meaningScored = [...primaryScored, ...outsiderScored].sort((a, b) => b.score - a.score).slice(0, embLimit)
     legsOpts?.onLegs?.(keyword, meaningScored)
     const result = await assembleRrfHybridResult({
@@ -298,6 +310,8 @@ export async function primaryHybridRecall(
       mode: 'hybrid',
       rerank,
       onFused,
+      timings: { vector_ms, keyword_ms },
+      startedAt,
     })
     return { result }
   } catch (err) {

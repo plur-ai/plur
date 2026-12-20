@@ -65,8 +65,8 @@ function comparePrerelease(a: string[], b: string[]): number {
 }
 
 /**
- * Compare two pack version strings by SemVer core precedence (ignoring build metadata).
- * Returns -1 (a < b), 0 (equal), 1 (a > b), or null when either version cannot be parsed.
+ * Compare two pack version strings by SemVer core precedence (build metadata ignored).
+ * Returns -1 (a < b), 0 (equal), 1 (a > b), or null when either version fails to parse.
  */
 export function comparePackVersions(a: string | undefined, b: string | undefined): number | null {
   const pa = parseSemver(a)

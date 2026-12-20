@@ -365,7 +365,7 @@ export {
  * Engine primitives — the retrieval and mutation rules, without the file-backed
  * single-user machinery that wraps them in `Plur`.
  */
-export { rrfMergeEngrams } from './hybrid-search.js'
+export { rrfMergeEngrams, type HybridRecallTimings, type HybridSearchResult } from './hybrid-search.js'
 export {
   applyFeedbackSignal, NEGATIVE_STRENGTH_DELTA, nextCommitment,
   POSITIVE_STRENGTH_DELTA, type ApplyFeedbackOptions, type FeedbackSignal, type FeedbackSource,

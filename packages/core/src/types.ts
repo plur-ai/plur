@@ -213,6 +213,8 @@ export interface RecallOptions {
   session?: string
   /** Per-call fallback dialing scope when no explicit `scope` or session scope exists. */
   defaultScope?: string | null
+  /** Queue post-recall reactivation bookkeeping off the response path instead of awaiting it. */
+  deferReactivation?: boolean
 }
 
 /** Reason a hybrid recall or injection ran without (or with in-memory fallback for) its semantic leg. */
