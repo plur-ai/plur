@@ -11,7 +11,7 @@ import {
   appendHistoryStamped,
   canonicalEventBytes,
   type HistoryEvent,
-} from './history.js'
+} from './history-core.js'
 
 /** Number of memory groups a checkpoint fingerprints separately. */
 export const STORE_BUCKETS = 64

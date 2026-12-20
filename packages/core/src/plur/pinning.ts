@@ -1,4 +1,4 @@
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 
 
 import { type ChangeRecord } from '../change-journal.js'

@@ -24,7 +24,7 @@ import {
   type HybridSearchResult,
   type RerankOptions,
 } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
 import { originalIdOf, packNameOf, storeScopeOf } from '../internal-meta.js'
 import { logger } from '../logger.js'

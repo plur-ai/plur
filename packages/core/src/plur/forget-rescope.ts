@@ -2,7 +2,8 @@ import { randomUUID } from 'crypto'
 import { computeContentHash, legacyContentHash, sameContent } from '../content-hash.js'
 import { parseNamespacedId } from '../engrams.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
   cloneInternalMeta,
   internalMetaOf,
@@ -153,7 +154,7 @@ async function forgetQueuedRemoteOnly(
 ): Promise<boolean> {
   const queued = (await plur._basePrimaryStore.loadCached()).find(e => e.id === id)
   const localForget = !options?.scope || !plur._isRemoteBackedScope(options.scope) || options.scope === queued?.scope
-  if (queued && Plur._isRemoteOnlyQueued(queued) && localForget) {
+  if (queued && isRemoteOnlyQueued(queued) && localForget) {
     await plur._withStoreLock(plur.paths.engrams, async () => {
       const fresh = await plur._basePrimaryStore.load()
       const gone = fresh.find(e => e.id === id)
@@ -307,7 +308,7 @@ async function prepareUploadCandidate(
     plur.reloadConfigIfChanged()
     const corpus = await plur._primaryStore.load()
     const row = corpus.find(e => e.id === id)
-    if (!row || row.status !== 'active' || Plur._isRemoteOnlyQueued(row)) throw new Error('No active local upload candidate with this id')
+    if (!row || row.status !== 'active' || isRemoteOnlyQueued(row)) throw new Error('No active local upload candidate with this id')
     const existingServerId = serverIdOf(row)
     if (existingServerId) { results.set(id, { id, outcome: 'already_on_server', new_id: existingServerId }); return }
 
@@ -475,7 +476,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     this._remoteOnlyRefuseLocalStore('Listing local upload candidates')
     const authorized = new Set(authorizedScopes)
     return (await this._loadCached(this.paths.engrams))
-      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !serverIdOf(row) && !isFromRemoteStore(row) && !Plur._isRemoteOnlyQueued(row))
+      .filter(row => row.status === 'active' && !hasRestrictedReaders(row) && !serverIdOf(row) && !isFromRemoteStore(row) && !isRemoteOnlyQueued(row))
       .map(row => ({
         id: row.id, scope: row.scope, statement: row.statement, proposed: authorized.has(row.scope) ? row.scope : null,
         ...(isStoredPrivate(row) ? { private: true as const } : {}),
@@ -535,7 +536,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
       const primary = await this._loadCached(this.paths.engrams)
       for (const id of ids) {
         const row = primary.find(e => e.id === id)
-        if (row && Plur._isRemoteOnlyQueued(row)) throw this._queuedStaysRemote(row)
+        if (row && isRemoteOnlyQueued(row)) throw this._queuedStaysRemote(row)
         if (this._remoteOnly && row) throw this._remoteOnlyError('local-row', target, 'Rescoping')
       }
       if (this._remoteOnly && (!isSharedScope(target) || !this._isRemoteWriteScope(target))) {
@@ -590,7 +591,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     const unmapped: string[] = []
     let considered = 0
     for (const e of rows) {
-      if (e.status !== 'active' || e.scope !== 'global' || Plur._isRemoteOnlyQueued(e)) continue
+      if (e.status !== 'active' || e.scope !== 'global' || isRemoteOnlyQueued(e)) continue
       considered++
       const candidates = rankScopes(
         { statement: e.statement, domain: e.domain, tags: e.tags },
@@ -671,7 +672,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
           no(lockedMemoryError(item.id, 'moving it to another scope', ['rescope', item.id, '--to', { scope: item.to_scope }], this.paths.root, 'plur rescope <id> --to <scope>').message); continue
         }
         if (row.scope !== item.from_scope) { no(`no longer ${item.from_scope} (now ${row.scope}) — changed since the plan`); continue }
-        if (Plur._isRemoteOnlyQueued(row) || internalMetaOf(row)?._outbox) {
+        if (isRemoteOnlyQueued(row) || internalMetaOf(row)?._outbox) {
           no(`has a queued delivery to a team server, so it is not locally owned; use plur rescope ${item.id} --to ${item.to_scope}`); continue
         }
         const ctx = this._engramContextFields(row)

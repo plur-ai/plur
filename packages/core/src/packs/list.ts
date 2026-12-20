@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack, type LoadedPack } from '../engrams.js'
+import { loadEngrams } from '../engrams.js'
+import { isTransientPackDir, loadPack, type LoadedPack } from './load.js'
 import type { PackManifest } from '../schemas/pack.js'
 import { INTEGRITY_V2_RE, computePackIntegrity, packIntegrityMatches } from './integrity.js'
 import { type RegistryEntry, findRegistryRowIndex, isAmbiguousLegacyRow, isDirNow, loadRegistry } from './registry.js'

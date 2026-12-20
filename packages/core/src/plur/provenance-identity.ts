@@ -1,6 +1,7 @@
 import { metadataOnly } from './folders-policy.js'
 import { appendHistory, type HistoryEvent as HistoryEventType } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { extensionWriterAls } from './runtime-state.js'
 import { logger } from '../logger.js'
 import { containsEmail } from '../packs.js'
 import { FileProvenanceStore, type ProvenanceStore } from '../provenance-store.js'
@@ -88,7 +89,7 @@ export const provenanceIdentityMethods: ProvenanceIdentityMethods & ThisType<Plu
         asserted_by: this._configuredIdentity() ?? ATTRIBUTION_UNIDENTIFIED,
         // Core is the writing tool; `runtime` means the calling client (#1470).
         // A write an extension makes through PLUR carries its name.
-        tool: { name: Plur._extensionWriter.getStore() ? `extension:${Plur._extensionWriter.getStore()}` : 'plur-core' },
+        tool: { name: extensionWriterAls.getStore() ? `extension:${extensionWriterAls.getStore()}` : 'plur-core' },
       }
     }
     return appendHistory(this.paths.root, event)

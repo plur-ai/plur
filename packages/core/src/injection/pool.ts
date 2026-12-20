@@ -7,7 +7,8 @@ import { parseNamespacedId, type LoadedPack } from '../engrams.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { searchEngramsScored } from '../fts.js'
 import { fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES } from '../plur/runtime-state.js'
 import {
   UNIFIED_RECALL_LIMIT,
   buildUnifiedPool,
@@ -384,7 +385,7 @@ async function runStoreSearchLegs(
       abandoned = true
       meaningHits = []
       if (early) { keyword = early; ranked = early }
-      degraded = { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      degraded = { embedder_error: DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
     } else if (answer.error !== undefined) {
       return null
     } else if ('result' in answer.value!) {

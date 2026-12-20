@@ -7,7 +7,9 @@
     "test:integration": "vitest run packages/core/test/remote-integration.test.ts",
     "test:smoke": "vitest run packages/core/test/remote-smoke.test.ts",
     "test:watch": "vitest",
-    "bench:micro": "npx tsx benchmark/micro.ts",
+    "bench:micro": "tsx benchmark/micro.ts",
+    "check:cycles": "node scripts/check-cycles.mjs --max 0",
+    "check:complexity": "node scripts/check-complexity.mjs",
     "typecheck:tests": "tsc -p tsconfig.tests.json --noEmit",
     "smoke:release": "bash scripts/smoke-release.sh",
     "evals": "python3 .evals/run.py --config evals/evals.yaml",
@@ -18,6 +20,7 @@
     "@types/node": "25.5.0",
     "semver": "7.7.4",
     "tsup": "^8.5.1",
+    "tsx": "^4.22.4",
     "typescript": "^6.0.2",
     "vite": "^7.3.5",
     "vitest": "^4.1.1"

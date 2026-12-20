@@ -2,7 +2,8 @@ import { semanticModelState } from '../embeddings.js'
 import type { LoadedPack } from '../engrams.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { generateInjectionId } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES, injectDegradedState } from './runtime-state.js'
 import type { InternalInjectionResult } from '../inject.js'
 import { buildInjectionQuery, type UnifiedResult } from '../inject-unified.js'
 import { finishExtensionInjection, formatInjection } from '../injection/format.js'
@@ -121,7 +122,7 @@ function applyHybridStatus(
     } else {
       const reason: DegradedReason = modelMissing ? 'embedding_model_missing' : 'semantic_deadline'
       result.mode = 'hybrid-degraded'
-      result.embedder_error = Plur.DEGRADED_MESSAGES[reason]
+      result.embedder_error = DEGRADED_MESSAGES[reason]
       result.degraded_reason = reason
     }
     return result
@@ -129,8 +130,8 @@ function applyHybridStatus(
   if (embedFailure) {
     result.mode = 'hybrid-degraded'
     result.embedder_error = embedFailure
-    if (!Plur._injectDegradedLogged) {
-      Plur._injectDegradedLogged = true
+    if (!injectDegradedState.logged) {
+      injectDegradedState.logged = true
       logger.warning(`[plur] injectHybrid: embedder unavailable (${embedFailure}) — injecting by keyword match only.`)
     }
   } else if (result.mode !== 'hybrid-degraded') {

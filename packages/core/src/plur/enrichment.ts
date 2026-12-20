@@ -1,4 +1,5 @@
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { EnrichApplyResult, EnrichPlan, EnrichPlanItem } from './types.js'
 
 
@@ -33,7 +34,7 @@ export const enrichmentMethods: EnrichmentMethods & ThisType<Plur> = {
     // exclusion consolidation uses: never a row queued for a team store
     // or living in a scope a team store serves.
     let todo = primary.filter(e => typeof e.statement === 'string' && e.statement.trim()
-      && !isEnriched(e) && !Plur._isRemoteOnlyQueued(e) && this._consolidationExclusion(e) === null)
+      && !isEnriched(e) && !isRemoteOnlyQueued(e) && this._consolidationExclusion(e) === null)
     const alreadyEnriched = primary.filter(e => e.status === 'active' && isEnriched(e)).length
     if (options.limit !== undefined) todo = todo.slice(0, Math.max(0, options.limit))
     const items: EnrichPlanItem[] = []

@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { isTransientPackDir, loadPack } from '../engrams.js'
+import { isTransientPackDir, loadPack } from './load.js'
 import { FLAT_ARCHIVE_DIRNAME, isPackUrl } from './download.js'
 import { type RegistryEntry, loadRegistry, onDiskEntryName } from './registry.js'
 

@@ -6,7 +6,8 @@ import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js
 import { queryTimeline } from '../episodes.js'
 import { normalizeIsoDate } from '../expiry.js'
 import { countInjectionEvents, generateEventId, historyQuotes, readHistoryForEngram, withoutForgottenText } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isFromRemoteStore, storeScopeOf } from '../internal-meta.js'
 import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
@@ -353,7 +354,7 @@ async function evolveLocalProcedure(
 
     const raw = engrams[idx]
     if (isOwnerLocked(raw)) return { engram: raw, episode, evolved: false }
-    if (Plur._isRemoteOnlyQueued(raw)) {
+    if (isRemoteOnlyQueued(raw)) {
       logger.warning(`[plur] ${engramId} is a save queued from a remote-only folder; procedure evolution skips it until it is delivered.`)
       return { engram: raw, episode, evolved: false }
     }

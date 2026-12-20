@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack } from './engrams.js'
+import { loadEngrams } from './engrams.js'
+import { isTransientPackDir, loadPack } from './packs/load.js'
 import { withLock } from './file-lock.js'
 import { resolveInside } from './packs/collision.js'
 import { cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
@@ -25,7 +26,7 @@ export { PackRegistryUnreadableError, type RegistryEntry } from './packs/registr
 export { type PackProvenanceView, readPackProvenance } from './packs/provenance.js'
 export { PACK_TRUST_NOTE, type PackInfo, listPacks } from './packs/list.js'
 export { type ConflictItem, type InstallOptions, type InstallProvenanceCounts, type InstallResult, type NeutralizedCounts, type PreviewResult }
-export { loadAllPacks } from './engrams.js'
+export { loadAllPacks } from './packs/load.js'
 export { isTransientPackDir }
 
 /**

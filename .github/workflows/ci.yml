@@ -116,13 +116,12 @@ jobs:
       - run: git config --global user.email "ci@plur.ai"
       - run: git config --global user.name "PLUR CI"
       - run: pnpm build
-      # D1-MODULE-CYCLE gate (#353): scope-family predicates were moved to the
-      # leaf module scope-util.ts so inject.ts can import isPersonalScope without
-      # forming an index → inject → index cycle. madge isn't a repo dep, so we use
-      # a tsc --noEmit gate: a reintroduced cycle (or any type error) fails here
-      # before the test step.
-      - name: Type-check core (module-cycle gate)
+      - name: Type-check core
         run: pnpm --filter @plur-ai/core exec tsc --noEmit
+      - name: Runtime circular-import gate
+        run: pnpm run check:cycles
+      - name: Complexity & large-file ratchet gate
+        run: pnpm run check:complexity
       # The test suites were never typechecked: tsup emits declarations for src
       # only, and esbuild strips types without checking them. That is ~a third of
       # the repo compiling against types no tool read. It matters most exactly

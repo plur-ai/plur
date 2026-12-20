@@ -5,7 +5,8 @@
 import { randomUUID } from 'crypto'
 import { parseNamespacedId, storePrefix } from '../engrams.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
   cloneInternalMeta,
   internalMetaOf,
@@ -332,9 +333,9 @@ export function reconcileQueuedScope(plur: Plur, stored: Engram, toWrite: Engram
     changed = true
   }
 
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.status !== 'active') throw plur._queuedStaysRemote(stored)
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.scope !== stored.scope) throw plur._queuedStaysRemote(stored)
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.scope === stored.scope) {
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.status !== 'active') throw plur._queuedStaysRemote(stored)
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.scope !== stored.scope) throw plur._queuedStaysRemote(stored)
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.scope === stored.scope) {
     sd._outbox = pending
     changed = true
   }
@@ -347,7 +348,7 @@ export function reconcileQueuedScope(plur: Plur, stored: Engram, toWrite: Engram
     const target = resolveScopeTarget(newScope, stores)
     if (target.kind === 'conflict') throw new ScopeConflictError(newScope, target.servers)
     const writable = target.kind === 'remote' && target.writable ? target.entry : undefined
-    if (Plur._isRemoteOnlyQueued(stored) && (!writable || !plur._isDeliverableTeamScope(newScope))) throw plur._queuedStaysRemote(stored)
+    if (isRemoteOnlyQueued(stored) && (!writable || !plur._isDeliverableTeamScope(newScope))) throw plur._queuedStaysRemote(stored)
     const personalLocal = target.kind === 'local' && !!target.entry && newScope.toLowerCase().startsWith('user:')
     if (personalLocal) {
       delete sd._outbox

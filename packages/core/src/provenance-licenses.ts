@@ -3,7 +3,39 @@
  * builder for provenance records (split from provenance.ts).
  */
 
+import { isSharedScope } from './scope-util.js'
+import { effectiveVisibility } from './visibility.js'
+
 export type ProvenanceNode = Record<string, unknown>
+
+/** Where an engram's effective licence came from. */
+export type LicenseSource = 'chosen' | 'inheritedFromPack' | 'configuredDefault' | 'schemaDefault'
+
+/** Closed set behind `LicenseSource` for readers of external records (profile §8.4). */
+export const LICENSE_SOURCES: ReadonlySet<LicenseSource> = new Set<LicenseSource>([
+  'chosen', 'inheritedFromPack', 'configuredDefault', 'schemaDefault',
+])
+
+/**
+ * Has this memory NOT been cleared to leave this machine? Private memories, or
+ * scopes that stay on this machine without explicit public visibility, are always withheld.
+ * Model: spec/formal/PlurSpec/R2CoreA.lean §1 (`withheld_iff`).
+ */
+export function isWithheld(
+  engram: { scope?: unknown; visibility?: unknown },
+  remoteBacked = false,
+): boolean {
+  const visibility = effectiveVisibility(engram)
+  if (visibility === 'private') return true
+  const scope = typeof engram.scope === 'string' ? engram.scope : undefined
+  const leaves = scope !== undefined && (isSharedScope(scope) || remoteBacked)
+  return !leaves && visibility !== 'public'
+}
+
+/** Turn an escaped identifier segment back into the text a person typed. */
+export function readableAgent(value: string): string {
+  try { return decodeURIComponent(value) } catch { return value }
+}
 
 /**
  * Wrap a value so it cannot reorder the sentence around it.

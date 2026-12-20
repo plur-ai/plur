@@ -89,3 +89,10 @@ export function newFileMode(path: string): number | undefined {
 export function makeStoreDir(dir: string): void {
   mkdirSync(dir, { recursive: true, ...(inPrivateStore(dir) ? { mode: 0o700 } : {}) })
 }
+
+/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed); in PLUR's own store, 0600. */
+export function storeFileMode(storeFile: string): number | undefined {
+  const own = newFileMode(storeFile)
+  if (own !== undefined) return own
+  try { return statSync(storeFile).mode & 0o777 } catch { return undefined }
+}

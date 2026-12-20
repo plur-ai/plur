@@ -33,6 +33,14 @@ import { provenanceIdentityMethods, type ProvenanceIdentityMethods } from './plu
 import { recallMethods, type RecallMethods } from './plur/recall.js'
 import { remoteResultsMethods, type RemoteResultsMethods } from './plur/remote-results.js'
 import { routingMethods, type RoutingMethods } from './plur/routing.js'
+import {
+  clientRuntimeAls,
+  DEGRADED_MESSAGES,
+  extensionWriterAls,
+  injectDegradedState,
+  ownerReviewAls,
+  REMOTE_SETTLE_GRACE_MS,
+} from './plur/runtime-state.js'
 import { scopeGuardsMethods, type ScopeGuardsMethods } from './plur/scope-guards.js'
 import { sessionScopeMethods, type SessionScopeMethods } from './plur/session-scope-methods.js'
 import { requesterFromEnv, servingMethods, type ServingMethods } from './plur/serving.js'
@@ -104,12 +112,12 @@ export class Plur {
    * roots, so a prototype method here would pin the stale binding for every
    * write the handler makes.
    */
-  /** @internal */ static _clientRuntime = new AsyncLocalStorage<{ plur: Plur; runtime: ClientRuntime } | undefined>()
+  /** @internal */ static _clientRuntime = clientRuntimeAls
 
   /** The extension whose write through PLUR is in progress, if any. */
-  /** @internal */ static _extensionWriter = new AsyncLocalStorage<string>()
+  /** @internal */ static _extensionWriter = extensionWriterAls
   /** Set while the owner's release of a held draft is written: extensions are told, not asked. */
-  /** @internal */ static _ownerReview = new AsyncLocalStorage<true>()
+  /** @internal */ static _ownerReview = ownerReviewAls
 
   /**
    * Run `fn` with `runtime` recorded as `attribution.runtime` on every engram
@@ -557,17 +565,13 @@ export class Plur {
   }
 
   /** Why a hybrid recall or injection answered without its semantic leg. */
-  /** @internal */ static readonly DEGRADED_MESSAGES: Record<DegradedReason, string> = {
-    embedding_model_missing: 'the embedding model is not downloaded yet — keyword results only. Run `plur doctor` once to download it (~133 MB).',
-    semantic_deadline: 'semantic search did not finish within the recall deadline — keyword results only',
-    reranker_deadline: 'the reranker did not finish within the recall deadline — results are in fusion order',
-    store_embeddings_incomplete: 'the store has not stored a vector for every memory yet — meaning search ran in process over all candidates (complete, slower); the backfill has been started',
-  }
+  /** @internal */ static readonly DEGRADED_MESSAGES: Record<DegradedReason, string> = DEGRADED_MESSAGES
 
   /** How long past the deadline to wait for a remote leg that is already settling. */
-  /** @internal */ static readonly REMOTE_SETTLE_GRACE_MS = 100
+  /** @internal */ static readonly REMOTE_SETTLE_GRACE_MS = REMOTE_SETTLE_GRACE_MS
   /** One operator log line per process for a degraded injectHybrid. */
-  /** @internal */ static _injectDegradedLogged = false
+  /** @internal */ static get _injectDegradedLogged(): boolean { return injectDegradedState.logged }
+  /** @internal */ static set _injectDegradedLogged(value: boolean) { injectDegradedState.logged = value }
 
   /** Resolve whether constructor-time discovery should run. */
   static resolveAutoDiscover(explicit?: boolean, enterprise = false): boolean {

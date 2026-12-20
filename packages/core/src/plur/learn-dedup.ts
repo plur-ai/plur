@@ -3,7 +3,7 @@ import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { validateLearnStructuredData } from '../enrich.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { applyFeedbackSignal } from '../feedback.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import {
   asHydrated,
   internalMetaOf,

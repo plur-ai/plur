@@ -5,7 +5,7 @@
 import { randomUUID } from 'crypto'
 import { computeContentHash, sameContent } from '../content-hash.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import {
   cloneInternalMeta,
   internalMetaOf,

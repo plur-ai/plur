@@ -20,7 +20,7 @@ import { mergeQueueSnapshot, queueKeys, readQueueSnapshot, type QueueSnapshotEnt
 import { markProfileDirty } from './profile.js'
 import { IndexedStorage } from './storage-indexed.js'
 import { migrationsWouldChange } from './store-upkeep.js'
-import { storeFileMode } from './sync.js'
+import { storeFileMode } from './store-access.js'
 
 /** A memory that is gone from the current store and active in the snapshot. */
 export interface ForgottenMemory {

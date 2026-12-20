@@ -1,5 +1,5 @@
 import { legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { personalStoreEntry } from '../scope-target.js'

@@ -9,7 +9,8 @@ import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext, textTo
 import type { ServedItem } from '../extensions/types.js'
 import { withLock } from '../file-lock.js'
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES } from '../plur/runtime-state.js'
 import {
   EXTENSION_LABEL,
   DEFAULT_GRACE_DAYS,
@@ -79,7 +80,7 @@ async function resolveFallbackMeaning(
   if (!settled.done) {
     return {
       embeddingBoosts: undefined,
-      degraded: { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' },
+      degraded: { embedder_error: DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' },
     }
   }
   if (settled.error !== undefined) {

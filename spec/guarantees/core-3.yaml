@@ -260,7 +260,7 @@ anchors:
       - >-
         packages/core/test/scope-name-rule-2003.test.ts::a name outside the rule refuses the unscoped write rather than
         falling back to global
-  packages/core/src/scope-target.ts#personalStoreEntry:
+  packages/core/src/store-resolver.ts#personalStoreEntry:
     kind: guarantee
     rule: >-
       for a personal user scope, a matching local store is always chosen over a remote one, then a writable remote over
@@ -1147,7 +1147,7 @@ anchors:
         sync (#392)
     promises:
       - SYN-2
-  packages/core/src/sync.ts#storeFileMode:
+  packages/core/src/store-access.ts#storeFileMode:
     kind: guarantee
     rule: Files derived from a store take that store file's permission mode.
     tests:

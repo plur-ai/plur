@@ -3,7 +3,7 @@ import type { Episode } from './schemas/episode.js'
 import type { CaptureContext, TimelineQuery } from './types.js'
 import { withLock } from './file-lock.js'
 import { atomicWrite } from './atomic-write.js'
-import { storeFileMode } from './sync.js'
+import { storeFileMode } from './store-access.js'
 import { dirname, join } from 'path'
 import { parseRecordArrayFile } from './engrams.js'
 

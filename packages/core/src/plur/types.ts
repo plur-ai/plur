@@ -1,5 +1,5 @@
 import { type InjectionEventCounts } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import type { PlurConfig } from '../schemas/config.js'
 import { type StoreUpkeep } from '../store-upkeep.js'

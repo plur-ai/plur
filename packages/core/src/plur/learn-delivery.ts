@@ -6,7 +6,7 @@ import { computeContentHash } from '../content-hash.js'
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry.js'
 import type { GitScopeOutcome } from '../git-origin.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import {
   internalMetaOf,
   isFromRemoteStore,

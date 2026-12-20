@@ -1,7 +1,7 @@
 import { configFileStamp, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
 import { DEADLINE_MISSED, withDeadline } from '../deadline.js'
 import { DISCOVERY_FUTURE_SKEW_MS, DISCOVERY_MAX_AGE_MS } from '../git-origin.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { decodeJwtExpiry, decodeJwtPayload } from '../jwt.js'
 import { logger } from '../logger.js'
 import { SENSITIVITY_CATEGORIES, type SensitivityCategory } from '../schemas/scope-metadata.js'

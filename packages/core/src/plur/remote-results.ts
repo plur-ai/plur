@@ -1,6 +1,7 @@
 import { activeEmbedderIsRemote, backgroundModelLoadAllowed, fillEmbeddingCache } from '../embeddings.js'
 import { rrfMergeEngrams as pgliteRrfMerge } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { REMOTE_SETTLE_GRACE_MS } from './runtime-state.js'
 import { logger } from '../logger.js'
 import {
     buildRecallRemoteReport,
@@ -267,7 +268,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     if (!remotePromise) return { report: { state: 'not_dialed', hosts: [] } }
     if (remotePromise.skipped) return { report: { state: 'not_dialed', hosts: [], skipped: remotePromise.skipped } }
     const waited = Number.isFinite(deadlineAt)
-      ? await settleBy(remotePromise, deadlineAt + Plur.REMOTE_SETTLE_GRACE_MS)
+      ? await settleBy(remotePromise, deadlineAt + REMOTE_SETTLE_GRACE_MS)
       : { done: true as const, value: await remotePromise }
     if (!waited.done || !waited.value) {
       const hosts = (remotePromise.hostUrls ?? []).map(u => ({

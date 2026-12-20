@@ -466,7 +466,7 @@ anchors:
     tests:
       - packages/core/test/backup.test.ts::refuses to restore a backup whose bytes do not match its sidecar
       - packages/core/test/backup.test.ts::refuses to restore a backup that does not itself validate
-  packages/core/src/backup.ts#recordLastWritten:
+  packages/core/src/backup-marker.ts#recordLastWritten:
     kind: note
     why: Describes a best-effort bookkeeping helper that swallows its own errors; no user-facing rule.
   packages/core/src/restore.ts#restoreBackup:
@@ -1599,13 +1599,13 @@ anchors:
       - >-
         packages/core/test/git-default-scope.test.ts::ssh ports are not compared (the GitLab web port is not its ssh
         port)
-  packages/core/src/history.ts#fileMode:
+  packages/core/src/history-core.ts#fileMode:
     kind: guarantee
     rule: History files are never written with a wider file mode than the store's engrams.yaml.
     tests:
       - packages/core/test/store-artifact-mode.test.ts::history month file
       - packages/core/test/store-artifact-mode.test.ts::batch history append
-  packages/core/src/history.ts#HistoryEvent:
+  packages/core/src/history-core.ts#HistoryEvent:
     kind: guarantee
     rule: >-
       A history event whose predecessor could not be read records a declared gap rather than a fabricated hash, and
@@ -1615,7 +1615,7 @@ anchors:
       - PlurSpec/Provenance.lean:walk_only_gaps
     promises:
       - PROOF-1
-  packages/core/src/history.ts#TAIL_WINDOW:
+  packages/core/src/history-core.ts#TAIL_WINDOW:
     kind: guarantee
     rule: >-
       A large history event never makes an intact log read as a gap, and an unreadable tail is a declared gap, never an
@@ -1623,7 +1623,7 @@ anchors:
     tests:
       - packages/core/test/history-checkpoint.test.ts::a large event does not break the chain for the NEXT event
       - packages/core/test/history-checkpoint.test.ts::reads the hash of an event line far longer than 8 KiB
-  packages/core/src/history.ts#appendHistory:
+  packages/core/src/history-core.ts#appendHistory:
     kind: guarantee
     rule: >-
       A history append never throws, chains under a lock, and records a declared gap instead of a fabricated hash when
@@ -1637,7 +1637,7 @@ anchors:
       - packages/core/test/history-chain.test.ts::second event in same file has prev equal to first hash
     promises:
       - PROOF-1
-  packages/core/src/history.ts#appendHistoryBatch:
+  packages/core/src/history-core.ts#appendHistoryBatch:
     kind: guarantee
     rule: A batch history append never throws and writes exactly the chain that the same events appended one by one would.
     lean:
@@ -1645,7 +1645,7 @@ anchors:
       - PlurSpec/Provenance.lean:batch_eq_singles_months
     tests:
       - packages/core/test/history-batch-chain.test.ts::across a month boundary into a file that already has events
-  packages/core/src/history.ts#appendHistoryStamped:
+  packages/core/src/history-core.ts#appendHistoryStamped:
     kind: guarantee
     rule: >-
       Without the chain lock an event is written as a declared gap, never chained to an unread tail, so it is never
@@ -1655,7 +1655,7 @@ anchors:
       - PlurSpec/Provenance.lean:walk_only_gaps
     tests:
       - packages/core/test/checkpoint-store-binding.test.ts::throws and writes NO event when the store is unparseable
-  packages/core/src/history.ts#appendHistoryStamped.writeEventLine:
+  packages/core/src/history-core.ts#appendHistoryStamped.writeEventLine:
     kind: guarantee
     rule: >-
       A failed history append never fails the caller's change, and only a writer holding the chain lock updates the
@@ -1671,7 +1671,7 @@ anchors:
     tests:
       - packages/core/test/history-checkpoint.test.ts::derives hash and count from the SAME bytes
       - packages/core/test/history-checkpoint.test.ts::THROWS on a malformed store rather than attesting a count of 0
-  packages/core/src/history.ts#canonicalEventBytes:
+  packages/core/src/history-core.ts#canonicalEventBytes:
     kind: guarantee
     rule: >-
       An event's canonical bytes sort keys recursively, have no extra whitespace, include the predecessor link and
@@ -1679,7 +1679,7 @@ anchors:
     tests:
       - packages/core/test/history-chain.test.ts::excludes the hash field from canonical bytes
       - packages/core/test/history-chain.test.ts::includes the prev field in canonical bytes
-  packages/core/src/history.ts#computeEventHash:
+  packages/core/src/history-core.ts#computeEventHash:
     kind: guarantee
     rule: An event's hash never covers its own hash field.
     tests:
@@ -1687,7 +1687,7 @@ anchors:
   packages/core/src/history-attest.ts#countEngramsInStore:
     kind: note
     why: A thin wrapper with advice to callers; 'always' wording is incidental.
-  packages/core/src/history.ts#current:
+  packages/core/src/history-core.ts#current:
     kind: guarantee
     rule: >-
       A future-stamped history file never captures later appends; a future-stamped event joins the current month's file
@@ -1700,7 +1700,7 @@ anchors:
       - >-
         packages/core/test/verify-review-0.23.test.ts::a future-stamped event joins the current month file and the chain
         stays one
-  packages/core/src/history.ts#dropTornTail:
+  packages/core/src/history-core.ts#dropTornTail:
     kind: guarantee
     rule: >-
       A fragment left by a writer killed mid-append is dropped under the chain lock so the next event is never glued
@@ -1746,7 +1746,7 @@ anchors:
     tests:
       - packages/core/test/engram-id-reuse.test.ts::a compacted id is not handed to the next engram
       - packages/core/test/engram-id-reuse.test.ts::stays monotonic even when history is unreadable
-  packages/core/src/history.ts#observationHolds:
+  packages/core/src/history-core.ts#observationHolds:
     kind: guarantee
     rule: >-
       A cached chain head is used only while the log file has the same size and inode; any doubt falls back to reading
@@ -1773,10 +1773,10 @@ anchors:
   packages/core/src/history-attest.ts#storeRecordMap:
     kind: note
     why: Describes a helper's return value; 'cannot be read' names when it is null.
-  packages/core/src/history.ts#warnedHistoryPaths:
+  packages/core/src/history-core.ts#warnedHistoryPaths:
     kind: note
     why: Explains warning once per path to avoid log floods.
-  packages/core/src/history.ts#writeChainHead:
+  packages/core/src/history-core.ts#writeChainHead:
     kind: guarantee
     rule: A chain-head sidecar write failure never fails the history append, and a reader never sees a half-written sidecar.
     none: no test makes the sidecar write fail or interrupts it

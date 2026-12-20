@@ -1,7 +1,7 @@
 import { heldClaims } from '../server-claims.js'
 import { engramContentFields, learnContextContent } from '../content-fields.js'
 import { findSameContent, sameContent } from '../content-hash.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'

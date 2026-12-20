@@ -4,7 +4,7 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import * as crypto from 'crypto'
 import { computePackHash, installPack } from '../src/packs.js'
-import { loadPack } from '../src/engrams.js'
+import { loadPack } from '../src/packs/load.js'
 
 /**
  * Require a valid SKILL.md; deprecate manifest.yaml with auto-upgrade — #325.

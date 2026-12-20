@@ -41,7 +41,13 @@ function beforeGit(script: string): void {
 }
 const commit = (d: string, message: string) => { git(['add', '-Af', '.'], at(d)); git(['commit', '-qm', message], at(d)); return git(['rev-parse', 'HEAD'], at(d)) }
 
-const DEFAULT_BRANCH = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'init.defaultBranch', GIT_CONFIG_VALUE_0: 'main' }
+const DEFAULT_BRANCH = {
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'init.defaultBranch',
+  GIT_CONFIG_VALUE_0: 'main',
+  GIT_CONFIG_KEY_1: 'core.hooksPath',
+  GIT_CONFIG_VALUE_1: '/dev/null',
+}
 beforeEach(() => { Object.assign(process.env, DEFAULT_BRANCH); base = realpathSync(mkdtempSync(join(tmpdir(), 'plur-sync-pinned-'))) })
 afterEach(() => { process.env.PATH = savedPath; for (const k of Object.keys(DEFAULT_BRANCH)) delete process.env[k]; rmSync(base, { recursive: true, force: true }) })
 

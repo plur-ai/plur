@@ -12,7 +12,7 @@
  *
  * What never leaves this machine stays in the live file all the while.
  */
-import { newFileMode } from './store-access.js'
+import { newFileMode, storeFileMode } from './store-access.js'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'fs'
@@ -31,7 +31,7 @@ import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { PlurError } from './errors.js'
 import { isSharedScope } from './scope-util.js'
 import { assertLocksHeld, LockLostError } from './store/async-lock.js'
-import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
+import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, SIBLING_STRIP_FILES, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
 import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
@@ -214,7 +214,7 @@ const YAML_DUMP_OPTS = { lineWidth: 120, noRefs: true, quotingType: '"' as const
 const SIBLING_DUMP_OPTS = { lineWidth: 120, noRefs: true }
 
 /** Side files that can hold text derived from memories: a record goes to the remote only with every memory it names. */
-export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
+export { SIBLING_STRIP_FILES }
 
 /**
  * Error thrown when sync finds an engrams.yaml it cannot parse.
@@ -913,9 +913,4 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   }
 }
 
-/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed); in PLUR's own store, 0600. */
-export function storeFileMode(storeFile: string): number | undefined {
-  const own = newFileMode(storeFile)
-  if (own !== undefined) return own
-  try { return statSync(storeFile).mode & 0o777 } catch { return undefined }
-}
+export { storeFileMode }

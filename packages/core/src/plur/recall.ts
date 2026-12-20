@@ -19,7 +19,8 @@ import {
   type RankingInfo,
   type RerankOptions,
 } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES } from './runtime-state.js'
 import {
   applyIntentRouting,
   classifyQuery,
@@ -260,7 +261,7 @@ function buildKeywordOnlyFallback(query: string, limit: number, cands: Engram[],
   return {
     engrams: searchEngrams(cands, isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query), limit),
     mode: 'hybrid-degraded',
-    embedderError: Plur.DEGRADED_MESSAGES[reason],
+    embedderError: DEGRADED_MESSAGES[reason],
     degraded_reason: reason,
     topScore: null,
     reranked: 0,
@@ -321,7 +322,7 @@ async function runLocalHybridRecall(
   let result = intent ? await hybrid(intentLimit, undefined) : await hybrid(limit, rerank)
   if (storeFallback !== null) {
     const reason: DegradedReason = storeFallback
-    result = { ...result, degraded_reason: result.degraded_reason ?? reason, embedderError: result.embedderError ?? Plur.DEGRADED_MESSAGES[reason] }
+    result = { ...result, degraded_reason: result.degraded_reason ?? reason, embedderError: result.embedderError ?? DEGRADED_MESSAGES[reason] }
   }
   const post = await plur._postRankCandidates(result.engrams, query, limit, {
     intent, rerank, ranking: result.ranking, runRerank: Boolean(intent),
@@ -336,14 +337,14 @@ function buildDeadlineHybridFallback(
   state: HybridLocalState,
 ): HybridSearchResult | undefined {
   if (state.fused) {
-    return { ...state.fused, embedderError: state.fused.embedderError ?? Plur.DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
+    return { ...state.fused, embedderError: state.fused.embedderError ?? DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
   }
   if (state.candidates) return buildKeywordOnlyFallback(query, limit, state.candidates, 'semantic_deadline')
   if (state.storeKeyword) {
     return {
       engrams: state.storeKeyword.slice(0, limit),
       mode: 'hybrid-degraded',
-      embedderError: Plur.DEGRADED_MESSAGES.semantic_deadline,
+      embedderError: DEGRADED_MESSAGES.semantic_deadline,
       degraded_reason: 'semantic_deadline',
       topScore: null,
       reranked: 0,
