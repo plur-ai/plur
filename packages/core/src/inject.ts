@@ -333,6 +333,17 @@ export function estimateTokens(engram: ScoredEngram): number {
   return Math.ceil(Math.max(rendered, legacyEstimateChars(engram)) / 4)
 }
 
+function legacyMetaChars(e: ScoredEngram & { commitment?: string; claim_class?: unknown }): number {
+  // "Kind: <claim_class>". Kept in this floor too so the floor never under-counts a field
+  // formatLayer3 renders — nothing validates `claim_class` against its enum before it is stored.
+  let meta = 20 // "Confidence: 0.00"
+  if (e.domain) meta += e.domain.length + 10
+  if (e.commitment) meta += e.commitment.length + 14
+  if (typeof e.claim_class === 'string') meta += e.claim_class.length + 9
+  if (e.activation?.last_accessed) meta += e.activation.last_accessed.length + 15
+  return meta > 20 ? meta + 3 : 0
+}
+
 /** The field-sum estimate, in characters. Floor only; see above. */
 function legacyEstimateChars(engram: ScoredEngram): number {
   const e = engram as ScoredEngram & {
@@ -342,21 +353,11 @@ function legacyEstimateChars(engram: ScoredEngram): number {
     claim_class?: unknown
   }
   let chars = e.id.length + 4 + (e.statement?.length ?? 0)
-  const contra = e.contraindications
-  if (Array.isArray(contra) && contra.length) chars += 24 + contra.join('; ').length
+  if (Array.isArray(e.contraindications) && e.contraindications.length) chars += 24 + e.contraindications.join('; ').length
+  if (Array.isArray(e.reconsider_when) && e.reconsider_when.length) chars += 20 + e.reconsider_when.join('; ').length
+  if (e.epistemic?.status && e.epistemic.status !== 'confirmed') chars += 36
   if (e.rationale) chars += 15 + e.rationale.length
-  const meta =
-    (e.domain ? e.domain.length + 10 : 0) +
-    (e.commitment ? e.commitment.length + 14 : 0) +
-    // "Kind: <claim_class>". Also covered by the rendered estimate
-    // above; kept in this floor too so the floor never under-counts a field
-    // formatLayer3 renders — nothing validates `claim_class` against its enum
-    // before it is stored.
-    (typeof e.claim_class === 'string' ? e.claim_class.length + 9 : 0) +
-    20 +                                                             // "Confidence: 0.00"
-    (e.activation?.last_accessed ? e.activation.last_accessed.length + 15 : 0)
-  if (meta > 20) chars += meta + 3
-  return chars
+  return chars + legacyMetaChars(e)
 }
 
 // --- Supersedes chain helpers ---
@@ -649,6 +650,26 @@ function inferredMark(engram: WireEngram): string {
 }
 
 /**
+ * Explicit epistemic prefix for non-confirmed claims so negative knowledge
+ * (falsified/inconclusive/untested) stays active and visibly marked in context.
+ */
+function epistemicMarker(engram: WireEngram): string {
+  const ep = engram.epistemic
+  if (!ep || ep.status === 'confirmed') return ''
+  if (ep.status === 'falsified') {
+    return ep.failure_cause ? `[FALSIFIED: ${entrySafe(ep.failure_cause)}] ` : '[FALSIFIED] '
+  }
+  return `[${ep.status.toUpperCase()}] `
+}
+
+function reconsiderLines(engram: WireEngram, indent: string): string[] {
+  const items = engram.reconsider_when
+  if (!Array.isArray(items) || items.length === 0) return []
+  const cleaned = items.filter(x => typeof x === 'string' && x.trim()).map(entrySafe)
+  return cleaned.length > 0 ? [`${indent}Reconsider when: ${cleaned.join('; ')}`] : []
+}
+
+/**
  * Fold anything that would forge an ENTRY boundary out of rendered text.
  *
  * This renderer separates entries with a newline, and dsh's `flatten()` splits
@@ -715,7 +736,7 @@ function originLines(engram: WireEngram, indent: string): string[] {
  */
 export function formatLayer1(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${epistemicMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...originLines(engram, '  '),
   ].join('\n')
 }
@@ -740,15 +761,17 @@ function contraindicationLines(engram: WireEngram, indent: string): string[] {
 
 export function formatLayer2(engram: WireEngram, at?: RenderAt): string {
   return [
-    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
+    `[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${epistemicMarker(engram)}${inferredMark(engram)}${entrySafe(engram.statement)}`,
     ...contraindicationLines(engram, '  '),
+    ...reconsiderLines(engram, '  '),
     ...originLines(engram, '  '),
   ].join('\n')
 }
 
 export function formatLayer3(engram: WireEngram, at?: RenderAt): string {
-  const lines = [`[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${entrySafe(engram.statement)}`]
+  const lines = [`[${engram.id}] ${expiredMarker(engram, at?.nowMs)}${epistemicMarker(engram)}${entrySafe(engram.statement)}`]
   lines.push(...contraindicationLines(engram, '  '))
+  lines.push(...reconsiderLines(engram, '  '))
   lines.push(...originLines(engram, '  '))
   if (engram.rationale) lines.push(`  Rationale: ${entrySafe(engram.rationale)}`)
   const meta: string[] = []

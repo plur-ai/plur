@@ -8,8 +8,8 @@ import { recordTelemetry } from '../telemetry.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import type { WriteSessionTarget } from './types.js'
 import {
-  COMMITMENT_INPUT, HINTS_INPUT, MEASURED_UNDER_COMPACT_INPUT, MEASURED_UNDER_INPUT,
-  STATEMENT_INPUT, TYPE_INPUT, VISIBILITY_INPUT,
+  COMMITMENT_INPUT, EPISTEMIC_INPUT, HINTS_INPUT, MEASURED_UNDER_COMPACT_INPUT, MEASURED_UNDER_INPUT,
+  RECONSIDER_WHEN_INPUT, STATEMENT_INPUT, TYPE_INPUT, VERTICALS_INPUT, VISIBILITY_INPUT,
 } from './schemas.js'
 import {
   BLANK_SCOPE, mcpCanary, readTrustedProjectConfig, RootsDisagreeError,
@@ -50,6 +50,9 @@ interface LearnBaseInput {
   valid_from?: string
   valid_until?: string
   measured_under?: Record<string, string>
+  verticals?: LearnContext['verticals']
+  epistemic?: LearnContext['epistemic']
+  reconsider_when?: string[]
   visibility?: LearnContext['visibility']
 }
 
@@ -143,6 +146,9 @@ function buildCommonLearnContext(
     valid_from: item.valid_from,
     valid_until: item.valid_until,
     measured_under: item.measured_under,
+    verticals: item.verticals,
+    epistemic: item.epistemic,
+    reconsider_when: item.reconsider_when,
     // Session default scope + optional workspace defaultScope; never persisted.
     session: target.session,
     ...(target.defaultScope !== undefined ? { defaultScope: target.defaultScope } : {}),
@@ -536,13 +542,13 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
         source: { type: 'string', description: 'Origin of this knowledge (URL, conversation ref, etc.)' },
         structured_data: {
           type: 'object',
-          description: 'The structured form of the memory (optional). `body`: when to apply, what to do, why, pitfalls, anchors — about 300 tokens at most; it is indexed for recall, so write the words a future task will contain. `kind`: what sort of memory this is (sets memory_class when none is given). `outcome`: only when the source states one. No other keys are accepted.',
+          description: 'Structured metadata for the memory (optional). Core keys: `body` (≤2,000 chars, indexed for recall), `kind` (sets memory_class when omitted), `outcome` ("success"/"failure" or short stated result). Custom JSON keys are also preserved (≤8 KB and depth ≤16 per key); `_`-prefixed and reserved PLUR keys (`pin_request`, `enrichment`) are rejected.',
           properties: {
             body: { type: 'string', description: 'Structured body: "When: … Asks: … Do: … Why: … Pitfalls: … Anchors: …". At most ~300 tokens (2,000 characters).' },
             kind: { type: 'string', enum: ['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson'], description: 'rule = convention to follow; tool = pointer to a command/script/endpoint/file; fact = how something is; preference = a taste or style choice; experience = what happened in a past attempt; failure_lesson = what went wrong and what to avoid next time.' },
             outcome: { type: 'string', description: '"success" or "failure", or a short stated result. Only when the source says so — never guess.' },
           },
-          additionalProperties: false,
+          additionalProperties: true,
         },
         pinned: { type: 'boolean', description: 'Always-load flag. If true, this engram bypasses the keyword-relevance gate at injection time. Use sparingly: meta-rules, safety conventions, core operating principles only. Pin only on the user\'s word. Where the owner reserved pinning (pinning.agents: request) the engram is stored unpinned with a pin request the owner reviews (the reply says so); with pinning.agents: deny the write is refused.' },
         commitment: COMMITMENT_INPUT,
@@ -553,6 +559,9 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
         session_id: { type: 'string', description: 'Session this write belongs to (from plur_session_start). Resolves the session default scope (incl. mid-session plur_session_scope changes) when no explicit scope is passed. Optional when one session is open. With none or several open and no session_id, NO session default applies: the write takes the unscoped path.' },
         folder: { type: 'string', description: 'Optional subfolder inside the open workspace roots (for example a git checkout below a parent workspace root). Resolves the default write scope from that folder under the same trust rules when no explicit scope is passed; paths outside the workspace roots are refused.' },
         measured_under: MEASURED_UNDER_INPUT,
+        verticals: VERTICALS_INPUT,
+        epistemic: EPISTEMIC_INPUT,
+        reconsider_when: RECONSIDER_WHEN_INPUT,
         attribution: {
           type: 'object',
           description:
@@ -659,6 +668,9 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
               valid_until: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge expires' },
               visibility: VISIBILITY_INPUT,
               measured_under: MEASURED_UNDER_COMPACT_INPUT,
+              verticals: VERTICALS_INPUT,
+              epistemic: EPISTEMIC_INPUT,
+              reconsider_when: RECONSIDER_WHEN_INPUT,
             },
             required: ['statement'],
           },

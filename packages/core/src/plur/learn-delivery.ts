@@ -4,6 +4,7 @@
  */
 import { computeContentHash } from '../content-hash.js'
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
+import { validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry.js'
 import type { GitScopeOutcome } from '../git-origin.js'
 import type { Plur } from '../index.js'
@@ -283,6 +284,9 @@ export function buildEngramShape(
     pinned_tier: pinRequested ? undefined : context?.pin_tier,
     pinned_priority: pinRequested ? undefined : context?.pinned_priority,
     measured_under: plur._validatedMeasuredUnder(context),
+    verticals: validateVerticals(context?.verticals),
+    epistemic: validateEpistemic(context?.epistemic),
+    reconsider_when: validateReconsiderWhen(context?.reconsider_when),
   }
   setInternalMeta(shape, {
     ...(structured ?? {}),

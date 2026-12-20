@@ -125,7 +125,7 @@ function withoutLoaderMarkers(candidate: Record<string, unknown>): Record<string
 const optString = (o: Record<string, unknown>, k: string): boolean => o[k] === undefined || typeof o[k] === 'string'
 
 /** Nested fields of a remote row whose items downstream code iterates as strings. */
-const STRING_ARRAY_FIELDS = ['tags', 'contraindications', 'source_patterns', 'episode_ids'] as const
+const STRING_ARRAY_FIELDS = ['tags', 'contraindications', 'source_patterns', 'episode_ids', 'reconsider_when'] as const
 
 /** Nested fields whose items downstream code dereferences, with the shape each item must have. */
 const OBJECT_ARRAY_FIELDS: Record<string, (item: Record<string, unknown>) => boolean> = {
@@ -138,7 +138,8 @@ const OBJECT_ARRAY_FIELDS: Record<string, (item: Record<string, unknown>) => boo
 /** Nested fields downstream code reads as objects. */
 const OBJECT_FIELDS = [
   'relations', 'feedback_signals', 'structured_data', 'temporal', 'dual_coding', 'provenance', 'attribution',
-  'knowledge_type', 'usage', 'episodic', 'exchange', 'insight', 'measured_under', 'previous_version_ref',
+  'knowledge_type', 'usage', 'episodic', 'exchange', 'insight', 'measured_under', 'verticals', 'epistemic',
+  'previous_version_ref',
 ] as const
 
 /**

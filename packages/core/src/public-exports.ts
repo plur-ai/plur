@@ -328,9 +328,15 @@ export { generateEngramId } from './engrams.js'
 export { logger } from './logger.js'
 export {
   ENRICH_KINDS, KIND_TO_MEMORY_CLASS, TASK_FAMILIES, OUTCOMES, ENRICHER_VERSION, MAX_STRUCTURED_BODY_CHARS,
+  MAX_CUSTOM_STRUCTURED_KEY_BYTES, MAX_CUSTOM_STRUCTURED_DEPTH, RESERVED_STRUCTURED_DATA_KEYS,
   validateLearnStructuredData, StructuredDataError, buildEnrichPrompt, parseEnrichReply, isEnriched, enrichRow,
   type EngramKind, type TaskFamily, type Outcome, type LearnStructuredData, type EnrichLabel, type EnrichmentBlock,
 } from './enrich.js'
+export {
+  FORBIDDEN_NESTED_KEYS, MAX_JSON_EXTENSION_DEPTH, MAX_RECONSIDER_WHEN_ITEM_CHARS, MAX_RECONSIDER_WHEN_ITEMS,
+  MAX_VERTICAL_NAMESPACE_BYTES, deepJsonEqual, sanitizeBoundedJsonValue,
+  validateEpistemic, validateReconsiderWhen, validateVerticals,
+} from './verticals.js'
 export {
   pinDecision, pinRequestOf, buildPinRequest, asPinRequested, withoutPinRequest, isPinTransition, isPinEscalation, pinEscalationDenied,
   computePinFitReport, formatPinOverflowLine, formatPendingPinRequestsLine, comparePinTiebreak, isProhibition,
@@ -343,8 +349,15 @@ export {
   type PinAuditProposal, type PinAuditItem, type PinAuditClass, type PinApplyOutcome,
 } from './pin-audit.js'
 export type { PlurConfig, ScopeRoutingConfig, StoreEntry } from './schemas/config.js'
-export { ExtractionProvenanceSchema, getExtractionProvenance, MeasuredUnderSchema, type ExtractionProvenance } from './schemas/engram.js'
-export type { Engram, MeasuredUnder, PreviousVersionRef } from './schemas/engram.js'
+export {
+  EpistemicFailureCauseSchema, EpistemicSchema, EpistemicStatusSchema,
+  ExtractionProvenanceSchema, getExtractionProvenance, MeasuredUnderSchema,
+  VERTICAL_NAMESPACE_RE, VerticalsSchema,
+  type ExtractionProvenance,
+} from './schemas/engram.js'
+export type {
+  Engram, Epistemic, EpistemicFailureCause, EpistemicStatus, MeasuredUnder, PreviousVersionRef, Verticals,
+} from './schemas/engram.js'
 export type { Episode } from './schemas/episode.js'
 export type { PackManifest } from './schemas/pack.js'
 

@@ -1,0 +1,175 @@
+/**
+ * Open Engram Standard v2.1 validators and bounded JSON helpers:
+ *  - `verticals`: top-level namespaced extension bags (`^[a-z][a-z0-9_-]{1,31}$`)
+ *  - `epistemic`: explicit epistemic status (`untested` | `inconclusive` | `confirmed` | `falsified`)
+ *  - `reconsider_when`: explicit trigger conditions under which a claim should be re-evaluated
+ *  - Shared bounded plain-JSON sanitizer and structural equality helper.
+ */
+import {
+  EpistemicSchema,
+  VERTICAL_NAMESPACE_RE,
+  type Epistemic,
+  type Verticals,
+} from './schemas/engram.js'
+
+/** Maximum UTF-8 byte size of a single JSON-serialized vertical namespace object. */
+export const MAX_VERTICAL_NAMESPACE_BYTES = 8 * 1024
+
+/** Maximum nesting depth of a vertical namespace or custom `structured_data` value. */
+export const MAX_JSON_EXTENSION_DEPTH = 16
+
+/** Maximum number of `reconsider_when` conditions on one engram. */
+export const MAX_RECONSIDER_WHEN_ITEMS = 20
+
+/** Maximum character length of a single `reconsider_when` trigger string. */
+export const MAX_RECONSIDER_WHEN_ITEM_CHARS = 400
+
+/** Keys forbidden at any nesting depth to prevent prototype pollution. */
+export const FORBIDDEN_NESTED_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+])
+
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+function sanitizeJsonObject(
+  value: Record<string, unknown>,
+  label: string,
+  maxDepth: number,
+  onError: (msg: string) => Error,
+  depth: number,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined) continue
+    if (FORBIDDEN_NESTED_KEYS.has(k)) throw onError(`${label} contains forbidden key "${k}"`)
+    out[k] = sanitizeBoundedJsonValue(v, `${label}.${k}`, maxDepth, onError, depth + 1)
+  }
+  return out
+}
+
+/**
+ * Validate and deep-clone a bounded JSON-safe value.
+ * Throws via `onError` on functions, symbols, bigints, non-finite numbers,
+ * forbidden nested keys, or excessive depth.
+ */
+export function sanitizeBoundedJsonValue(
+  value: unknown,
+  label: string,
+  maxDepth: number = MAX_JSON_EXTENSION_DEPTH,
+  onError: (msg: string) => Error = msg => new TypeError(msg),
+  depth = 0,
+): unknown {
+  if (depth > maxDepth) throw onError(`${label} exceeds maximum nesting depth of ${maxDepth}`)
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw onError(`${label} contains a non-finite number`)
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, i) =>
+      sanitizeBoundedJsonValue(item === undefined ? null : item, `${label}[${i}]`, maxDepth, onError, depth + 1),
+    )
+  }
+  if (typeof value === 'object') {
+    return sanitizeJsonObject(value as Record<string, unknown>, label, maxDepth, onError, depth)
+  }
+  throw onError(`${label} must be JSON-serializable (got ${typeof value})`)
+}
+
+function validateVerticalNamespace(ns: string, payload: unknown): Record<string, unknown> {
+  if (FORBIDDEN_NESTED_KEYS.has(ns) || !VERTICAL_NAMESPACE_RE.test(ns)) {
+    throw new TypeError(`verticals: invalid namespace "${ns}"; must match ${VERTICAL_NAMESPACE_RE.source}`)
+  }
+  if (!isPlainRecord(payload)) throw new TypeError(`verticals.${ns}: must be a plain object`)
+  const clean = sanitizeBoundedJsonValue(payload, `verticals.${ns}`, MAX_JSON_EXTENSION_DEPTH) as Record<string, unknown>
+  const bytes = Buffer.byteLength(JSON.stringify(clean), 'utf8')
+  if (bytes > MAX_VERTICAL_NAMESPACE_BYTES) {
+    throw new TypeError(`verticals.${ns}: serialized payload is ${bytes} bytes; limit is ${MAX_VERTICAL_NAMESPACE_BYTES} bytes`)
+  }
+  return clean
+}
+
+/** Validate a top-level `verticals` bag; returns a clean clone or `undefined`. */
+export function validateVerticals(raw: unknown): Verticals | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainRecord(raw)) throw new TypeError('verticals: must be a plain object mapping namespace -> object')
+  const out: Verticals = {}
+  for (const [ns, payload] of Object.entries(raw)) {
+    if (payload !== undefined) out[ns] = validateVerticalNamespace(ns, payload)
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+const trimStringList = (xs: string[] | undefined): string[] | undefined => {
+  if (!xs) return undefined
+  const cleaned = xs.map(s => s.trim()).filter(Boolean)
+  return cleaned.length > 0 ? cleaned : undefined
+}
+
+/** Validate a top-level `epistemic` block; returns a clean clone or `undefined`. */
+export function validateEpistemic(raw: unknown): Epistemic | undefined {
+  if (raw === undefined || raw === null) return undefined
+  const parsed = EpistemicSchema.safeParse(raw)
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
+    throw new TypeError(`epistemic: invalid value — ${issues}`)
+  }
+  const { status, failure_cause, evidence_refs, contradictory_refs } = parsed.data
+  const evidence = trimStringList(evidence_refs)
+  const contradictory = trimStringList(contradictory_refs)
+  return {
+    status,
+    ...(failure_cause ? { failure_cause } : {}),
+    ...(evidence ? { evidence_refs: evidence } : {}),
+    ...(contradictory ? { contradictory_refs: contradictory } : {}),
+  }
+}
+
+function cleanReconsiderItem(item: unknown, index: number): string | null {
+  if (typeof item !== 'string') throw new TypeError(`reconsider_when[${index}]: must be a string`)
+  const trimmed = item.trim()
+  if (!trimmed) return null
+  if (trimmed.length > MAX_RECONSIDER_WHEN_ITEM_CHARS) {
+    throw new TypeError(`reconsider_when[${index}]: exceeds ${MAX_RECONSIDER_WHEN_ITEM_CHARS} characters`)
+  }
+  return trimmed
+}
+
+/** Validate top-level `reconsider_when` conditions; returns a clean array or `undefined`. */
+export function validateReconsiderWhen(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new TypeError('reconsider_when: must be an array of strings')
+  if (raw.length > MAX_RECONSIDER_WHEN_ITEMS) {
+    throw new TypeError(`reconsider_when: at most ${MAX_RECONSIDER_WHEN_ITEMS} conditions allowed`)
+  }
+  const out = raw.map(cleanReconsiderItem).filter((s): s is string => s !== null)
+  return out.length > 0 ? out : undefined
+}
+
+function deepRecordEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const ka = Object.keys(a).filter(k => a[k] !== undefined)
+  const kb = Object.keys(b).filter(k => b[k] !== undefined)
+  if (ka.length !== kb.length) return false
+  return ka.every(k => Object.prototype.hasOwnProperty.call(b, k) && deepJsonEqual(a[k], b[k]))
+}
+
+const isNonNullObject = (v: unknown): v is object =>
+  typeof v === 'object' && v !== null
+
+function deepArrayEqual(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => deepJsonEqual(v, b[i]))
+}
+
+/** Order-independent structural equality for JSON values. */
+export function deepJsonEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!isNonNullObject(a) || !isNonNullObject(b)) return false
+  const aArr = Array.isArray(a)
+  if (aArr !== Array.isArray(b)) return false
+  return aArr
+    ? deepArrayEqual(a as readonly unknown[], b as readonly unknown[])
+    : deepRecordEqual(a as Record<string, unknown>, b as Record<string, unknown>)
+}

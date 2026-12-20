@@ -1,12 +1,12 @@
 import type { Readers } from './readers.js'
 import type { Requester } from './serve-rule.js'
 import type { RemoteOnlyStatus } from './remote-only.js'
-import type { Engram, MeasuredUnder } from './schemas/engram.js'
+import type { Engram, Epistemic, MeasuredUnder, Verticals } from './schemas/engram.js'
 import type { InjectionSource } from './history.js'
 import type { RequestTrigger } from './request-trigger.js'
 import type { RecallRemoteReport } from './remote-recall.js'
 import type { LearnStructuredData } from './enrich.js'
-export type { Engram, KnowledgeAnchor, Association, MeasuredUnder } from './schemas/engram.js'
+export type { Engram, Epistemic, EpistemicFailureCause, EpistemicStatus, KnowledgeAnchor, Association, MeasuredUnder, Verticals } from './schemas/engram.js'
 export type { Episode } from './schemas/episode.js'
 export type { PlurConfig } from './schemas/config.js'
 export type { PackManifest } from './schemas/pack.js'
@@ -81,6 +81,12 @@ export interface LearnContext {
   related?: string[]
   /** Measurement context for numeric or benchmark claims (omitted when absent). */
   measured_under?: MeasuredUnder
+  /** Namespaced domain-vertical extension bags (Open Engram Standard v2.1). */
+  verticals?: Verticals
+  /** Epistemic standing of the claim (Open Engram Standard v2.1). */
+  epistemic?: Epistemic
+  /** Trigger conditions under which this claim or falsified result should be reconsidered (Open Engram Standard v2.1). */
+  reconsider_when?: string[]
   /** Session key resolving per-session default scope from `SessionScopeRegistry`. Not persisted. */
   session?: string
   /** Per-call fallback scope when no explicit `scope` or session scope exists. Not persisted. */

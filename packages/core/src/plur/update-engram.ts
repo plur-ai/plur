@@ -46,7 +46,8 @@ export function pushedContentSignature(engram: Engram): string {
   return JSON.stringify([
     engram.statement, engram.domain, engram.type, engram.tags, engram.pinned, engram.rationale, engram.commitment,
     engram.temporal, legacy.valid_from, legacy.valid_until, engram.relations?.supersedes, legacy.supersedes,
-    engram.locked_reason, engram.source, engram.provenance, engram.measured_under, engram.knowledge_anchors,
+    engram.locked_reason, engram.source, engram.provenance, engram.measured_under, engram.verticals,
+    engram.epistemic, engram.reconsider_when, engram.knowledge_anchors,
     engram.dual_coding, engram.attribution, engram.claim_class, sd?.['_scopeSource'],
   ])
 }

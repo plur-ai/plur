@@ -24,6 +24,7 @@ import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
 
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
+import { validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 
 type RoutedScopeMarker = { scope: string; confidence: number; reason: string }
 type UnscopedScopeResolution = { scope: string; routed: RoutedScopeMarker | null; refusedShared: RoutedScopeMarker | null }
@@ -397,9 +398,12 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
         throw new TypeError(`plur.${fn}: pinned_priority must be an integer from 1 to 100, got ${String(p)}`)
       }
     }
-    // Body / kind / outcome only, validated before any lock or routing.
+    // Core structured fields + custom JSON keys and v2.1 metadata validated before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
     validateLearnStructuredData(context?.structured_data)
+    validateVerticals(context?.verticals)
+    validateEpistemic(context?.epistemic)
+    validateReconsiderWhen(context?.reconsider_when)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
       throw new TypeError(`plur.${fn}: actor must be "owner" or "agent", got ${String(context.actor)}`)
     }

@@ -198,8 +198,9 @@ describe('learn validates structured_data', () => {
     ['an unknown outcome', { outcome: 'maybe' }],
     ['a non-string body', { body: 42 }],
     ['an over-long body', { body: 'x '.repeat(1500) }],
-    ['an unknown key', { colour: 'blue' }],
     ['a forged bookkeeping key', { _routed: { scope: 'group:x' } }],
+    ['a reserved PLUR key (pin_request)', { pin_request: { requested_by: 'agent' } }],
+    ['a reserved PLUR key (enrichment)', { enrichment: { kind: 'rule' } }],
   ])('refuses %s', async (_label, sd) => {
     await expect(plur.learn('Some statement', { scope: 'global', structured_data: sd as any })).rejects.toThrow(/structured_data/)
   })

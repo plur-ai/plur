@@ -132,6 +132,10 @@ export function buildWireBody(engram: Engram, idempotencyKey?: string): string {
     ...(compat.source != null ? { source: compat.source } : {}),
     ...(engram.provenance != null ? { provenance: engram.provenance } : {}),
     ...(engram.measured_under != null ? { measured_under: engram.measured_under } : {}),
+    ...(engram.verticals != null ? { verticals: engram.verticals } : {}),
+    ...(engram.epistemic != null ? { epistemic: engram.epistemic } : {}),
+    ...(Array.isArray(engram.reconsider_when) && engram.reconsider_when.length > 0
+      ? { reconsider_when: engram.reconsider_when } : {}),
     ...(Array.isArray(engram.knowledge_anchors) && engram.knowledge_anchors.length > 0
       ? { knowledge_anchors: engram.knowledge_anchors } : {}),
     ...(engram.dual_coding != null ? { dual_coding: engram.dual_coding } : {}),

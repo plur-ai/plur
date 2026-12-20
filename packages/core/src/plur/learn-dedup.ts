@@ -1,6 +1,7 @@
 import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { validateLearnStructuredData } from '../enrich.js'
+import { deepJsonEqual, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { applyFeedbackSignal } from '../feedback.js'
 import type { Plur } from '../index.js'
@@ -76,6 +77,22 @@ type PersistenceTarget = 'primary' | 'secondary' | 'in-memory'
 /** A draft waits for a person, and an unknown commitment is not ours: both are counted, not moved or copied (#1460). */
 const onLadder = (e: Engram): boolean =>
   e.commitment === undefined || ['exploring', 'leaning', 'decided', 'locked'].includes(e.commitment)
+
+function tryValidate<T>(fn: () => T): T | undefined {
+  try { return fn() } catch { return undefined }
+}
+
+function hasIncomingMetadataChange(hit: Engram, context: LearnContext | undefined): boolean {
+  const incoming = tryValidate(() => validateLearnStructuredData(context?.structured_data))
+  const sd = (hit.structured_data ?? {}) as Record<string, unknown>
+  if (incoming && Object.entries(incoming).some(([k, v]) => v !== undefined && !deepJsonEqual(v, sd[k]))) return true
+  const verticals = tryValidate(() => validateVerticals(context?.verticals))
+  if (verticals && !deepJsonEqual(verticals, hit.verticals)) return true
+  const epistemic = tryValidate(() => validateEpistemic(context?.epistemic))
+  if (epistemic && !deepJsonEqual(epistemic, hit.epistemic)) return true
+  const reconsider = tryValidate(() => validateReconsiderWhen(context?.reconsider_when))
+  return Boolean(reconsider && !deepJsonEqual(reconsider, hit.reconsider_when))
+}
 
 // The recurrence ladder never widens a memory bound for a team store to global.
 function applyRecurrenceMutation(
@@ -459,15 +476,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   },
 
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean {
-    let incoming: ReturnType<typeof validateLearnStructuredData>
-    try { incoming = validateLearnStructuredData(context?.structured_data) } catch { incoming = undefined }
-    const sd = (hit.structured_data ?? {}) as Record<string, unknown>
-    if (incoming) {
-      for (const key of ['body', 'kind', 'outcome'] as const) {
-        const v = incoming[key]
-        if (v !== undefined && v !== sd[key]) return true
-      }
-    }
+    if (hasIncomingMetadataChange(hit, context)) return true
     const why = typeof context?.rationale === 'string' ? context.rationale.trim() : ''
     return why !== '' && why !== (hit.rationale ?? '').trim()
   },
