@@ -205,18 +205,40 @@ const OVERHAUL_KEY_SCHEMAS = {
   learn: { reinforce_exact: z.boolean() },
 } as const
 
-/** Return `block.key` names present in raw config with invalid values, for `plur doctor`. */
+/** All recognized keys inside each 0.24 config block (including pre-0.24 injection keys). */
+const KNOWN_OVERHAUL_BLOCK_KEYS: Record<keyof typeof OVERHAUL_KEY_SCHEMAS, ReadonlySet<string>> = {
+  injection: new Set([
+    'spread_cap', 'spread_budget', 'co_access', 'pinned_ratio', 'pinned_hard_ratio',
+    ...Object.keys(OVERHAUL_KEY_SCHEMAS.injection),
+  ]),
+  pinning: new Set(Object.keys(OVERHAUL_KEY_SCHEMAS.pinning)),
+  consolidate: new Set(Object.keys(OVERHAUL_KEY_SCHEMAS.consolidate)),
+  learn: new Set(Object.keys(OVERHAUL_KEY_SCHEMAS.learn)),
+}
+
+function checkBlockKeys(
+  blockName: keyof typeof OVERHAUL_KEY_SCHEMAS,
+  block: Record<string, unknown>,
+  keys: Record<string, z.ZodType>,
+  out: string[],
+): void {
+  const known = KNOWN_OVERHAUL_BLOCK_KEYS[blockName]
+  for (const [key, schema] of Object.entries(keys)) {
+    const v = block[key]
+    if (v !== undefined && !schema.safeParse(v).success) out.push(`${blockName}.${key}`)
+  }
+  for (const key of Object.keys(block)) {
+    if (!known.has(key)) out.push(`${blockName}.${key}`)
+  }
+}
+
+/** Return `block.key` names present in raw config with invalid values or unknown keys, for `plur doctor`. */
 export function invalidOverhaulConfigKeys(raw: unknown): string[] {
   const out: string[] = []
   if (!raw || typeof raw !== 'object') return out
-  for (const [blockName, keys] of Object.entries(OVERHAUL_KEY_SCHEMAS)) {
+  for (const [blockName, keys] of Object.entries(OVERHAUL_KEY_SCHEMAS) as [keyof typeof OVERHAUL_KEY_SCHEMAS, Record<string, z.ZodType>][]) {
     const block = (raw as Record<string, unknown>)[blockName]
-    if (!block || typeof block !== 'object' || Array.isArray(block)) continue
-    for (const [key, schema] of Object.entries(keys) as [string, z.ZodType][]) {
-      const v = (block as Record<string, unknown>)[key]
-      if (v === undefined) continue
-      if (!schema.safeParse(v).success) out.push(`${blockName}.${key}`)
-    }
+    if (block && typeof block === 'object' && !Array.isArray(block)) checkBlockKeys(blockName, block as Record<string, unknown>, keys, out)
   }
   return out
 }
@@ -280,10 +302,20 @@ export const PlurConfigSchema = partialKeepAbsent(z.object({
    * Agent pinning policy (`allow`, `request`, or `deny`). The owner (`actor: 'owner'`)
    * is never restricted; `deny` refuses agent pin writes.
    */
-  pinning: partialKeepAbsent(z.object({
-    // Invalid values fail safe to 'request', never 'allow'.
-    agents: OVERHAUL_KEY_SCHEMAS.pinning.agents.optional().catch('request').default('allow'),
-  })).prefault({}),
+  pinning: z.preprocess(
+    (val) => {
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const obj = val as Record<string, unknown>
+        const hasUnknown = Object.keys(obj).some(k => k !== 'agents')
+        if (hasUnknown && obj.agents !== 'deny') return { ...obj, agents: 'request' }
+      }
+      return val
+    },
+    partialKeepAbsent(z.object({
+      // Invalid values fail safe to 'request', never 'allow'.
+      agents: OVERHAUL_KEY_SCHEMAS.pinning.agents.optional().catch('request').default('allow'),
+    })),
+  ).prefault({}),
   /** Store consolidation settings (`apply_enabled` default false: `plur consolidate --apply` refuses until enabled). */
   consolidate: partialKeepAbsent(z.object({
     threshold: OVERHAUL_KEY_SCHEMAS.consolidate.threshold.optional().catch(undefined).default(0.85),

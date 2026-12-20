@@ -91,7 +91,7 @@ describe('the shared device sign-in client', () => {
     if (new URL(String(url)).pathname !== '/api/v1/auth/device') throw new Error('unexpected request')
     return new Response(JSON.stringify(device), { status: 200, headers: { 'content-type': 'application/json' } })
   }) as unknown as typeof fetch
-  const DEVICE = { device_code: 'dc-1', user_code: 'WDJB-MJHT', verification_uri: 'https://plur.example.com/me/device', interval: 5, expires_in: 600 }
+  const DEVICE = { device_code: 'dc_test_device_code_01', user_code: 'WDJB-MJHT', verification_uri: 'https://plur.example.com/me/device', interval: 5, expires_in: 600 }
 
   it('without verification_uri_complete (the server today): the link is the page, with the code alongside', async () => {
     const s = await startDeviceSignIn({ server: 'https://plur.example.com', fetch: scripted(DEVICE) })

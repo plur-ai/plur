@@ -112,6 +112,42 @@ describe('overhaul config keys', () => {
     const parsed = PlurConfigSchema.parse({ injection: { future_knob: 7, mode: 'unified' } })
     expect((parsed.injection as Record<string, unknown>).future_knob).toBe(7)
   })
+
+  it('reports unknown keys in 0.24 blocks and fails safe on unknown pinning keys (#1943)', () => {
+    expect(invalidOverhaulConfigKeys({ pinning: { agent: 'deny' }, learn: { reinforce: true } }))
+      .toEqual(['pinning.agent', 'learn.reinforce'])
+    const parsed = PlurConfigSchema.parse({ pinning: { agent: 'deny' } })
+    expect(resolvePinningConfig(parsed)).toEqual({ agents: 'request' })
+    // Valid deny stays deny even alongside an unknown key.
+    expect(resolvePinningConfig(PlurConfigSchema.parse({ pinning: { agents: 'deny', extra: true } }))).toEqual({ agents: 'deny' })
+  })
+})
+
+describe('reloadConfigIfChanged torn-write fail-safe (#1945)', () => {
+  it('keeps a restrictive pin policy when an empty 0-byte config.yaml is observed mid-rewrite', async () => {
+    const { Plur } = await import('../src/index.js')
+    const dir = mkdtempSync(join(tmpdir(), 'plur-1945-'))
+    try {
+      const cfgPath = join(dir, 'config.yaml')
+      writeFileSync(cfgPath, 'pinning:\n  agents: deny\n')
+      const plur = new Plur({ path: dir })
+      try {
+        expect(plur.config.pinning?.agents).toBe('deny')
+        // Simulate an in-place editor truncating config.yaml to 0 bytes before writing new contents.
+        writeFileSync(cfgPath, '')
+        plur.reloadConfigIfChanged()
+        expect(plur.config.pinning?.agents).toBe('deny')
+        // Once the editor writes a valid replacement, the next reload picks it up.
+        writeFileSync(cfgPath, 'pinning:\n  agents: request\n')
+        expect(plur.reloadConfigIfChanged()).toBe(true)
+        expect(plur.config.pinning?.agents).toBe('request')
+      } finally {
+        plur.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('loadConfig with one bad overhaul value', () => {

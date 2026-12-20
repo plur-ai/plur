@@ -55,6 +55,15 @@ describe('a hand edit', () => {
       { path: work, plur: 'on', note: 'the client\'s' }, { path: `${home}/b`, plur: 'off', note: 'keep' },
     ] })
   })
+
+  it('keeps comments when an entry starting with trusted: has trusted removed (0.25.1 promise)', () => {
+    map(`  # keep this comment\n  - trusted: true\n    path: ${work}   # inline\n    plur: on\n`)
+    clearFolderTrust(root, work, home)
+    const after = readFileSync(file(), 'utf8')
+    expect(after).toContain('# keep this comment')
+    expect(after).toContain('# inline')
+    expect(loadFolderMap(root).folders).toEqual([{ path: work, plur: 'on' }])
+  })
 })
 
 it.skipIf(process.platform === 'win32')('a link swapped while a write is running does not move the write to another folder', () => {

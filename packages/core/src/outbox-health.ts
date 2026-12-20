@@ -296,7 +296,12 @@ export function groupNeedsActionByReason(
     g.count += r.count
     groups.set(key, g)
   }
-  for (const g of groups.values()) g.rows.sort((a, b) => b.count - a.count)
+  for (const g of groups.values()) {
+    g.rows.sort((a, b) => b.count - a.count)
+    if (g.rows.length === 1) {
+      g.next = g.next.split('<scope>').join(g.rows[0]!.scope)
+    }
+  }
   return [...groups.values()]
 }
 

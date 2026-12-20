@@ -371,6 +371,33 @@ export interface DeviceSignInStart {
   issuedAt: number
 }
 
+/** Minimum length of `device_code` accepted in device sign-in (#1989). */
+export const MIN_DEVICE_CODE_LENGTH = 16
+
+function decodePercentOnce(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  }
+}
+
+function linkCarriesDeviceCode(raw: string, parsed: URL, deviceCode: string): boolean {
+  const needle = deviceCode.toLowerCase()
+  const candidates = new Set<string>([raw, parsed.href, parsed.pathname, parsed.search, parsed.hash])
+  for (const val of parsed.searchParams.values()) candidates.add(val)
+  for (const initial of candidates) {
+    let cur = initial
+    for (let pass = 0; pass < 3; pass++) {
+      if (cur.toLowerCase().includes(needle)) return true
+      const decoded = decodePercentOnce(cur)
+      if (decoded === cur) break
+      cur = decoded
+    }
+  }
+  return false
+}
+
 /**
  * Request a device code and check the answer: a page off the server's own
  * origin, or a code outside the user-code alphabet, is refused. A
@@ -387,13 +414,14 @@ export async function startDeviceSignIn(opts: {
   const issuedAt = Date.now()
 
   if (!USER_CODE_RE.test(dev.user_code)) throw new Error(UNEXPECTED)
+  if (dev.device_code.length < MIN_DEVICE_CODE_LENGTH) throw new Error(UNEXPECTED)
   const onOrigin = (v: unknown): URL | undefined => {
     if (typeof v !== 'string') return undefined
     let u: URL
     try { u = new URL(v) } catch { return undefined }
     // The device code is what the client polls with: a link that carries it
     // (logged, opened in a browser, put in tool replies) would hand it out.
-    return u.origin === origin && !u.username && !u.password && !v.includes(dev.device_code) ? u : undefined
+    return u.origin === origin && !u.username && !u.password && !linkCarriesDeviceCode(v, u, dev.device_code) ? u : undefined
   }
   let page: URL
   try { page = new URL(dev.verification_uri) } catch { throw new Error(UNEXPECTED) }

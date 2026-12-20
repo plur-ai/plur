@@ -33,4 +33,15 @@ describe('doctor: invalid overhaul config values', () => {
     expect(readInvalidConfigKeys({ path: dir }).keys).toEqual([])
     expect(invalidConfigKeyLines([])).toEqual([])
   })
+
+  it('names misspelled/unknown keys inside 0.24 blocks and notes pinning fallback (#1943)', () => {
+    dir = mkdtempSync(join(tmpdir(), 'plur-doctor-1943-'))
+    writeFileSync(join(dir, 'config.yaml'), 'pinning:\n  agent: deny\nconsolidate:\n  max_changes: 5\n')
+    const keys = readInvalidConfigKeys({ path: dir }).keys
+    expect(keys).toEqual(['pinning.agent', 'consolidate.max_changes'])
+    const text = invalidConfigKeyLines(keys).join('\n')
+    expect(text).toContain('pinning.agent')
+    expect(text).toContain('request')
+    expect(text).toContain('consolidate.max_changes')
+  })
 })
