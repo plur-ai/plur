@@ -106,6 +106,9 @@ importers:
       '@plur-ai/ext-importers':
         specifier: workspace:*
         version: link:../ext-importers
+      '@plur-ai/ext-tensions':
+        specifier: workspace:*
+        version: link:../ext-tensions
       '@plur-ai/gateway':
         specifier: workspace:*
         version: link:../gateway
@@ -260,6 +263,15 @@ importers:
       js-yaml:
         specifier: '>=4.3.2 <5'
         version: 4.3.2
+
+  packages/ext-tensions:
+    devDependencies:
+      '@plur-ai/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
 
   packages/gateway:
     dependencies:

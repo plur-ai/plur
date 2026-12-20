@@ -28,6 +28,7 @@
     "@plur-ai/ui": "workspace:*",
     "@plur-ai/ext-consolidate": "workspace:*",
     "@plur-ai/ext-importers": "workspace:*",
+    "@plur-ai/ext-tensions": "workspace:*",
     "@types/js-yaml": "^4.0.9",
     "@plur-ai/gateway": "workspace:*"
   },

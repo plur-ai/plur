@@ -1,0 +1,150 @@
+import type { AuditFinding, AuditReport } from './audit.js'
+
+export type ReconciliationActionKind = 'promote_draft' | 'record_tension' | 'prune_harness' | 'verify_live'
+
+export interface ReconciliationAction {
+  kind: ReconciliationActionKind
+  source: string
+  filepath: string
+  topic: string
+  statement?: string
+  matched_engram_id?: string
+  reason: string
+}
+
+export interface ReconciliationPlan {
+  source: string
+  scanned: number
+  scope: string
+  dry_run: boolean
+  actions: ReconciliationAction[]
+  summary: Record<ReconciliationActionKind, number>
+}
+
+export interface ReconciliationApplyResult {
+  applied: Array<{ kind: 'promote_draft' | 'record_tension'; engram_id?: string; matched_engram_id?: string; source: string; filepath: string }>
+  advisory: ReconciliationAction[]
+  skipped: Array<{ action: ReconciliationAction; reason: string }>
+}
+
+export interface ReconcileApplyTarget {
+  learnDraft(statement: string, opts: { scope: string; domain?: string; source: string; rationale: string }): Promise<{ id: string }>
+  noteContradiction(a: string, b: string, reason: string): Promise<void>
+}
+
+function candidateStatement(finding: AuditFinding): string {
+  const desc = finding.entry.description.trim()
+  const body = finding.entry.body.replace(/\s+/g, ' ').trim()
+  const raw = desc.length >= 24 ? desc : body || desc || finding.entry.topic
+  return raw.slice(0, 400).trim()
+}
+
+function actionForFinding(finding: AuditFinding): ReconciliationAction | null {
+  const base = {
+    source: finding.entry.source,
+    filepath: finding.entry.filepath,
+    topic: finding.entry.topic || finding.entry.description.slice(0, 60),
+  }
+  if (finding.classification === 'conflict') {
+    const matched = finding.matchedEngrams[0]
+    return {
+      ...base,
+      kind: 'record_tension',
+      statement: candidateStatement(finding),
+      matched_engram_id: matched?.id,
+      reason: finding.reason,
+    }
+  }
+  if (finding.classification === 'duplicate') {
+    return {
+      ...base,
+      kind: 'prune_harness',
+      matched_engram_id: finding.matchedEngrams[0]?.id,
+      reason: 'Covered by PLUR engram — remove or trim duplicate harness note',
+    }
+  }
+  if (finding.classification === 'snapshot') {
+    return { ...base, kind: 'verify_live', reason: finding.reason }
+  }
+  if (finding.matchedEngrams.length === 0) {
+    return {
+      ...base,
+      kind: 'promote_draft',
+      statement: candidateStatement(finding),
+      reason: finding.classification === 'orphan'
+        ? 'Unmatched older harness note — stage as PLUR draft for owner review'
+        : 'Unique harness rule without PLUR coverage — stage as PLUR draft',
+    }
+  }
+  return null
+}
+
+export function planReconciliation(
+  report: AuditReport,
+  options: { scope?: string; dryRun?: boolean } = {},
+): ReconciliationPlan {
+  const actions: ReconciliationAction[] = []
+  const summary: Record<ReconciliationActionKind, number> = {
+    promote_draft: 0,
+    record_tension: 0,
+    prune_harness: 0,
+    verify_live: 0,
+  }
+  for (const finding of report.findings) {
+    const action = actionForFinding(finding)
+    if (!action) continue
+    actions.push(action)
+    summary[action.kind] += 1
+  }
+  return {
+    source: report.source,
+    scanned: report.scanned,
+    scope: options.scope ?? 'global',
+    dry_run: options.dryRun ?? true,
+    actions,
+    summary,
+  }
+}
+
+export async function applyReconciliation(
+  target: ReconcileApplyTarget,
+  plan: ReconciliationPlan,
+  options: { domain?: string } = {},
+): Promise<ReconciliationApplyResult> {
+  const applied: ReconciliationApplyResult['applied'] = []
+  const advisory: ReconciliationAction[] = []
+  const skipped: ReconciliationApplyResult['skipped'] = []
+
+  for (const action of plan.actions) {
+    if (action.kind === 'prune_harness' || action.kind === 'verify_live') {
+      advisory.push(action)
+      continue
+    }
+    const statement = action.statement?.trim()
+    if (!statement) {
+      skipped.push({ action, reason: 'empty candidate statement' })
+      continue
+    }
+    try {
+      const saved = await target.learnDraft(statement, {
+        scope: plan.scope,
+        domain: options.domain,
+        source: `audit:${action.source}`,
+        rationale: `Reconciled from harness memory (${action.filepath}): ${action.reason}`,
+      })
+      if (action.kind === 'record_tension' && action.matched_engram_id) {
+        await target.noteContradiction(saved.id, action.matched_engram_id, action.reason)
+      }
+      applied.push({
+        kind: action.kind,
+        engram_id: saved.id,
+        matched_engram_id: action.matched_engram_id,
+        source: action.source,
+        filepath: action.filepath,
+      })
+    } catch (err) {
+      skipped.push({ action, reason: (err as Error).message })
+    }
+  }
+  return { applied, advisory, skipped }
+}

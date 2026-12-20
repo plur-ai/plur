@@ -1,0 +1,30 @@
+export {
+  auditEntries,
+  classifyAuditEntry,
+  extractEntities,
+  hermesMemoriesDir,
+  loadAllHarnessMemories,
+  loadClaudeCodeMemory,
+  loadClawMemory,
+  loadCursorMemory,
+  loadHermesMemory,
+  parseFrontmatter,
+  type AuditClassification,
+  type AuditFinding,
+  type AuditMatch,
+  type AuditRecallRow,
+  type AuditRecallTarget,
+  type AuditReport,
+  type AuditSource,
+  type MemoryEntry,
+} from './audit.js'
+export {
+  applyReconciliation,
+  planReconciliation,
+  type ReconcileApplyTarget,
+  type ReconciliationAction,
+  type ReconciliationActionKind,
+  type ReconciliationApplyResult,
+  type ReconciliationPlan,
+} from './reconcile.js'
+export { plurTensionsExtension, default } from './extension.js'

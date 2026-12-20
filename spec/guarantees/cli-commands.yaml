@@ -8,9 +8,6 @@ anchors:
     - packages/cli/test/private-not-sent.test.ts::--only cannot pull a private memory in without --include-private
     promises:
     - PRV-1
-  packages/cli/src/commands/audit.ts#detectEntityConflict:
-    kind: note
-    why: Describes how the conflict heuristic matches negation phrases; it states no rule the code must keep.
   packages/cli/src/commands/audit.ts#printText:
     kind: guarantee
     rule: With --quiet, plur audit still prints its findings; only the banner and hints are dropped.

@@ -38,6 +38,7 @@ export default defineConfig({
       'packages/ext-importers',
       'packages/ext-meta',
       'packages/ext-consolidate',
+      'packages/ext-tensions',
       {
         test: {
           // Release tooling: the plugin core-range check, the plugin manifests

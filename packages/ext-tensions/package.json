@@ -1,0 +1,60 @@
+{
+  "name": "@plur-ai/ext-tensions",
+  "version": "0.26.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "plur": {
+    "extension": {
+      "name": "plur-tensions",
+      "permissions": [
+        "memory-text",
+        "write-memories",
+        "model-calls",
+        "operations"
+      ],
+      "hooks": []
+    }
+  },
+  "peerDependencies": {
+    "@plur-ai/core": ">=0.25.0"
+  },
+  "devDependencies": {
+    "@plur-ai/core": "workspace:*",
+    "@types/node": "^25.5.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "description": "First-party PLUR extension: contradiction scanning, multi-harness memory audit, and consistency reconciliation",
+  "keywords": [
+    "plur",
+    "plur-extension",
+    "tensions",
+    "audit",
+    "memory",
+    "ai"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ext-tensions"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
