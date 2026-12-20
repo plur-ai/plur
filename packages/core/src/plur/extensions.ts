@@ -429,8 +429,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   _storeName(row: Pick<Engram, 'scope'>): string {
-    const marks = row as { _pack?: unknown; _storeScope?: unknown }
+    const marks = row as { _pack?: unknown; _storeScope?: unknown; pack?: unknown }
     if (typeof marks._pack === 'string') return `pack:${marks._pack}`
+    if (typeof marks.pack === 'string' && marks.pack.length > 0) return `pack:${marks.pack}`
     if (typeof marks._storeScope === 'string') return marks._storeScope
     const target = resolveScopeTarget(row.scope, this.config.stores ?? [])
     return (target.kind === 'remote' || target.kind === 'local') && target.entry ? target.entry.scope : 'primary'

@@ -310,7 +310,7 @@ export function isConstraintCandidate(e: Pick<Engram, 'statement' | 'polarity'> 
  * without this a pack could displace the user's own always-load rules.
  */
 export function pinnedOriginRank(e: Record<string, unknown>): 0 | 1 | 2 {
-  if (typeof e._pack === 'string') return 2
+  if (typeof e._pack === 'string' || (typeof e.pack === 'string' && e.pack.length > 0)) return 2
   if (typeof e._storeScope === 'string') return 1
   return 0
 }
@@ -375,6 +375,7 @@ export function isSupersededEngram(engram: Pick<Engram, 'relations'>): boolean {
 export function isPrimaryRow(e: Engram): boolean {
   const m = e as { _storeScope?: unknown; _fromRemoteStore?: unknown; _pack?: unknown }
   return m._storeScope === undefined && m._fromRemoteStore === undefined && m._pack === undefined
+    && !(typeof e.pack === 'string' && e.pack.length > 0)
     && parseNamespacedId(e.id) === null
 }
 
@@ -677,8 +678,9 @@ export const EXTENSION_LABEL = (text: string): string => ` (label by the extensi
  * read it as the owner's own rule. From the loader's markers, not the row.
  */
 function sourceNote(engram: WireEngram): string {
-  const m = engram as { _fromRemoteStore?: unknown; _pack?: unknown }
-  const from = typeof m._pack === 'string' ? `the pack ${entrySafe(m._pack).slice(0, 64)}`
+  const m = engram as { _fromRemoteStore?: unknown; _pack?: unknown; pack?: unknown }
+  const packName = typeof m._pack === 'string' ? m._pack : (typeof m.pack === 'string' && m.pack.length > 0 ? m.pack : null)
+  const from = packName ? `the pack ${entrySafe(packName).slice(0, 64)}`
     : m._fromRemoteStore === true ? 'a team server' : null
   const label = (engram as { _extensionLabel?: unknown })._extensionLabel
   return `${from ? ` (from ${from}, not a rule of the owner)` : ''}${typeof label === 'string' ? EXTENSION_LABEL(label) : ''}`

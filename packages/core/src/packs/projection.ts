@@ -1,0 +1,305 @@
+import type { Engram } from '../schemas/engram.js'
+
+/**
+ * Pack projection, scope gating, and version ordering (ADR-0007, #1023, #1024, #1026).
+ */
+
+export interface PackScopeGateResult {
+  target_scope?: string
+  global_engram_count: number
+  flattened_scopes: string[]
+}
+
+export interface ProjectionDiff {
+  pack: string
+  target_scope?: string
+  added: string[]
+  removed: string[]
+  modified: string[]
+  unchanged: string[]
+  flattened_scopes: string[]
+}
+
+const SEMVER_RE = /^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/
+
+interface ParsedSemver {
+  major: number
+  minor: number
+  patch: number
+  prerelease: string[]
+}
+
+function parseSemver(raw: string | undefined): ParsedSemver | null {
+  if (!raw) return null
+  const m = SEMVER_RE.exec(raw.trim())
+  if (!m) return null
+  return {
+    major: Number(m[1]),
+    minor: Number(m[2]),
+    patch: m[3] !== undefined ? Number(m[3]) : 0,
+    prerelease: m[4] ? m[4].split('.') : [],
+  }
+}
+
+function comparePrereleasePart(ai: string | undefined, bi: string | undefined): number {
+  if (ai === bi) return 0
+  if (ai === undefined) return -1
+  if (bi === undefined) return 1
+  const aNum = /^\d+$/.test(ai)
+  const bNum = /^\d+$/.test(bi)
+  if (aNum && bNum) return Number(ai) < Number(bi) ? -1 : 1
+  if (aNum !== bNum) return aNum ? -1 : 1
+  return ai < bi ? -1 : 1
+}
+
+function comparePrerelease(a: string[], b: string[]): number {
+  if (a.length === 0 && b.length === 0) return 0
+  if (a.length === 0) return 1
+  if (b.length === 0) return -1
+  const len = Math.max(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const cmp = comparePrereleasePart(a[i], b[i])
+    if (cmp !== 0) return cmp
+  }
+  return 0
+}
+
+/**
+ * Compare two pack version strings by SemVer core precedence (ignoring build metadata).
+ * Returns -1 (a < b), 0 (equal), 1 (a > b), or null when either version cannot be parsed.
+ */
+export function comparePackVersions(a: string | undefined, b: string | undefined): number | null {
+  const pa = parseSemver(a)
+  const pb = parseSemver(b)
+  if (!pa || !pb) return null
+  if (pa.major !== pb.major) return pa.major < pb.major ? -1 : 1
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor ? -1 : 1
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch ? -1 : 1
+  return comparePrerelease(pa.prerelease, pb.prerelease)
+}
+
+function assertGlobalScopeAllowed(
+  targetScope: string | undefined,
+  globalCount: number,
+  opts: { acceptGlobal?: boolean; requireScope?: boolean },
+): void {
+  if (targetScope === 'global' && !opts.acceptGlobal) {
+    throw new Error(
+      'Refusing to install pack into scope "global" without explicit acceptance. '
+      + 'Pass --accept-global (acceptGlobal: true) to allow global scope, or choose a narrower --scope.',
+    )
+  }
+  if (!targetScope && opts.requireScope && globalCount > 0 && !opts.acceptGlobal) {
+    throw new Error(
+      `Pack ships ${globalCount} engram(s) with scope "global", which writes into your personal namespace. `
+      + 'Pass --scope <scope> (e.g. --scope group:acme/engineering or --scope project:myapp) to assign a target scope, '
+      + 'or pass --accept-global (accept_global: true) to accept global scope explicitly.',
+    )
+  }
+}
+
+/**
+ * Enforce #1024: a pack cannot silently put engrams into `global` without explicit acceptance.
+ */
+export function checkPackGlobalScopeGate(
+  engrams: ReadonlyArray<{ scope?: string }>,
+  opts: { scope?: string; acceptGlobal?: boolean; requireScope?: boolean },
+): PackScopeGateResult {
+  const rawScope = opts.scope
+  const targetScope = rawScope !== undefined ? rawScope.trim() : undefined
+  if (rawScope !== undefined && !targetScope) {
+    throw new Error('Target scope cannot be empty — pass a scope such as "project:myapp" or "group:acme/eng".')
+  }
+  const globalCount = engrams.filter(e => (e.scope ?? 'global') === 'global').length
+  assertGlobalScopeAllowed(targetScope, globalCount, opts)
+  const flattened = targetScope
+    ? [...new Set(engrams.map(e => e.scope ?? 'global').filter(s => s !== targetScope))].sort()
+    : []
+  return {
+    ...(targetScope ? { target_scope: targetScope } : {}),
+    global_engram_count: globalCount,
+    flattened_scopes: flattened,
+  }
+}
+
+function stripTransientKeys(row: Engram): Engram {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (!k.startsWith('_')) out[k] = v
+  }
+  return out as unknown as Engram
+}
+
+function contentSignature(e: Engram): string {
+  return JSON.stringify({
+    statement: e.statement,
+    type: e.type,
+    scope: e.scope,
+    domain: e.domain ?? null,
+    rationale: e.rationale ?? null,
+    tags: e.tags ?? [],
+    contraindications: e.contraindications ?? [],
+    commitment: e.commitment ?? null,
+    claim_class: e.claim_class ?? null,
+    structured_data: e.structured_data ?? null,
+    visibility: e.visibility ?? null,
+    pack: e.pack ?? null,
+  })
+}
+
+function packTombstoneReason(e: Engram): string | undefined {
+  const tb = e.structured_data?.pack_tombstone
+  if (!tb || typeof tb !== 'object' || Array.isArray(tb)) return undefined
+  const reason = (tb as Record<string, unknown>).reason
+  return typeof reason === 'string' ? reason : undefined
+}
+
+function withoutPackTombstone(sd: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!sd || !('pack_tombstone' in sd)) return sd
+  const rest = { ...sd }
+  delete rest.pack_tombstone
+  return Object.keys(rest).length > 0 ? rest : undefined
+}
+
+function withPackTombstone(e: Engram, nowIso: string, reason: string): Engram {
+  return {
+    ...e,
+    status: 'retired',
+    updated_at: nowIso,
+    structured_data: {
+      ...(e.structured_data ?? {}),
+      pack_tombstone: { retired_at: nowIso, reason },
+    },
+  }
+}
+
+export function buildProjectedEngram(
+  incoming: Engram,
+  packName: string,
+  targetScope: string | undefined,
+  existing?: Engram,
+): { row: Engram; reactivated: boolean } {
+  const clean = stripTransientKeys(incoming)
+  const nextScope = targetScope ?? clean.scope
+  const base: Engram = {
+    ...clean,
+    pack: packName,
+    scope: nextScope,
+  }
+  if (!existing) return { row: base, reactivated: false }
+
+  const tombstone = packTombstoneReason(existing)
+  const wasPackRetired = existing.status === 'retired' && typeof tombstone === 'string' && tombstone.startsWith('pack_')
+  const keepManualRetirement = existing.status === 'retired' && !wasPackRetired
+  const cleanedSd = wasPackRetired ? withoutPackTombstone(base.structured_data) : base.structured_data
+
+  const merged: Engram = {
+    ...base,
+    feedback_signals: existing.feedback_signals,
+    activation: existing.activation,
+    injection_count: existing.injection_count,
+    ...(existing.usage !== undefined ? { usage: existing.usage } : {}),
+    ...(cleanedSd !== undefined ? { structured_data: cleanedSd } : { structured_data: undefined }),
+    status: keepManualRetirement ? 'retired' : 'active',
+  }
+  return { row: merged, reactivated: wasPackRetired }
+}
+
+function retireDepartedPackRows(
+  nextRows: Engram[],
+  packName: string,
+  incomingIds: ReadonlySet<string>,
+  nowIso: string,
+  retireReason: string,
+): string[] {
+  const removed: string[] = []
+  for (let i = 0; i < nextRows.length; i++) {
+    const r = nextRows[i]
+    if (r.pack !== packName || r.status === 'retired' || incomingIds.has(r.id)) continue
+    nextRows[i] = withPackTombstone(r, nowIso, retireReason)
+    removed.push(r.id)
+  }
+  return removed
+}
+
+/**
+ * Project incoming guarded/namespaced pack engrams into a copy of `rows`.
+ * Preserves accumulated feedback/activation/usage on surviving IDs and retires
+ * departed IDs with a tombstone instead of deleting them.
+ */
+export function projectPackEngramsIntoRows(
+  rows: readonly Engram[],
+  packName: string,
+  incoming: readonly Engram[],
+  opts: { targetScope?: string; nowIso: string; retireReason?: string },
+): { rows: Engram[]; diff: ProjectionDiff } {
+  const nextRows = rows.map(r => ({ ...r }))
+  const indexById = new Map(nextRows.map((r, i) => [r.id, i]))
+  const incomingIds = new Set<string>()
+  const added: string[] = []
+  const modified: string[] = []
+  const unchanged: string[] = []
+  const flattened = opts.targetScope
+    ? [...new Set(incoming.map(e => e.scope).filter(s => s !== opts.targetScope))].sort()
+    : []
+
+  for (const inc of incoming) {
+    incomingIds.add(inc.id)
+    const idx = indexById.get(inc.id)
+    if (idx === undefined) {
+      const { row } = buildProjectedEngram(inc, packName, opts.targetScope)
+      indexById.set(row.id, nextRows.length)
+      nextRows.push(row)
+      added.push(row.id)
+      continue
+    }
+    const prev = nextRows[idx]
+    const { row, reactivated } = buildProjectedEngram(inc, packName, opts.targetScope, prev)
+    nextRows[idx] = row
+    if (reactivated) added.push(row.id)
+    else if (contentSignature(prev) !== contentSignature(row)) modified.push(row.id)
+    else unchanged.push(row.id)
+  }
+
+  const removed = retireDepartedPackRows(
+    nextRows, packName, incomingIds, opts.nowIso, opts.retireReason ?? `pack_updated:${packName}`,
+  )
+  const diff: ProjectionDiff = { pack: packName, added, removed, modified, unchanged, flattened_scopes: flattened }
+  if (opts.targetScope) diff.target_scope = opts.targetScope
+  return { rows: nextRows, diff }
+}
+
+/**
+ * Retire all active projected engrams belonging to `packName` via tombstones.
+ */
+export function retirePackProjectionsInRows(
+  rows: readonly Engram[],
+  packName: string,
+  nowIso: string,
+  reason?: string,
+): { rows: Engram[]; retiredIds: string[] } {
+  const retiredIds: string[] = []
+  const retireReason = reason ?? `pack_uninstalled:${packName}`
+  const nextRows = rows.map(r => {
+    if (r.pack !== packName || r.status === 'retired') return r
+    retiredIds.push(r.id)
+    return withPackTombstone(r, nowIso, retireReason)
+  })
+  return { rows: nextRows, retiredIds }
+}
+
+/**
+ * Track every pack and engram ID already projected into the primary store
+ * (including retired rows so forgotten/uninstalled pack rows stay retired).
+ */
+export function projectedPackMembership(rows: readonly Engram[]): { ids: Set<string>; packs: Set<string> } {
+  const ids = new Set<string>()
+  const packs = new Set<string>()
+  for (const r of rows) {
+    if (typeof r.pack === 'string' && r.pack.length > 0) {
+      ids.add(r.id)
+      packs.add(r.pack)
+    }
+  }
+  return { ids, packs }
+}

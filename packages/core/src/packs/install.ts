@@ -13,7 +13,8 @@ import { FLAT_ARCHIVE_DIRNAME, MAX_PACK_FILE_BYTES } from './download.js'
 import { type IntegrityCheck, computePackIntegrity, verifyPackIntegrity } from './integrity.js'
 import { type PrivacyIssue, type PrivacyScanResult, scanPrivacy } from './privacy.js'
 import { type PackProvenanceView, readPackProvenance } from './provenance.js'
-import { type RegistryEntry, addToRegistry, loadRegistry, onDiskEntryName, removeFromRegistry } from './registry.js'
+import { type RegistryEntry, addToRegistry, findRegistryRowIndex, loadRegistry, onDiskEntryName, removeFromRegistry } from './registry.js'
+import { type ProjectionDiff, checkPackGlobalScopeGate, comparePackVersions } from './projection.js'
 import { refuseSymlinks, scanPackFiles } from './scan.js'
 import { fsyncTree, normalizeStagedPack } from './staging.js'
 
@@ -25,7 +26,7 @@ import { fsyncTree, normalizeStagedPack } from './staging.js'
 export interface PreviewResult {
   manifest: PackManifest
   engram_count: number
-  engrams: Array<{ id: string; type: string; statement: string; domain?: string; tags: string[] }>
+  engrams: Array<{ id: string; type: string; statement: string; domain?: string; scope?: string; tags: string[] }>
   security: PrivacyScanResult
   warnings: string[]
   /** What the pack says about where its engrams came from. */
@@ -65,6 +66,18 @@ export interface InstallResult {
    * "nothing to report" differs from "all zero".
    */
   provenance?: InstallProvenanceCounts
+  /** Scope assigned to projected engrams when named at install time (#1024). */
+  target_scope?: string
+  /** Distinct author scopes flattened into `target_scope` (#1024). */
+  flattened_scopes?: string[]
+  /** Installed version before this install/upgrade, if the pack was already installed (#1026). */
+  previous_version?: string
+  /** Version of the installed pack manifest (#1026). */
+  version?: string
+  /** True when `allowDowngrade` was used to install an older SemVer version (#1026). */
+  downgraded?: boolean
+  /** Summary of changes projected into the primary store (#1023, #1026). */
+  projection?: ProjectionDiff
 }
 
 /** The four counts §5.6.5 requires a consumer to report about a pack's records. */
@@ -111,6 +124,25 @@ export interface InstallOptions {
    * decides for itself.
    */
   requireIntegrity?: boolean
+  /**
+   * Target scope assigned to every projected engram from this pack (#1024).
+   * Flattens differing author scopes and reports them in `flattened_scopes`.
+   */
+  scope?: string
+  /**
+   * Explicit override allowing `global`-scoped pack engrams (#1024).
+   */
+  acceptGlobal?: boolean
+  /**
+   * When true, a pack shipping `global`-scoped engrams requires either `scope`
+   * or `acceptGlobal: true` (#1024). Set by CLI and MCP entry points.
+   */
+  requireScope?: boolean
+  /**
+   * Explicit override allowing an older SemVer version to replace a newer
+   * installed version (#1026).
+   */
+  allowDowngrade?: boolean
 }
 
 const DECLARED_PRIVATE_SYM = Symbol('declaredPrivate')
@@ -240,6 +272,7 @@ export function previewPackDir(source: string): PreviewResult {
       type: e.type,
       statement: e.statement,
       domain: e.domain,
+      scope: e.scope,
       tags: e.tags ?? [],
     })),
     security,
@@ -412,6 +445,26 @@ function stagePackFiles(
   }
 }
 
+function checkPackVersionGate(
+  registry: RegistryEntry[],
+  preferredName: string,
+  manifestName: string | undefined,
+  candidateVersion: string | undefined,
+  allowDowngrade: boolean | undefined,
+): { previousVersion?: string; downgraded: boolean } {
+  const idx = findRegistryRowIndex(registry, preferredName, manifestName)
+  const existing = idx >= 0 ? registry[idx] : registry.find(e => manifestName && e.name === manifestName)
+  if (!existing) return { downgraded: false }
+  const cmp = comparePackVersions(candidateVersion, existing.version)
+  if (cmp !== null && cmp < 0 && !allowDowngrade) {
+    throw new Error(
+      `Pack "${manifestName ?? preferredName}" version ${candidateVersion} is older than installed version ${existing.version}. `
+      + 'Pass --allow-downgrade (allowDowngrade: true) to downgrade explicitly.',
+    )
+  }
+  return { previousVersion: existing.version, downgraded: cmp !== null && cmp < 0 }
+}
+
 function commitStagedPack(
   packsDir: string,
   staging: string,
@@ -422,6 +475,7 @@ function commitStagedPack(
   preview: PreviewResult,
   integrity: string,
   injectionAllowed: boolean,
+  targetScope?: string,
 ): { sourceName: string; registryEntry: RegistryEntry & { dir: string }; superseded: string[] } {
   const dirsToRemove: string[] = []
   // Obsolete collision copies are always moved aside before deletion so a reader never loads a half-deleted pack.
@@ -451,6 +505,7 @@ function commitStagedPack(
       integrity,
       version: preview.manifest.version,
       creator: preview.manifest.creator,
+      ...(targetScope ? { target_scope: targetScope } : {}),
       ...(injectionAllowed ? { injection_allowed: true as const } : {}),
     }
     try {
@@ -502,16 +557,20 @@ export function _installPackDir(
   if (!fs.existsSync(source)) throw new Error(`Pack source not found: ${source}`)
 
   // Fast preflight before staging I/O; re-checked under the packs lock on commit.
-  loadRegistry(packsDir)
+  const preflightRegistry = loadRegistry(packsDir)
 
   // Security scan BEFORE copying: always runs, not opt-out.
   const preview = previewPackDir(source)
   const { injectionIssues, unreadableProvenanceFiles } = validateInstallGates(preview, opts)
+  const scopeGate = checkPackGlobalScopeGate(preview.engrams, opts)
 
   const rawName = path.basename(source)
   const manifestName = preview.manifest.name?.trim()
   const safeManifestName = manifestName && /^[A-Za-z0-9._-]+$/.test(manifestName) && !/^\.+$/.test(manifestName) ? manifestName : undefined
   const preferredName = rawName === FLAT_ARCHIVE_DIRNAME && safeManifestName ? safeManifestName : rawName
+  const versionGate = checkPackVersionGate(
+    preflightRegistry, preferredName, manifestName, preview.manifest.version, opts.allowDowngrade,
+  )
   // Refuse a traversal or reserved name before any directory is touched.
   resolveInside(packsDir, preferredName, 'install')
 
@@ -522,6 +581,7 @@ export function _installPackDir(
   const { sourceName, registryEntry, superseded } = commitStagedPack(
     packsDir, staging, preferredName, safeManifestName, manifestName, source, preview, integrity,
     Boolean(opts.allowInjection && injectionIssues.length > 0),
+    scopeGate.target_scope,
   )
 
   return {
@@ -533,6 +593,11 @@ export function _installPackDir(
     registry: registryEntry,
     integrity_check: preview.integrity,
     neutralized,
+    ...(scopeGate.target_scope ? { target_scope: scopeGate.target_scope } : {}),
+    ...(scopeGate.flattened_scopes.length > 0 ? { flattened_scopes: scopeGate.flattened_scopes } : {}),
+    ...(versionGate.previousVersion ? { previous_version: versionGate.previousVersion } : {}),
+    ...(preview.manifest.version ? { version: preview.manifest.version } : {}),
+    ...(versionGate.downgraded ? { downgraded: true } : {}),
     provenance: preview.provenance.present
       ? {
           record_count: preview.provenance.record_count,

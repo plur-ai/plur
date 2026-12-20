@@ -294,8 +294,9 @@ export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensi
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
-export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
-export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
+export { checkPackGlobalScopeGate, comparePackVersions, isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
+export type { InstallOptions, InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PackScopeGateResult, PreviewResult, PrivacyIssue, PrivacyScanResult, ProjectionDiff, RegistryEntry } from './packs.js'
+export type { PackProjectionMigrationReport, UpdatePackOptions, UpdatePackResult } from './plur/pack-projection.js'
 export {
   CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,
   CAPSULE_MAGIC_HEX, CAPSULE_SIZE_LIMITS, CapsuleHeaderSchema, ED25519_SIG_LEN, FORMAT_VERSION_V1, hasFlag, ManifestSummarySchema, parseCapsulePreamble, PayloadDescriptorSchema, PREAMBLE_LEN, ProducerSchema, serializeCapsulePreamble, SignerSchema, SUPPORTED_FORMAT_VERSIONS,

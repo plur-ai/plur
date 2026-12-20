@@ -1,0 +1,307 @@
+import * as fs from 'fs'
+import * as path from 'path'
+import { loadEngrams, matchLegacyPackId, namespacePackEngrams, packEngramId, saveEngrams } from '../engrams.js'
+import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
+import { withLock } from '../file-lock.js'
+import type { Plur } from '../index.js'
+import { logger } from '../logger.js'
+import type { InstallOptions, InstallResult } from '../packs/install.js'
+import { loadPack } from '../packs/load.js'
+import { guardPackRows } from '../packs/load-guard.js'
+import {
+  type ProjectionDiff,
+  buildProjectedEngram,
+  projectPackEngramsIntoRows,
+  projectedPackMembership,
+  retirePackProjectionsInRows,
+} from '../packs/projection.js'
+import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
+import type { Engram } from '../schemas/engram.js'
+
+/**
+ * Plur-bound pack projection, update, uninstall retirement, migration, and
+ * immutable-artifact feedback handling (ADR-0007, #1023, #1024, #1026).
+ */
+
+export interface UpdatePackOptions {
+  source?: string
+  scope?: string
+  acceptGlobal?: boolean
+  allowDowngrade?: boolean
+  allowModified?: boolean
+  allowInjection?: boolean
+  requireIntegrity?: boolean
+}
+
+export interface UpdatePackResult {
+  name: string
+  dir: string
+  from_version?: string
+  to_version?: string
+  downgraded: boolean
+  target_scope?: string
+  added: string[]
+  removed: string[]
+  modified: string[]
+  unchanged: string[]
+  flattened_scopes: string[]
+  install: InstallResult
+}
+
+export interface PackProjectionMigrationReport {
+  migrated_packs: string[]
+  projected_engrams: number
+  skipped_packs: string[]
+}
+
+function loadGuardedPackRows(packsDir: string, dirName: string, allowInjection: boolean): { packName: string; rows: Engram[] } {
+  const packDir = path.join(packsDir, dirName)
+  const loaded = loadPack(packDir)
+  const guarded = guardPackRows(loaded.engrams, path.join(packDir, 'engrams.yaml'), { allowInjection })
+  return {
+    packName: loaded.manifest.name,
+    rows: namespacePackEngrams(guarded, loaded.manifest.name),
+  }
+}
+
+export async function projectInstalledPack(
+  plur: Plur,
+  result: InstallResult,
+): Promise<ProjectionDiff | undefined> {
+  if (plur._remoteOnly) return undefined
+  const dirName = result.registry.dir ?? result.name
+  const { packName, rows: incoming } = loadGuardedPackRows(
+    plur.paths.packs,
+    dirName,
+    result.registry.injection_allowed === true,
+  )
+  const retireReason = result.previous_version && result.version
+    ? `pack_updated:${packName}:${result.previous_version}->${result.version}`
+    : `pack_updated:${packName}`
+  const nowIso = plur._now().toISOString()
+
+  const diff = await plur._withStoreLock(plur.paths.engrams, async () => {
+    const existing = await plur._primaryStore.load()
+    const projected = projectPackEngramsIntoRows(existing, packName, incoming, {
+      targetScope: result.target_scope,
+      nowIso,
+      retireReason,
+    })
+    if (projected.rows.length > 0 || existing.length > 0) {
+      await plur._writeEngrams(plur.paths.engrams, projected.rows, { allowShrink: false })
+    }
+    return projected.diff
+  })
+
+  await plur._syncIndex()
+  return diff
+}
+
+export function retireUninstalledPackSync(plur: Plur, manifestName: string | undefined): number {
+  if (!manifestName || plur._remoteOnly) return 0
+  if (plur._primaryStore.kind !== 'yaml') return 0
+  const filePath = plur._primaryStore.location ?? plur.paths.engrams
+  if (!fs.existsSync(filePath)) return 0
+
+  const nowIso = plur._now().toISOString()
+  const retiredCount = withLock(filePath, () => {
+    const rows = loadEngrams(filePath)
+    const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, manifestName, nowIso)
+    if (retiredIds.length === 0) return 0
+    saveEngrams(filePath, nextRows, { allowShrink: true })
+    return retiredIds.length
+  })
+
+  if (retiredCount > 0) {
+    plur._primaryStore.invalidate?.()
+    void plur._syncIndex().catch(err => {
+      logger.warning(`[plur] uninstallPack index sync failed: ${(err as Error).message}`)
+    })
+  }
+  return retiredCount
+}
+
+function resolveInstalledPackTarget(
+  plur: Plur,
+  name: string,
+): { dir: string; manifestName: string; entry?: RegistryEntry; source?: string; fromVersion?: string } {
+  const packs = plur.listPacks()
+  const needle = name.toLowerCase()
+  const match = packs.find(p => path.basename(p.path) === name || p.name === name)
+    ?? packs.find(p => path.basename(p.path).toLowerCase() === needle || p.name.toLowerCase() === needle)
+  if (!match) {
+    throw new Error(`Pack not found: ${name}. Use 'plur packs list' to see installed packs.`)
+  }
+  const dir = path.basename(match.path)
+  let registry: RegistryEntry[] = []
+  try { registry = loadRegistry(plur.paths.packs) } catch { /* handled by installPack */ }
+  const idx = findRegistryRowIndex(registry, dir, match.name)
+  const entry = idx >= 0 ? registry[idx] : undefined
+  return {
+    dir,
+    manifestName: match.name,
+    entry,
+    source: entry?.source ?? match.source,
+    fromVersion: match.manifest?.version ?? entry?.version,
+  }
+}
+
+function buildUpdateInstallOptions(opts: UpdatePackOptions, recordedScope: string | undefined): InstallOptions {
+  const effectiveScope = opts.scope ?? recordedScope
+  const acceptGlobal = opts.acceptGlobal ?? (effectiveScope === undefined)
+  const out: InstallOptions = {}
+  if (effectiveScope !== undefined) out.scope = effectiveScope
+  if (acceptGlobal) out.acceptGlobal = true
+  if (opts.allowDowngrade) out.allowDowngrade = true
+  if (opts.allowModified) out.allowModified = true
+  if (opts.allowInjection) out.allowInjection = true
+  if (opts.requireIntegrity) out.requireIntegrity = true
+  return out
+}
+
+function emptyProjectionDiff(pack: string, flattened?: string[]): ProjectionDiff {
+  return { pack, added: [], removed: [], modified: [], unchanged: [], flattened_scopes: flattened ?? [] }
+}
+
+function buildUpdateResult(
+  target: { manifestName: string; fromVersion?: string },
+  install: InstallResult,
+): UpdatePackResult {
+  const diff = install.projection ?? emptyProjectionDiff(target.manifestName, install.flattened_scopes)
+  const out: UpdatePackResult = {
+    name: install.registry.name || target.manifestName,
+    dir: install.registry.dir || install.name,
+    downgraded: install.downgraded === true,
+    added: diff.added,
+    removed: diff.removed,
+    modified: diff.modified,
+    unchanged: diff.unchanged,
+    flattened_scopes: diff.flattened_scopes,
+    install,
+  }
+  if (target.fromVersion) out.from_version = target.fromVersion
+  if (install.version) out.to_version = install.version
+  if (install.target_scope) out.target_scope = install.target_scope
+  return out
+}
+
+export async function updateInstalledPack(
+  plur: Plur,
+  name: string,
+  opts: UpdatePackOptions = {},
+): Promise<UpdatePackResult> {
+  plur._assertWritable()
+  const target = resolveInstalledPackTarget(plur, name)
+  const source = opts.source ?? target.source
+  if (!source) {
+    throw new Error(`No recorded source for pack "${target.manifestName}". Pass --source <path-or-url> to update it.`)
+  }
+  const install = await plur.installPack(source, buildUpdateInstallOptions(opts, target.entry?.target_scope))
+  return buildUpdateResult(target, install)
+}
+
+export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectionMigrationReport> {
+  plur._assertWritable()
+  const installed = plur._loadInstalledPacks()
+  if (installed.length === 0) {
+    return { migrated_packs: [], projected_engrams: 0, skipped_packs: [] }
+  }
+  let registry: RegistryEntry[] = []
+  try { registry = loadRegistry(plur.paths.packs) } catch { /* ignore */ }
+  const nowIso = plur._now().toISOString()
+
+  const report = await plur._withStoreLock(plur.paths.engrams, async () => {
+    let rows = await plur._primaryStore.load()
+    const membership = projectedPackMembership(rows)
+    const migratedPacks: string[] = []
+    const skippedPacks: string[] = []
+    let projectedCount = 0
+
+    for (const pack of installed) {
+      const packName = pack.manifest.name
+      if (membership.packs.has(packName)) {
+        skippedPacks.push(packName)
+        continue
+      }
+      const idx = findRegistryRowIndex(registry, pack.dir ?? packName, packName)
+      const targetScope = idx >= 0 ? registry[idx].target_scope : undefined
+      const projected = projectPackEngramsIntoRows(rows, packName, pack.engrams, { targetScope, nowIso })
+      rows = projected.rows
+      migratedPacks.push(packName)
+      projectedCount += projected.diff.added.length
+    }
+
+    if (migratedPacks.length > 0 && rows.length > 0) {
+      await plur._writeEngrams(plur.paths.engrams, rows, { allowShrink: false })
+    }
+    return { migrated_packs: migratedPacks, projected_engrams: projectedCount, skipped_packs: skippedPacks }
+  })
+
+  if (report.migrated_packs.length > 0) await plur._syncIndex()
+  return report
+}
+
+function findPackMatchById(
+  packs: ReturnType<Plur['_loadInstalledPacks']>,
+  id: string,
+): { packName: string; engram: Engram } | null {
+  for (const pack of packs) {
+    const hit = pack.engrams.find(e => e.id === id)
+      ?? pack.engrams.find(e => packEngramId(e.id, pack.manifest.name) === id)
+    if (hit) return { packName: pack.manifest.name, engram: hit }
+  }
+  const allRows = packs.flatMap(p => p.engrams.map(row => ({ row, pack: p.manifest.name })))
+  const legacy = matchLegacyPackId(allRows, id)
+  if (!legacy) return null
+  const owner = packs.find(p => p.engrams.some(e => e.id === legacy.id))
+  return owner ? { packName: owner.manifest.name, engram: legacy } : null
+}
+
+/**
+ * Rate a pack engram without mutating the immutable artifact under `~/.plur/packs/`.
+ * Matches an existing projected primary-store row (by bare or legacy ID) or projects
+ * the unprojected pack row into the primary store with feedback applied.
+ */
+export async function feedbackPackWithoutMutatingArtifact(
+  plur: Plur,
+  id: string,
+  signal: 'positive' | 'negative' | 'neutral',
+  unreachedStores: string[],
+  applyOpts: { source?: FeedbackSource },
+): Promise<void> {
+  const day = plur._now().toISOString().slice(0, 10)
+  const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
+  const resolved = findPackMatchById(packs, id)
+
+  const handled = await plur._withStoreLock(plur.paths.engrams, async () => {
+    const rows = await plur._primaryStore.load()
+    const targetId = resolved?.engram.id ?? id
+    const existingIdx = rows.findIndex(e =>
+      e.id === targetId || (typeof e.pack === 'string' && e.pack.length > 0 && packEngramId(id, e.pack) === e.id),
+    )
+    if (existingIdx >= 0) {
+      applyFeedbackSignal(rows[existingIdx], signal, day, applyOpts)
+      await plur._writeEngrams(plur.paths.engrams, rows)
+      return true
+    }
+    if (!resolved) return false
+    const { row } = buildProjectedEngram(resolved.engram, resolved.packName, undefined)
+    applyFeedbackSignal(row, signal, day, applyOpts)
+    rows.push(row)
+    await plur._writeEngrams(plur.paths.engrams, rows)
+    return true
+  })
+
+  if (handled) {
+    await plur._syncIndex()
+    return
+  }
+
+  throw new Error(
+    unreachedStores.length > 0
+      ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `
+        + `(${unreachedStores.join(', ')}). This is "not found where I could look", not "does not exist". `
+        + `Retry, or pass scope explicitly to target a store directly.`
+      : `Engram not found: ${id}`,
+  )
+}

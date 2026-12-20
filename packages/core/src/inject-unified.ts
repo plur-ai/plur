@@ -4,6 +4,7 @@
  * packed within token budget and diversity caps -> section routing (directives/constraints/consider).
  */
 import { applyFeedbackOrder } from './feedback-order.js'
+import { projectedPackMembership } from './packs/projection.js'
 import type { Engram } from './schemas/engram.js'
 import type { LoadedPack } from './engrams.js'
 import { comparePinTiebreak, isProhibition } from './pin-policy.js'
@@ -137,10 +138,21 @@ export function buildUnifiedPool(
     deliverable.set(engram.id, engram)
     visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
   }
-  for (const e of personalEngrams) admit(e)
+  const onRequestPacks = new Set(
+    packs.filter(p => getPackMetadata(p.manifest).injection_policy === 'on_request').map(p => p.manifest.name),
+  )
+  const projected = projectedPackMembership(personalEngrams)
+  for (const e of personalEngrams) {
+    if (e.pack && onRequestPacks.has(e.pack)) continue
+    admit(e)
+  }
   for (const pack of packs) {
-    if (getPackMetadata(pack.manifest).injection_policy === 'on_request') continue
-    for (const e of pack.engrams) admit(e, pack.manifest.name)
+    if (onRequestPacks.has(pack.manifest.name)) continue
+    if (projected.packs.has(pack.manifest.name)) continue
+    for (const e of pack.engrams) {
+      if (projected.ids.has(e.id)) continue
+      admit(e, pack.manifest.name)
+    }
   }
 
   const candidates: Engram[] = []

@@ -402,7 +402,7 @@ export function measuredUnderDiffers(a: Engram, b: Engram): boolean {
  */
 export function engramOrigin(e: Engram): string {
   const r = e as unknown as Record<string, unknown>
-  const pack = typeof r._pack === 'string' ? r._pack : undefined
+  const pack = typeof r._pack === 'string' ? r._pack : (typeof r.pack === 'string' && r.pack.length > 0 ? r.pack : undefined)
   const store = typeof r._storeScope === 'string' ? r._storeScope : undefined
   if (pack !== undefined && store !== undefined) return `ambiguous:pack:${pack}|store:${store}`
   if (pack !== undefined) return `pack:${pack}`

@@ -266,7 +266,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
 
   async receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt> {
     const primary = (await this._loadCached(this.paths.engrams)).filter(e => e.status === 'active')
-    const ownIds = primary.map(e => e.id)
+    const ownIds = primary.filter(e => !e.pack).map(e => e.id)
 
     // Statement snippets for the "most relied on" list, so it reads as memories
     // rather than opaque ids. Built only from LOCAL engrams (primary store +
@@ -280,15 +280,16 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
       if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
     }
 
-    const packIds: string[] = []
+    const packIdSet = new Set<string>(primary.filter(e => Boolean(e.pack)).map(e => e.id))
     for (const pack of this._loadInstalledPacks()) {
       for (const e of pack.engrams) {
         if (e.status === 'active') {
-          packIds.push(e.id)
+          packIdSet.add(e.id)
           if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
         }
       }
     }
+    const packIds = [...packIdSet]
 
     // A retrieved id namespaced with a configured store's prefix (ENG-DFU-…) is
     // a team-store engram this local receipt doesn't scope — mark those prefixes

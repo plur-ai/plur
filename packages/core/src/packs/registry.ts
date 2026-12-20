@@ -23,6 +23,8 @@ export interface RegistryEntry {
   integrity: string
   version?: string
   creator?: string
+  /** Target scope assigned to projected engrams at install time (#1024). */
+  target_scope?: string
   /**
    * Set when `integrity` is a v2 value that `migratePackIntegrity` carried
    * forward from a v1 row WITHOUT re-verifying the pack against its source

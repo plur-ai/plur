@@ -68,7 +68,7 @@ export async function installBundledPacks(dir: string, root: string): Promise<st
     const missing = !installed.has(name)
     if (!missing && !(bundled && (!current || compareSemver(bundled, current) > 0))) continue
     try {
-      await plur.installPack(join(dir, name))
+      await plur.installPack(join(dir, name), { acceptGlobal: true })
       lines.push(missing ? `installed ${name}` : `upgraded ${name} ${current ?? 'unknown'}→${bundled}`)
     } catch (err) {
       lines.push(`${name} not installed (${(err as Error).message})`)

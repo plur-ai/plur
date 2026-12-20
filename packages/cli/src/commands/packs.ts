@@ -5,6 +5,7 @@ import { runPacksList } from './packs/list.js'
 import { runPacksPreview } from './packs/preview.js'
 import { runPacksExport } from './packs/export.js'
 import { runPacksInstall } from './packs/install.js'
+import { runPacksUpdate } from './packs/update.js'
 import { runPacksMigrateIntegrity, runPacksUninstall } from './packs/manage.js'
 
 /**
@@ -29,6 +30,9 @@ export const FLAG_SPEC = {
   noProvenance: { flag: '--no-provenance', kind: 'boolean' },
   force: { flag: '--force', kind: 'boolean' },
   yes: { flag: '--yes', kind: 'boolean' },
+  acceptGlobal: { flag: '--accept-global', kind: 'boolean' },
+  allowDowngrade: { flag: '--allow-downgrade', kind: 'boolean' },
+  source: { flag: '--source', kind: 'string' },
 } as const satisfies FlagSpec
 
 export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
@@ -67,7 +71,22 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return
   }
   if (subcommand === 'install') {
-    await runPacksInstall(plur, target, v.force, flags)
+    await runPacksInstall(plur, target, {
+      force: v.force,
+      scope: v.scope,
+      acceptGlobal: v.acceptGlobal,
+      allowDowngrade: v.allowDowngrade,
+    }, flags)
+    return
+  }
+  if (subcommand === 'update') {
+    await runPacksUpdate(plur, target, {
+      source: v.source,
+      scope: v.scope,
+      acceptGlobal: v.acceptGlobal,
+      allowDowngrade: v.allowDowngrade,
+      force: v.force,
+    }, flags)
     return
   }
   if (subcommand === 'uninstall' || subcommand === 'remove') {
@@ -79,5 +98,5 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     return
   }
 
-  exit(1, `Unknown packs subcommand: "${subcommand}". Use: list, preview, install, uninstall, export, migrate-integrity`)
+  exit(1, `Unknown packs subcommand: "${subcommand}". Use: list, preview, install, update, uninstall, export, migrate-integrity`)
 }

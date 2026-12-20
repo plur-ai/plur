@@ -143,7 +143,7 @@ export const pinningMethods: PinningMethods & ThisType<Plur> = {
     // It sends the personal store's pins to a model (a pin audit acts on locally owned pins only).
     this._remoteOnlyRefuseLocalStore('A pin audit (run it outside the remote-only folder)')
     const local = (await this.listPinned()).filter(e => !parseNamespacedId(e.id)
-      && (e as { _pack?: unknown })._pack === undefined && (e as { _storeScope?: unknown })._storeScope === undefined)
+      && (e as { _pack?: unknown })._pack === undefined && !e.pack && (e as { _storeScope?: unknown })._storeScope === undefined)
     return await auditPinsImpl(local, llm, options)
   },
 

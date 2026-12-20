@@ -34,6 +34,7 @@ export interface PackInfo {
   integrity?: string
   installed_at?: string
   source?: string
+  target_scope?: string
   integrity_ok?: boolean
   /**
    * Explicit integrity verdict:
@@ -112,6 +113,7 @@ export function listPacks(packsDir: string): PackInfo[] {
         integrity: computePackIntegrity(packDir),
         installed_at: reg?.installed_at,
         source: reg?.source,
+        ...(reg?.target_scope ? { target_scope: reg.target_scope } : {}),
         integrity_ok: integrityOk,
         integrity_status: reg ? (integrityOk ? 'ok' : 'modified') : 'unverified',
         ...(reg?.integrity_carried_from === 'v1' && INTEGRITY_V2_RE.test(reg.integrity)

@@ -116,7 +116,7 @@ function selectExportableEngrams(
   nowMs: number,
   kept: Pick<ServeContext, 'suppressed'>,
 ): { engrams: Engram[]; notServed: NonNullable<ExportResult['not_served']> } {
-  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && e.scope !== 'local'
+  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && !e.pack && e.scope !== 'local'
     && ((e as { _fromRemoteStore?: boolean })._fromRemoteStore !== true || e.scope === manifest.scope))
   if (engrams.length > 0 && own.length === 0) {
     throw new Error('Nothing to export: these memories are from installed packs, a team server whose scope was not named, or the scope local.')

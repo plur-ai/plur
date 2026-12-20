@@ -483,7 +483,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   async _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'> {
-    if ((hit as any)._pack) return 'pack'
+    if ((hit as any)._pack || hit.pack) return 'pack'
     const storeScope = (hit as any)._storeScope as string | undefined
     if (storeScope === undefined) return 'primary'
     const info = await this._findEngramStore(hit.id, storeScope)

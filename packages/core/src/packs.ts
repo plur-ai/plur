@@ -25,6 +25,16 @@ export { type PrivacyIssue, type PrivacyScanResult, containsEmail, sanitizePackE
 export { PackRegistryUnreadableError, type RegistryEntry } from './packs/registry.js'
 export { type PackProvenanceView, readPackProvenance } from './packs/provenance.js'
 export { PACK_TRUST_NOTE, type PackInfo, listPacks } from './packs/list.js'
+export {
+  type PackScopeGateResult,
+  type ProjectionDiff,
+  buildProjectedEngram,
+  checkPackGlobalScopeGate,
+  comparePackVersions,
+  projectPackEngramsIntoRows,
+  projectedPackMembership,
+  retirePackProjectionsInRows,
+} from './packs/projection.js'
 export { type ConflictItem, type InstallOptions, type InstallProvenanceCounts, type InstallResult, type NeutralizedCounts, type PreviewResult }
 export { loadAllPacks } from './packs/load.js'
 export { isTransientPackDir }
@@ -84,6 +94,10 @@ export interface UninstallResult {
    */
   removed: true
   engram_count: number
+  /** Manifest name of the uninstalled pack, used to retire projected rows. */
+  manifest_name?: string
+  /** Count of projected primary-store rows retired via tombstone on uninstall. */
+  retired_engrams?: number
 }
 
 export function uninstallPack(packsDir: string, name: string): UninstallResult {
@@ -117,6 +131,6 @@ export function uninstallPack(packsDir: string, name: string): UninstallResult {
     removeFromRegistry(packsDir, path.basename(packDir), manifestName ?? path.basename(packDir))
     fs.rmSync(packDir, { recursive: true, force: true })
 
-    return { name, removed: true, engram_count: count }
+    return { name, removed: true, engram_count: count, ...(manifestName ? { manifest_name: manifestName } : {}) }
   })
 }
