@@ -9,7 +9,7 @@ import { blockKeyFor } from '../src/consolidate.js'
 import { hasRestrictedReaders } from '../src/readers.js'
 import { staysHere } from '../src/may-leave.js'
 import { decideServe, type Requester } from '../src/serve-rule.js'
-import { buildFilterClause } from '../src/storage-postgres.js'
+import { buildPgFilterClause as buildFilterClause } from '../src/storage-pg-shared.js'
 import { RemoteStore } from '../src/store/remote-store.js'
 import { sync } from '../src/sync.js'
 
@@ -152,7 +152,7 @@ describe('readers', () => {
     expect((await plur.rowForChange(local.id))?.status).toBe('active')
   })
 
-  it('the Postgres query filters by reader itself, so its limit counts permitted rows', async () => {
+  it('the SQL filter clause filters by reader itself, so its limit counts permitted rows', async () => {
     const { PGlite } = await import('@electric-sql/pglite')
     const db = new PGlite()
     await db.exec('CREATE TABLE engrams (id text, status text, scope text, domain text, data jsonb)')

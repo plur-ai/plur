@@ -19,8 +19,8 @@ anchors:
       delimiter, never a string-prefix sibling
     tests:
       - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::does no hierarchy expansion — an allow-list is exact
-        membership
+        packages/core/test/pglite-scope-pushdown.test.ts::does NOT expand the hierarchy and does NOT pass personal
+        scopes through
       - >-
         packages/core/test/scope-pushdown.test.ts::each grant appends one segment-aware containment triple to the
         visibility clause
@@ -750,14 +750,7 @@ anchors:
     rule: >-
       corpus statistics for keyword scoring are counted exactly under the same scope restriction as the search, or not
       reported at all
-    tests:
-      - packages/core/test/postgres-bm25-pushdown.test.ts::counts df exactly as termMatches does over the same corpus
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::scopes the corpus statistics to the same restriction as the
-        search
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::refuses to report statistics when rows predate the tokens
-        column
+    none: optional StorageAdapter.corpusStats contract; no built-in adapter implements it after PostgresAdapter removal in 0.26
   packages/core/src/storage-adapter.ts#StorageFilter:
     kind: guarantee
     rule: mounted-scope grants only widen the visibility filter and never the permitted-scope allow-list
@@ -858,147 +851,6 @@ anchors:
       - >-
         packages/core/test/pglite-precision.test.ts::keeps a halfvec column when reopened WITHOUT a precision option (no
         silent down-migration)
-  packages/core/src/storage-postgres.ts#{ rows }:
-    kind: guarantee
-    rule: >-
-      the keyword pushdown never cuts candidates by the limit before scoring, so it ranks the same as scoring the whole
-      corpus locally
-    tests:
-      - packages/core/test/postgres-bm25-pushdown.test.ts::ranks identically to loading the corpus and scoring locally
-  packages/core/src/storage-postgres.ts#{ where, params }:
-    kind: guarantee
-    rule: every scope restriction is applied inside the vector query, never to the returned rows
-    tests:
-      - packages/core/test/postgres-bm25-pushdown.test.ts::searchVector applies the restriction inside the k-NN query
-  packages/core/src/storage-postgres.ts#DEFAULT_POSTGRES_SCHEMA:
-    kind: note
-    why: explains why the default schema has its own name instead of public
-  packages/core/src/storage-postgres.ts#PostgresAdapter._searchBM25Full:
-    kind: guarantee
-    rule: >-
-      when stored search tokens are stale, keyword search scores locally from the engram text, so no matching engram is
-      left out
-    tests:
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::a stale store still returns CORRECT Chinese results, via the
-        local path
-  packages/core/src/storage-postgres.ts#PostgresAdapter.acquire:
-    kind: guarantee
-    rule: >-
-      every connection checkout is tracked, and one that completes after close began is not handed out, so close cannot
-      hang on a forgotten client
-    tests:
-      - packages/core/test/postgres-close.test.ts::returns instead of hanging when a client is held across caller work
-      - packages/core/test/postgres-close.test.ts::tears down a pool whose construction was still in flight
-  packages/core/src/storage-postgres.ts#PostgresAdapter.afterCommit:
-    kind: guarantee
-    rule: work registered to run after commit never runs for a rolled-back or unconfirmed transaction
-    tests:
-      - packages/core/test/audit-postgres-lock-loss.test.ts::launches background work only after successful commit
-      - >-
-        packages/core/test/audit-postgres-lock-loss.test.ts::drops post-commit work registered after the protected
-        function failed
-  packages/core/src/storage-postgres.ts#PostgresAdapter.append:
-    kind: guarantee
-    rule: appending an engram whose id already exists fails instead of overwriting the existing row
-    none: no Postgres test appends a duplicate id; only an in-memory mirror of the unique violation is tested
-  packages/core/src/storage-postgres.ts#PostgresAdapter.close:
-    kind: guarantee
-    rule: once close begins no new work starts, and no connection stays open afterwards
-    tests:
-      - packages/core/test/postgres-close.test.ts::tears down a pool whose construction was still in flight
-      - packages/core/test/postgres-multi-writer.test.ts::close() tears down the lock pool too — no leaked connections
-  packages/core/src/storage-postgres.ts#PostgresAdapter.corpusStats:
-    kind: guarantee
-    rule: Postgres corpus statistics are exact or not given, never approximate
-    tests:
-      - packages/core/test/postgres-bm25-pushdown.test.ts::counts df exactly as termMatches does over the same corpus
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::corpusStats returns undefined — not a throw — when stored
-        tokens are from another version
-  packages/core/src/storage-postgres.ts#PostgresAdapter.createPool:
-    kind: guarantee
-    rule: an error on an idle database connection is logged and never crashes the process
-    none: no test emits an idle-client error
-  packages/core/src/storage-postgres.ts#PostgresAdapter.DUPLICATE_OBJECT_CODES:
-    kind: note
-    why: "explains why benign duplicate-object errors are tolerated: Postgres IF NOT EXISTS is not atomic"
-  packages/core/src/storage-postgres.ts#PostgresAdapter.efSearchForLimit:
-    kind: guarantee
-    rule: the vector search depth used for a query is never below the requested limit
-    tests:
-      - >-
-        packages/core/test/vector-index-strategy.test.ts::computes an ef_search at least as large as the limit for any
-        query
-  packages/core/src/storage-postgres.ts#PostgresAdapter.ensureVectorIndex:
-    kind: guarantee
-    rule: the adapter reports an approximate vector index only when the database actually has one
-    none: no test makes the index creation fail and checks the reported strategy
-  packages/core/src/storage-postgres.ts#PostgresAdapter.getPool:
-    kind: guarantee
-    rule: >-
-      a failed schema setup is not cached, so the next call retries it, and the lock connection is never returned to the
-      pool from inside a locked section
-    none: no test fails schema setup and then retries
-  packages/core/src/storage-postgres.ts#PostgresAdapter.initSchemaLocked:
-    kind: note
-    why: explains the hash column choice and why the stale-token probe has a partial index; no rule of its own
-  packages/core/src/storage-postgres.ts#PostgresAdapter.invalidate:
-    kind: note
-    why: "explains why the cache-invalidation hook is empty: the adapter keeps no read cache"
-  packages/core/src/storage-postgres.ts#PostgresAdapter.listEngramsMissingEmbeddings:
-    kind: guarantee
-    rule: >-
-      the embedding backfill finds missing or stale embeddings with one set-based query in a stable order, never per-id
-      probes
-    none: no test checks the query shape; the backfill tests check only the result
-  packages/core/src/storage-postgres.ts#PostgresAdapter.lockPool:
-    kind: guarantee
-    rule: a lock holder never waits for a connection held by another lock holder, so concurrent writers cannot deadlock
-    tests:
-      - packages/core/test/postgres-multi-writer.test.ts::does not deadlock when concurrent writers exceed the pool size
-  packages/core/src/storage-postgres.ts#PostgresAdapter.trigramAvailable:
-    kind: guarantee
-    rule: keyword pushdown is not decided before schema setup has checked for trigram support
-    none: no test reads the flag before setup
-  packages/core/src/storage-postgres.ts#PostgresAdapter.upsertEmbedding:
-    kind: guarantee
-    rule: an embedding of the wrong dimension is refused with a message naming the embedder mismatch, never stored
-    tests:
-      - packages/core/test/postgres-adapter.test.ts::refuses a wrong-dimension vector instead of persisting garbage
-  packages/core/src/storage-postgres.ts#PostgresAdapter.withExclusiveAccess:
-    kind: guarantee
-    rule: a broken or still-locked database connection is destroyed, never returned to the pool
-    lean:
-      - PlurSpec/Persistence.lean:fixed_pool_never_locked
-    tests:
-      - >-
-        packages/core/test/formal-persistence-pg-unlock.test.ts::a connection error mid-transaction fails the operation
-        and destroys the session
-      - >-
-        packages/core/test/formal-persistence-pg-unlock.test.ts::a session whose lock could not be released is
-        destroyed, never returned to the pool holding the lock
-  packages/core/src/storage-postgres.ts#PostgresAdapterOptions:
-    kind: guarantee
-    rule: the 'exact' index mode never builds an approximate vector index
-    none: the only test checks the declared strategy, not that no index gets built
-  packages/core/src/storage-postgres.ts#refuseDuplicateIds:
-    kind: guarantee
-    rule: an update batch carrying one id twice is refused and nothing is written
-    lean:
-      - PlurSpec/R2Persist.lean:fixed_chunk_independent
-    tests:
-      - "packages/core/test/formal-r2-persist-shape.test.ts::updateMany: the same refusal"
-  packages/core/src/storage-postgres.ts#staleF:
-    kind: guarantee
-    rule: corpus statistics are refused when any in-scope row predates the token column
-    tests:
-      - >-
-        packages/core/test/postgres-bm25-pushdown.test.ts::refuses to report statistics when rows predate the tokens
-        column
-  packages/core/src/storage-postgres.ts#toRow.search_text:
-    kind: note
-    why: relies on the tokenizer never putting the separator inside a token; an assumption about ftsTokenize
   packages/core/src/store-duplicates.ts#removePrimaryStoreEntries:
     kind: guarantee
     rule: >-
@@ -1695,9 +1547,6 @@ anchors:
       row that is already pinned; the refusal names the owner's command.
     tests:
       - "packages/core/test/harden-pin-escalation.test.ts::an agent cannot raise a pin's priority"
-  packages/core/src/storage-postgres.ts#updated:
-    kind: note
-    why: Explains why the vector is rebuilt on update ('would never be rebuilt' otherwise); states no rule of its own.
   packages/core/src/write-gate.ts#(module):
     kind: guarantee
     rule: >-

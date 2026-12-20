@@ -668,7 +668,6 @@ models:
   - model: PlurSpec/BackendScopes.lean
     covers:
       - packages/core/src/storage-pglite.ts
-      - packages/core/src/storage-postgres.ts
       - packages/core/src/storage-pg-shared.ts
       - packages/core/src/storage-indexed.ts
       - packages/core/src/store/remote-only-store-guard.ts

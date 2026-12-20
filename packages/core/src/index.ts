@@ -419,7 +419,7 @@ export class Plur {
           `With both absent, every write is a whole-corpus replace derived from a read the engine ` +
           `cannot verify — so a bad read silently becomes permanent data loss, and no guard can ` +
           `catch it.\n` +
-          `Fix by implementing append + updateMany (as PostgresAdapter and MemoryPrimaryStore do), ` +
+          `Fix by implementing append + updateMany (as MemoryPrimaryStore does), ` +
           `or by making load() throw on an unreadable store and setting refusesUnreadable ` +
           `(as YamlPrimaryStore does).\n` +
           `Pass { allowUnprotectedStore: true } only if you accept that this store can lose data.`,
@@ -466,7 +466,7 @@ export class Plur {
       logger.info(
         `[plur] backend=postgres selected (${selection.reason}, ~${selection.engramCount} engrams), `
         + `but this instance was constructed with a ${this._primaryStore.kind} store. Pass `
-        + `new Plur({ store: new PostgresAdapter(...) }) to run on the Postgres tier.`,
+        + `your Postgres PrimaryStore via new Plur({ store }) (checked with @plur-ai/core/testing).`,
       )
     } else if (selection.wanted === 'postgres') {
       logger.warning(

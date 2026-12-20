@@ -213,10 +213,6 @@ export {
   type BackendSelectionReason, type BackendTier,
 } from './backend-selection.js'
 export { exportPgliteEmbeddingsToCache, type PgliteEmbeddingsExportReport } from './pglite-embeddings-export.js'
-export {
-  DEFAULT_POSTGRES_SCHEMA, HNSW_DEFAULT_EF_CONSTRUCTION, HNSW_DEFAULT_M, HNSW_MIN_ROWS, HNSW_RECALL_TARGET, PostgresAdapter, redactDsn, type PostgresAdapterOptions,
-  type PostgresVectorIndexMode,
-} from './storage-postgres.js'
 export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStoreGuard, withAsyncLock, YamlPrimaryStore, type AsyncPrimaryStore, type PrimaryStore, type PrimaryStoreKind } from './store/index.js'
 // Embedding primitive — public so alternative store backends can compute
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The

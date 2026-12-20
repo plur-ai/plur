@@ -86,7 +86,6 @@ export default defineConfig({
           include: [
             'test/pglite-*.test.ts',
             'test/sync-index-error.test.ts',
-            'test/postgres-*.test.ts',
             'test/embedding-staleness-812.test.ts',
             'test/packs-url.test.ts',
             'test/primary-store-contract-kit.test.ts',

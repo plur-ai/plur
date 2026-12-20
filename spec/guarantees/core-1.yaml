@@ -1845,7 +1845,6 @@ anchors:
       path. Never equal to a bare tokenizer version, which is what rows…
     tests:
       - packages/core/test/structured-body-search.test.ts
-      - packages/core/test/postgres-bm25-pushdown.test.ts
   packages/core/src/fts.ts#bm25Idf:
     kind: guarantee
     rule: >-

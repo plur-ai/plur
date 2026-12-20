@@ -28,7 +28,6 @@ import {
   engramSearchText, searchEngrams, embeddingContentHash, hashEmbeddedText,
   TOKENIZER_VERSION, SEARCH_TEXT_VERSION, SEARCH_INDEX_VERSION,
 } from '../src/fts.js'
-import { PostgresAdapter } from '../src/storage-postgres.js'
 import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled, embeddingSearch, _readEmbeddingCacheEntries } from '../src/embeddings.js'
 
 const BODY_TERM = 'quokkaflange'
@@ -212,39 +211,9 @@ describe('learn validates structured_data', () => {
   })
 })
 
-describe('the search-text version stamp is what Postgres stores', () => {
+describe('the search-text version stamp stays anchored to raw search text', () => {
   it('hashes stay the raw search text', () => {
     const e = mk('ENG-2026-1110-020', 'Statement', 'Body')
     expect(embeddingContentHash(e)).toBe(hashEmbeddedText(engramSearchText(e)))
   })
-})
-
-const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
-describe.skipIf(!PG_URL)('Postgres rebuilds rows stamped before the body counted, once', () => {
-  it('backfill re-derives tokens and content hash for old-stamp rows, then reports zero', async () => {
-    const adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: 'plur_w10_search_text', vectorIndex: 'exact' })
-    try {
-      const withBody = mk('ENG-2026-1110-030', 'Restart the worker after config edits', `Anchors: ${BODY_TERM}`)
-      const plain = mk('ENG-2026-1110-031', 'Prefer small pull requests')
-      await adapter.save([withBody, plain])
-      const pool = await (adapter as any).getPool()
-      // The state an upgraded store is in: stamped by the tokenizer alone, with
-      // the search text and hash of the statement-only composition.
-      const oldText = 'restart worker after config edits'
-      await pool.query(
-        `UPDATE "plur_w10_search_text".engrams SET tokens_version = $1, search_text = $2, content_hash = 'old' WHERE id = $3`,
-        [TOKENIZER_VERSION, oldText, withBody.id],
-      )
-      await pool.query(`UPDATE "plur_w10_search_text".engrams SET tokens_version = $1 WHERE id = $2`, [TOKENIZER_VERSION, plain.id])
-      expect(await adapter.backfillTokens()).toBe(2)
-      const { rows } = await pool.query(`SELECT search_text, content_hash, tokens_version FROM "plur_w10_search_text".engrams WHERE id = $1`, [withBody.id])
-      expect(rows[0].search_text).toContain(BODY_TERM)
-      expect(rows[0].content_hash).toBe(embeddingContentHash(withBody))
-      expect(rows[0].tokens_version).toBe(SEARCH_INDEX_VERSION)
-      expect(await adapter.backfillTokens()).toBe(0)
-    } finally {
-      await adapter.dropSchema().catch(() => {})
-      await adapter.close().catch(() => {})
-    }
-  }, 120_000)
 })

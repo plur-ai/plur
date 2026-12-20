@@ -11,12 +11,10 @@ import { checkPrimaryStoreContract, runPrimaryStoreContract, type ContractSubjec
 import { MemoryPrimaryStore } from '../src/store/memory-primary-store.js'
 import { YamlPrimaryStore } from '../src/store/yaml-primary-store.js'
 import { PGLiteAdapter } from '../src/storage-pglite.js'
-import { PostgresAdapter } from '../src/storage-postgres.js'
 import type { StorageAdapter } from '../src/storage-adapter.js'
 import { makeVisibilityPredicate } from '../src/scope-util.js'
 import type { Engram } from '../src/schemas/engram.js'
 
-const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
 const SLOW = 120_000
 
 function tmp(): { dir: string; done: () => Promise<void> } {
@@ -48,15 +46,6 @@ describe('core built-in stores pass the primary-store contract', () => {
     })
     expect(report.failed).toEqual([])
     expect(report.results.some(r => r.rule.startsWith('searchVector') && r.status === 'pass')).toBe(true)
-  }, SLOW)
-
-  it.skipIf(!PG_URL)('PostgresAdapter as store and query adapter', async () => {
-    let n = 0
-    const report = await runPrimaryStoreContract(async () => {
-      const pg = new PostgresAdapter({ connectionString: PG_URL!, schema: `plur_contract_kit_${process.pid}_${n++}`, vectorDim: 8, vectorIndex: 'exact' })
-      return { store: pg, query: pg, vectorDim: 8, cleanup: async () => { await pg.dropSchema(); await pg.close() } }
-    })
-    expect(report.failed).toEqual([])
   }, SLOW)
 })
 

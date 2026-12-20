@@ -25,15 +25,6 @@ import {
   type StorageAdapter,
 } from '../src/storage-adapter.js'
 import { PGLiteAdapter } from '../src/storage-pglite.js'
-import {
-  PostgresAdapter,
-  HNSW_DEFAULT_M,
-  HNSW_DEFAULT_EF_CONSTRUCTION,
-  HNSW_RECALL_TARGET,
-  redactDsn,
-} from '../src/storage-postgres.js'
-
-const DSN = 'postgres://someone:hunter2@db.example:5432/plur'
 
 describe('efSearchFor — ef_search is never below the requested limit', () => {
   it('never returns less than the limit, for any limit', () => {
@@ -90,67 +81,5 @@ describe('StorageAdapter.vectorIndex — a caller can ask what it is getting', (
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-  })
-
-  it('Postgres declares exact search when the index mode is exact', () => {
-    const adapter = new PostgresAdapter({ connectionString: DSN, vectorIndex: 'exact' })
-    expect(adapter.vectorIndex.exact).toBe(true)
-    expect(adapter.vectorIndex.recallTarget).toBeNull()
-  })
-
-  it('Postgres reports its role as primary — store and index are one engine', () => {
-    const adapter = new PostgresAdapter({ connectionString: DSN })
-    expect(adapter.role).toBe('primary')
-    expect(adapter.kind).toBe('postgres')
-    // A primary-role adapter must NOT carry the derived-index rebuild methods:
-    // there is no file to rebuild from.
-    expect((adapter as unknown as { syncFromYaml?: unknown }).syncFromYaml).toBeUndefined()
-    expect((adapter as unknown as { reindex?: unknown }).reindex).toBeUndefined()
-  })
-
-  it('surfaces the HNSW parameters in force rather than leaving them implicit', () => {
-    const adapter = new PostgresAdapter({ connectionString: DSN, vectorIndex: 'hnsw' })
-    // Before init the adapter has not confirmed the index exists, so it must
-    // report exact — claiming HNSW it has not built would be the same silent
-    // divergence in the other direction.
-    expect(adapter.vectorIndex.exact).toBe(true)
-    // The parameters themselves are still knowable and are pgvector's defaults,
-    // restated so they are visible instead of inherited.
-    expect(HNSW_DEFAULT_M).toBe(16)
-    expect(HNSW_DEFAULT_EF_CONSTRUCTION).toBe(64)
-    expect(HNSW_RECALL_TARGET).toBeGreaterThan(0.9)
-    expect(HNSW_RECALL_TARGET).toBeLessThanOrEqual(1)
-  })
-
-  it('computes an ef_search at least as large as the limit for any query', () => {
-    const adapter = new PostgresAdapter({ connectionString: DSN })
-    for (const limit of [10, 40, 64, 250]) {
-      expect(adapter.efSearchForLimit(limit)).toBeGreaterThanOrEqual(limit)
-    }
-  })
-})
-
-describe('PostgresAdapter — construction guards', () => {
-  it('refuses a schema name it would have to interpolate unsafely', () => {
-    expect(() => new PostgresAdapter({ connectionString: DSN, schema: 'evil"; DROP SCHEMA plur; --' }))
-      .toThrow(/not a plain SQL identifier/)
-  })
-
-  it('refuses nonsense tuning values instead of passing them into DDL', () => {
-    expect(() => new PostgresAdapter({ connectionString: DSN, hnswM: 0 })).toThrow(/positive integer/)
-    expect(() => new PostgresAdapter({ connectionString: DSN, efSearch: -1 })).toThrow(/positive integer/)
-    expect(() => new PostgresAdapter({ connectionString: DSN, vectorDim: 1.5 })).toThrow(/positive integer/)
-  })
-
-  it('requires a connection string', () => {
-    expect(() => new PostgresAdapter({ connectionString: '' })).toThrow(/connectionString is required/)
-  })
-
-  it('never exposes the password through `location`', () => {
-    const adapter = new PostgresAdapter({ connectionString: DSN })
-    expect(adapter.location).not.toContain('hunter2')
-    expect(adapter.location).toContain('db.example')
-    // libpq key=value form too — `location` feeds logs and status output.
-    expect(redactDsn('host=db.example password=hunter2 dbname=plur')).not.toContain('hunter2')
   })
 })

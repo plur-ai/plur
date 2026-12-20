@@ -11,7 +11,7 @@
  *    when the duplicates fell into different chunks — the outcome depended on
  *    where the chunk boundary fell.
  */
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -20,7 +20,6 @@ import { sync, SyncStoreUnreadableError } from '../src/sync.js'
 import { parseEngramFile, EngramStoreUnreadableError } from '../src/engrams.js'
 import * as engramsMod from '../src/engrams.js'
 import { validateStore } from '../src/backup.js'
-import { PostgresAdapter } from '../src/storage-postgres.js'
 import type { Engram } from '../src/schemas/engram.js'
 import { isolateGitConfig } from './helpers/git-isolation.js'
 
@@ -69,52 +68,4 @@ describe('formal-r2-persist: one store-shape rule', () => {
     expect(typeof detect).toBe('function')
     expect(detect([{ id: 'A' }, { id: 'B' }, { id: 'A' }, { id: 'B' }, { id: 'C' }, {}])).toEqual(['A', 'B'])
   })
-})
-
-const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
-const SCHEMA = 'plur_formal_r2_shape'
-
-describe.skipIf(!PG_URL)('formal-r2-persist: Postgres save with duplicate ids is chunk-independent (P1: both kept)', () => {
-  let adapter: PostgresAdapter
-  beforeAll(async () => {
-    adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: SCHEMA, vectorIndex: 'exact' })
-    await adapter.save([])
-  }, 120_000)
-  afterAll(async () => {
-    await adapter?.dropSchema().catch(() => {})
-    await adapter?.close().catch(() => {})
-  }, 120_000)
-
-  const statements = async () => (await adapter.load()).map(e => `${e.id}=${e.statement}`).sort()
-
-  // Owner decision P1 (2026-09-27): `save` no longer refuses — it follows the
-  // shared duplicate rule (later different copy renamed, both kept). These two
-  // cases pinned the interim refusal; the chunk-independence they checked is
-  // unchanged: the outcome is the same wherever the chunk boundary falls.
-  it('duplicates in DIFFERENT chunks: both kept, later one renamed (was: silently last-wins)', async () => {
-    await adapter.save([mkEngram('ENG-KEEP', 'before')])
-    const list = [mkEngram('ENG-DUP', 'first copy')]
-    for (let i = 0; i < 499; i++) list.push(mkEngram(`ENG-F-${i}`, 'filler'))
-    list.push(mkEngram('ENG-DUP', 'second copy')) // index 500: the next chunk
-    await adapter.save(list)
-    const got = await statements()
-    expect(got).toContain('ENG-DUP=first copy')
-    expect(got.filter(x => x.endsWith('=second copy'))).toHaveLength(1)
-    expect(got).toHaveLength(501)
-  }, 120_000)
-
-  it('duplicates in ONE chunk: the same outcome (was: "cannot affect row a second time")', async () => {
-    await adapter.save([mkEngram('ENG-KEEP', 'before')])
-    await adapter.save([mkEngram('ENG-DUP', 'a'), mkEngram('ENG-DUP', 'b')])
-    const got = await statements()
-    expect(got).toHaveLength(2)
-    expect(got).toContain('ENG-DUP=a')
-    expect(got.filter(x => x.endsWith('=b'))).toHaveLength(1)
-  }, 120_000)
-
-  it('updateMany: the same refusal', async () => {
-    await adapter.save([mkEngram('ENG-KEEP', 'before')])
-    await expect(adapter.updateMany([mkEngram('ENG-KEEP', 'a'), mkEngram('ENG-KEEP', 'b')])).rejects.toThrow(/duplicate id/i)
-    expect(await statements()).toEqual(['ENG-KEEP=before'])
-  }, 120_000)
 })
