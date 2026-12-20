@@ -381,7 +381,7 @@ describe('re-audit of #1521', () => {
 
 describe('re-audit of #1521, N-3: import in a remote-only folder', () => {
   it('reports each record on its own: the refused one is an error, the rest are queued, nothing aborts', async () => {
-    const { runImport } = await import('../src/importers/engine.js')
+    const { runImport } = await import('../../ext-importers/src/index.js')
     map([{ path: work, plur: 'remote-only', scope: TEAM }])
     const plur = new Plur({ path: root })
     plur.bindFolder(work)

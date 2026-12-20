@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { createRequire } from 'module'
-import { Plur } from '../src/index.js'
+import { Plur } from '@plur-ai/core'
 import {
   parseGenericContent,
   parseMem0Content,
@@ -14,7 +14,7 @@ import {
   importFrom,
   normalizeImportType,
   type ImportRecord,
-} from '../src/importers/index.js'
+} from '../src/index.js'
 
 const FIXTURES = join(__dirname, 'fixtures', 'import')
 

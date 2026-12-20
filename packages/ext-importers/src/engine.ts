@@ -8,12 +8,17 @@
  * - created_at → temporal.learned_at (ingested_at = now), last_accessed → activation.last_accessed; skipped
  *   records never overwrite existing temporal data.
  */
-import type { Plur } from '../index.js'
-import type { Engram } from '../schemas/engram.js'
-import type { LearnContext } from '../types.js'
-import { computeContentHash, isHashable } from '../content-hash.js'
-import { learnContextContent } from '../content-fields.js'
-import { scopesOverlap, domainSegmentsOverlap, subjectsOverlap } from '../tensions.js'
+import {
+  computeContentHash,
+  domainSegmentsOverlap,
+  isHashable,
+  learnContextContent,
+  scopesOverlap,
+  subjectsOverlap,
+  type Engram,
+  type LearnContext,
+  type Plur,
+} from '@plur-ai/core'
 import type { ImportRecord, ImportRecordResult, MigrationReport } from './types.js'
 
 export interface RunImportOptions {
@@ -34,7 +39,12 @@ export interface RunImportOptions {
 /** Max conflict links recorded per imported record. */
 const CONFLICT_CAP = 5
 
-export async function runImport(plur: Plur, records: ImportRecord[], opts: RunImportOptions): Promise<MigrationReport> {
+export type ImportTarget = Pick<
+  Plur,
+  'list' | 'admitWrite' | 'wouldDeduplicate' | 'dedupScopeFor' | 'learn' | 'updateEngram'
+>
+
+export async function runImport(plur: ImportTarget, records: ImportRecord[], opts: RunImportOptions): Promise<MigrationReport> {
   const dryRun = opts.dryRun === true
   const now = new Date().toISOString()
 

@@ -1,0 +1,62 @@
+{
+  "name": "@plur-ai/ext-importers",
+  "version": "0.26.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "plur": {
+    "extension": {
+      "name": "plur-importers",
+      "permissions": [
+        "memory-text",
+        "write-memories",
+        "operations"
+      ],
+      "hooks": []
+    }
+  },
+  "peerDependencies": {
+    "@plur-ai/core": ">=0.25.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^12.0.0"
+  },
+  "devDependencies": {
+    "@plur-ai/core": "workspace:*",
+    "@types/better-sqlite3": "^9.0.0",
+    "@types/node": "^25.5.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "description": "First-party PLUR extension: import memories from generic JSON/JSONL/CSV, Mem0, and gp-engram SQLite exports",
+  "keywords": [
+    "plur",
+    "plur-extension",
+    "memory",
+    "engram",
+    "import",
+    "mem0"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ext-importers"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

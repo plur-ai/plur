@@ -11,7 +11,7 @@ import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '../src/index.js'
-import { runImport, type ImportRecord } from '../src/importers/index.js'
+import { runImport, type ImportRecord } from '../../ext-importers/src/index.js'
 
 const dirs: string[] = []
 function fresh(): Plur {

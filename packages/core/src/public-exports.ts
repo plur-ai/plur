@@ -290,14 +290,10 @@ export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --file <file>`.
+// Capability canary & .plur capsules
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
-export {
-  getImportSource, IMPORT_SOURCES, importFrom, listImportSources, normalizeConfidence, normalizeImportType, normalizeTags, normalizeTimestamp, parseCsv, parseGenericContent, parseGpEngramDb, parseMem0Content, runImport, type FieldMapping, type ImportEngramType, type ImportFromOptions, type ImportInput, type ImportRecord, type ImportRecordResult, type ImportSource, type MappableField, type MigrationReport,
-  type RunImportOptions,
-} from './importers/index.js'
 export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
 export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
 export {

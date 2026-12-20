@@ -100,6 +100,9 @@ importers:
         specifier: 0.10.0
         version: 0.10.0
     devDependencies:
+      '@plur-ai/ext-importers':
+        specifier: workspace:*
+        version: link:../ext-importers
       '@plur-ai/gateway':
         specifier: workspace:*
         version: link:../gateway
@@ -208,6 +211,22 @@ importers:
       '@types/node':
         specifier: ^22.0.0
         version: 22.19.15
+
+  packages/ext-importers:
+    optionalDependencies:
+      better-sqlite3:
+        specifier: ^12.0.0
+        version: 12.11.1
+    devDependencies:
+      '@plur-ai/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/better-sqlite3':
+        specifier: ^9.0.0
+        version: 9.6.0
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
 
   packages/gateway:
     dependencies:

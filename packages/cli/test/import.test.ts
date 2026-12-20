@@ -8,9 +8,9 @@ import { Plur } from '@plur-ai/core'
 import { builtCliPath } from './helpers/built-cli.js'
 
 const CLI = builtCliPath(join(__dirname, '..'))
-// Checked-in format fixtures live in core (single source of truth for the
+// Checked-in format fixtures live in ext-importers (single source of truth for the
 // format contracts); the CLI suite reuses them for end-to-end runs.
-const CORE_FIXTURES = join(__dirname, '..', '..', 'core', 'test', 'fixtures', 'import')
+const CORE_FIXTURES = join(__dirname, '..', '..', 'ext-importers', 'test', 'fixtures', 'import')
 
 // Issue #441 — `plur import --from <source> --file <file>`. `--path` is the
 // store, as for every other command (#1929); `--store` is the same.
