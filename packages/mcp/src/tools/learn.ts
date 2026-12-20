@@ -1,5 +1,5 @@
 import {
-  changeWarnings, ExtensionRefusedError, isSharedScope, learnContextContent, parseReaders,
+  changeWarnings, ExtensionRefusedError, isSharedScope, learnContextContent, NO_SESSION, parseReaders,
   PinDeniedError, pinRequestOf, refusalError, RemoteOnlyWriteError,
   type Engram, type LearnContext, type LlmFunction, type Plur,
 } from '@plur-ai/core'
@@ -13,7 +13,7 @@ import {
 } from './schemas.js'
 import {
   BLANK_SCOPE, mcpCanary, readTrustedProjectConfig, RootsDisagreeError,
-  _resolveInjectionSession, _writeSession,
+  _folderContext, _resolveInjectionSession, _writeSession,
 } from './session-state.js'
 import {
   composeHints, coversScopeNames, deliveryFields, describeRefusedRoute, hintsOf,
@@ -58,6 +58,7 @@ interface LearnArgs extends LearnBaseInput {
   structured_data?: LearnContext['structured_data']
   locked_reason?: string
   supersedes?: string[]
+  folder?: string
   session_id?: string
   attribution?: LearnContext['attribution']
   claim_class?: LearnContext['claim_class']
@@ -243,9 +244,20 @@ async function learnWithFallback(
   }
 }
 
+async function resolveLearnTarget(args: LearnArgs, plur: Plur): Promise<WriteSessionTarget> {
+  if (typeof args.folder === 'string' && args.folder.length > 0) {
+    const folderCtx = _folderContext(args)
+    if (!folderCtx?.resolveFolder) throw new Error('folder hint requires an active workspace context.')
+    const hint = await folderCtx.resolveFolder(args.folder)
+    if (!hint.ok) throw new Error(hint.error)
+    return { session: NO_SESSION, defaultScope: hint.scope }
+  }
+  return _writeSession(args, plur)
+}
+
 async function handleLearn(args: LearnArgs, plur: Plur): Promise<unknown> {
   let target: WriteSessionTarget
-  try { target = await _writeSession(args, plur) }
+  try { target = await resolveLearnTarget(args, plur) }
   catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
 
   const llm: LlmFunction | undefined = llmFromEnv()
@@ -539,6 +551,7 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
         valid_until: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge expires — inject/recall skip the engram after this date. Set this for any time-bound fact (offers, deadlines, temporary endpoints). When omitted, an explicit expiry phrase in the statement ("valid until 31 May 2026") is auto-parsed and echoed back' },
         supersedes: { type: 'array', items: { type: 'string' }, description: 'Engram IDs this statement intentionally replaces. Writes relations.supersedes on the new engram and the reverse superseded_by edge on each local target. Supersedes-linked pairs are skipped by tension scans — an intentional update is not a contradiction. Use when updating a standing fact (new version, changed rule) rather than contradicting it.' },
         session_id: { type: 'string', description: 'Session this write belongs to (from plur_session_start). Resolves the session default scope (incl. mid-session plur_session_scope changes) when no explicit scope is passed. Optional when one session is open. With none or several open and no session_id, NO session default applies: the write takes the unscoped path.' },
+        folder: { type: 'string', description: 'Optional subfolder inside the open workspace roots (for example a git checkout below a parent workspace root). Resolves the default write scope from that folder under the same trust rules when no explicit scope is passed; paths outside the workspace roots are refused.' },
         measured_under: MEASURED_UNDER_INPUT,
         attribution: {
           type: 'object',

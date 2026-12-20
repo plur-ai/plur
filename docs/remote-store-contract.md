@@ -17,6 +17,7 @@ Called once per session to resolve the token's identity and authorized scope set
   "scope_metadata": [ /* array of scope metadata objects */ ],
   "scope_metadata_status": "ok",
   "gitlab_host": "gitlab.example.com",
+  "code_host": "code.example.com",
   "project_paths": { "project:acme/team/backend": "team/backend" },
   "key_expires_at": null
 }
@@ -33,8 +34,9 @@ Field details:
 | `scopes_status` | `"ok"` \| `"not_synced"` | `"ok"` = list is complete; `"not_synced"` = user not yet in the sync graph, list is `[]`. **Absent** on older servers → client treats as `"absent"`. |
 | `scope_metadata` | object[] | Self-describing metadata per scope (#345). Optional; `[]` when absent. |
 | `scope_metadata_status` | `"ok"` \| `"unavailable"` | `"unavailable"` = metadata read failed, `scope_metadata` is `[]`. **Absent** on older servers. |
-| `gitlab_host` | string \| null | Hostname of the connected GitLab instance (no scheme, no port unless non-default); `null` when GitLab is not configured; **absent** when not applicable. Validated to `/^[a-z0-9.-]+(:\d{1,5})?$/` (#426). |
-| `project_paths` | object | Maps each `project:` scope in `scopes` to its GitLab `path_with_namespace`. Entries whose key is not in `scopes` or whose value fails the path grammar are dropped at the client (#426). |
+| `gitlab_host` | string \| null | Legacy field: hostname of the connected GitLab instance (no scheme, no port unless non-default); `null` when GitLab is not configured; **absent** when not applicable. Validated to `/^[a-z0-9.-]+(:\d{1,5})?$/` (or canonical bracketed IPv6) (#426). Kept for backward compatibility with older clients and servers. |
+| `code_host` | string \| null | Host-neutral hostname of the code host whose repositories `project_paths` belong to (no scheme, no port unless non-default; preferred over `gitlab_host` when present, #1980). Validated by the exact same `isSafeHost` grammar as `gitlab_host`. |
+| `project_paths` | object | Maps each `project:` scope in `scopes` to its `owner/repository` (or GitLab `path_with_namespace`) path. Entries whose key is not in `scopes` or whose value fails the path grammar are dropped at the client (#426). |
 | `key_expires_at` | string \| null | ISO-8601 expiry of the API key; `null` = no expiry; **absent** = unknown (e.g. authenticated with a JWT, not a key). **Absent and null are different values** — clients must not treat an absent field as `null`. |
 
 `capabilities` (string[], optional) lists what the server supports beyond this

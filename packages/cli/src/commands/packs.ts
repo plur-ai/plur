@@ -24,6 +24,7 @@ export const FLAG_SPEC = {
   description: { flag: '--description', kind: 'string' },
   creator: { flag: '--creator', kind: 'string' },
   license: { flag: '--license', kind: 'string' },
+  version: { flag: '--version', kind: 'string' },
   provenance: { flag: '--provenance', kind: 'boolean' },
   noProvenance: { flag: '--no-provenance', kind: 'boolean' },
   force: { flag: '--force', kind: 'boolean' },
@@ -60,6 +61,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       description: v.description,
       creator: v.creator,
       license: v.license,
+      version: v.version,
       provenance,
     }, flags)
     return

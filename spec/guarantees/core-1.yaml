@@ -1592,9 +1592,9 @@ anchors:
       - >-
         packages/core/test/git-default-scope.test.ts::https origin with credentials maps, and the outcome never carries
         them
-  packages/core/src/git-origin.ts#sameGitlab:
+  packages/core/src/git-origin.ts#sameCodeHost:
     kind: guarantee
-    rule: An ssh remote's port is never compared with the GitLab web port.
+    rule: An ssh remote's port is never compared with the code host web port.
     tests:
       - >-
         packages/core/test/git-default-scope.test.ts::ssh ports are not compared (the GitLab web port is not its ssh

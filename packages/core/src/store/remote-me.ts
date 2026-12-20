@@ -64,6 +64,8 @@ export interface MeResponse {
   scope_metadata_status: 'ok' | 'unavailable' | 'absent'
   /** undefined = field absent; null = GitLab not configured. */
   gitlab_host: string | null | undefined
+  /** Host-neutral code host for `project_paths` (preferred over `gitlab_host` when present). */
+  code_host?: string | null | undefined
   /** Only entries whose key is in `scopes` and whose value passes the path grammar. */
   project_paths: Record<string, string>
   /** undefined = absent = unknown; null = no expiry; string = ISO-8601. */
@@ -126,6 +128,14 @@ export function parseMeResponse(json: unknown, url: string): MeResponse {
     : undefined
   if (rawGitlabHost !== undefined && gitlab_host === undefined) dropped.push('gitlab_host: invalid')
 
+  // code_host — host-neutral equivalent of gitlab_host (#1980); same host grammar
+  const rawCodeHost = body['code_host']
+  const code_host: MeResponse['code_host'] =
+    rawCodeHost === null ? null
+    : typeof rawCodeHost === 'string' && isSafeHost(rawCodeHost) ? rawCodeHost
+    : undefined
+  if (rawCodeHost !== undefined && code_host === undefined) dropped.push('code_host: invalid')
+
   // project_paths — only entries whose key is in scopes AND whose value
   // passes the path grammar; an absent field yields {}
   const project_paths: Record<string, string> = {}
@@ -164,6 +174,7 @@ export function parseMeResponse(json: unknown, url: string): MeResponse {
     scopes_status,
     scope_metadata_status,
     gitlab_host,
+    ...(code_host !== undefined ? { code_host } : {}),
     project_paths,
     key_expires_at,
     ...(scopes_malformed ? { scopes_malformed: true } : {}),

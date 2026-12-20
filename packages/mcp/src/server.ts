@@ -14,10 +14,11 @@ import {
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import {
   type MemoryOff, FOLDER_GATED_TOOLS, createFolderGate, createWorkspaceDirs,
-  workspaceUnknownAnswer, workspaceWriteScope, workspaceKey,
+  workspaceUnknownAnswer, workspaceWriteScope, workspaceKey, resolveWorkspaceSubfolder,
 } from './folder-gate.js'
 import { setBackgroundDiscovery, startBackgroundDiscovery } from './background-discovery.js'
 import { VERSION } from './version.js'
+import { formatSessionStartMcpContent } from './session-start-format.js'
 import { NEUTRAL_INSTRUCTIONS, INSTRUCTIONS, GUIDE_RESOURCE, resolveInstructions, toolDescription } from './instructions.js'
 import { registerResourceHandlers } from './resources.js'
 import { registerPromptHandlers } from './prompts.js'
@@ -239,6 +240,14 @@ export async function createServer(plur?: Plur, options?: {
             binder.bindForWorkspace(ws)
             return scopeContext(ws)
           },
+          resolveFolder: async (hint: string) => {
+            const ws = await workspace.workspace()
+            if (ws === null) return { ok: false as const, error: 'the current workspace could not be read' }
+            if (folderGate.check(ws).plur !== 'on') return { ok: false as const, error: 'memory is not enabled in the current workspace' }
+            const resolved = resolveWorkspaceSubfolder(instance, ws, hint)
+            if (resolved.ok) binder.bindForWorkspace({ cwd: resolved.dir, roots: [resolved.dir] })
+            return resolved
+          },
           ...(admittedWs !== null ? { admitted: () => scopeContext(admittedWs!) } : {}),
         }
         const args = { ...validated.data, [FOLDER_SCOPE]: folderContext, [SERVER_STATE]: serverState }
@@ -251,8 +260,11 @@ export async function createServer(plur?: Plur, options?: {
           const { _isError, ...rest } = result as Record<string, unknown>
           payload = rest
         }
+        const content = !resultIsError && request.params.name === 'plur_session_start'
+          ? formatSessionStartMcpContent(payload)
+          : [{ type: 'text' as const, text: JSON.stringify(payload, null, 2) }]
         return {
-          content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
+          content,
           ...(resultIsError ? { isError: true } : {}),
         }
       } catch (err: unknown) {

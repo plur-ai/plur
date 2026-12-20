@@ -72,6 +72,7 @@ export const DiscoveryCacheSchema = z.object({
   discovered_at: z.string().optional().catch(undefined),
   scopes_status: z.enum(['ok', 'not_synced']).optional().catch(undefined),
   gitlab_host: z.string().nullable().optional().catch(undefined),
+  code_host: z.string().nullable().optional().catch(undefined),
   project_paths: z.record(z.string(), z.string()).optional().catch(undefined),
   username: z.string().optional().catch(undefined),
   org_id: z.string().optional().catch(undefined),

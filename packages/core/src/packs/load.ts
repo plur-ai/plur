@@ -26,6 +26,16 @@ function parseSkillMdFrontmatter(filePath: string): Record<string, any> {
   return yaml.load(match[1]) as Record<string, any>
 }
 
+function normalizePackManifestVersion(raw: Record<string, any>): Record<string, any> {
+  const meta = raw && typeof raw === 'object' && !Array.isArray(raw) && raw.metadata && typeof raw.metadata === 'object'
+    ? raw.metadata as Record<string, unknown>
+    : undefined
+  if (typeof meta?.version === 'string' && meta.version.length > 0) {
+    return { ...raw, version: meta.version }
+  }
+  return raw
+}
+
 export function loadPack(packDir: string): LoadedPack {
   const skillMdPath = `${packDir}/SKILL.md`
   const manifestYamlPath = `${packDir}/manifest.yaml`
@@ -49,7 +59,9 @@ export function loadPack(packDir: string): LoadedPack {
 
   // Validate the frontmatter, not just its presence: a SKILL.md with no
   // (or an invalid) manifest must fail with a clear error, not load empty.
-  const result = PackManifestSchema.safeParse(rawManifest)
+  // Agent Skills spec puts version under metadata.version; fall back to top-level version.
+  const normalized = normalizePackManifestVersion(rawManifest)
+  const result = PackManifestSchema.safeParse(normalized)
   if (!result.success) {
     const why = result.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
     throw new Error(`Invalid pack manifest in ${packDir} — SKILL.md frontmatter failed validation: ${why}`)

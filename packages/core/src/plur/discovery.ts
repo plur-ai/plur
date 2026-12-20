@@ -431,6 +431,7 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
               discovered_at: now,
               ...(me.scopes_status !== 'absent' ? { scopes_status: me.scopes_status } : {}),
               ...(me.gitlab_host !== undefined ? { gitlab_host: me.gitlab_host } : {}),
+              ...(me.code_host !== undefined ? { code_host: me.code_host } : {}),
               project_paths: me.project_paths,
               username: me.username,
               org_id: me.org_id,
@@ -446,7 +447,8 @@ export const discoveryMethods: DiscoveryMethods & ThisType<Plur> = {
         if (decision.replaceCache) {
           // The record comes from the entry as it was before this answer, with
           // the sign-in's own answer added.
-          next = withAccepted(next, had, take ? { host: me!.gitlab_host, paths: me!.project_paths, scopes: decision.scopes, at: now } : undefined)
+          const meHost = typeof me!.code_host === 'string' ? me!.code_host : me!.gitlab_host
+          next = withAccepted(next, had, take ? { host: meHost, paths: me!.project_paths, scopes: decision.scopes, at: now } : undefined)
         }
         if (discoveryChanged(entry, next, decision.replaceCache ? 'discovered_at' : 'checked_at', Date.now())) {
           rawStores[idx] = next

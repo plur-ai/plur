@@ -62,6 +62,7 @@ interface SessionStartArgs {
   task: string
   tags?: string[]
   default_scope?: string
+  folder?: string
   session_id?: string
   page?: number
 }
@@ -75,6 +76,20 @@ interface ResolvedSessionScope {
   default_domain: string | null
 }
 
+async function resolveSessionWorkspace(
+  folder: string | undefined,
+  folderCtx: FolderScopeContext | null,
+): Promise<{ scope: string | null; key: string } | null> {
+  if (typeof folder === 'string' && folder.length > 0) {
+    if (!folderCtx?.resolveFolder) throw new Error('folder hint requires an active workspace context.')
+    const hint = await folderCtx.resolveFolder(folder)
+    if (!hint.ok) throw new Error(hint.error)
+    return { scope: hint.scope, key: hint.key }
+  }
+  if (!folderCtx) return null
+  try { return await folderCtx.resolve() } catch { return null }
+}
+
 async function resolveAndBindSessionScope(
   args: SessionStartArgs,
   plur: Plur,
@@ -85,8 +100,7 @@ async function resolveAndBindSessionScope(
   const explicit_default_scope = args.default_scope ?? null
   // Through the server the workspace resolver always decides the session scope; never fall back to the server folder's .plur.yaml.
   const folderCtx = _folderContext(args)
-  let workspace: { scope: string | null; key: string } | null = null
-  if (folderCtx) { try { workspace = await folderCtx.resolve() } catch { workspace = null } }
+  const workspace = await resolveSessionWorkspace(args.folder, folderCtx)
   const folder_scope = folderCtx ? (workspace?.scope ?? null) : null
   const default_scope = explicit_default_scope ?? (folderCtx ? folder_scope : (projectConfig.scope ?? null)) ?? null
   const scope_source: ResolvedSessionScope['scope_source'] = explicit_default_scope
@@ -468,6 +482,7 @@ const SESSION_START_TOOL: RegisteredToolDefinition = defineTool<SessionStartArgs
       task: { type: 'string', description: 'What you are working on (triggers engram injection)' },
       tags: { type: 'array', items: { type: 'string' }, description: 'Tags to filter injected engrams' },
       default_scope: { type: 'string', description: 'Default scope for plur_learn calls this session when no explicit scope is provided. Only set this if you want ALL engrams to route to a specific store. Usually, leave unset and pass scope per-engram based on relevance.' },
+      folder: { type: 'string', description: 'Optional subfolder inside the open workspace roots (for example a git checkout below a parent workspace root). Resolves the session default scope from that folder under the same trust rules; paths outside the workspace roots are refused.' },
       session_id: { type: 'string', description: 'With page: the session whose further memory pages to return (from the first plur_session_start response).' },
       page: { type: 'number', description: 'A later page (2, 3, …) of a session start whose memory did not fit one response (memory.status "paged"); pass it with session_id. Starts no new session.' },
     },

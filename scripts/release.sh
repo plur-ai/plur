@@ -856,9 +856,9 @@ echo "  ✓ packages/hermes/plur_hermes/skills/plur-memory.SKILL.md"
 # releases behind. The checklist listed them; no code acted on it.
 sed -i '' "s/^version: .*/version: $VERSION/" packages/hermes/plugin.yaml
 echo "  ✓ packages/hermes/plugin.yaml"
-sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-memory/SKILL.md
+sed -i '' "s/^  version: .*/  version: \"$VERSION\"/" skills/plur-memory/SKILL.md
 echo "  ✓ skills/plur-memory/SKILL.md"
-sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-create-engrams/SKILL.md
+sed -i '' "s/^  version: .*/  version: \"$VERSION\"/" skills/plur-create-engrams/SKILL.md
 echo "  ✓ skills/plur-create-engrams/SKILL.md"
 
 # plur-hermes imports the CLI bridge from plur-memory, and plur-langchain calls its newer

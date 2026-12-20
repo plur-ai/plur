@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
 import { join, basename } from 'path'
 import { createHash } from 'crypto'
+import { Plur } from '@plur-ai/core'
 import { tmpdir } from 'os'
 import { execSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
@@ -384,5 +385,20 @@ describe('plur packs — text surface', () => {
     out.length = 0
     await packs(['list'])
     expect(stdout()).toMatch(/UNVERIFIED — its registry row could belong to another pack named "shared"/)
+  })
+
+  it('packs export honors --version, --tags, and --domain (#1028, #2016)', async () => {
+    const p = new Plur({ path: dir, autoDiscover: false })
+    await p.learn('Tag exported knowledge packs with explicit semver versions', { domain: 'ops.packs', tags: ['release', 'ops'] })
+    p.close()
+    const exportDir = join(dir, 'out-versioned')
+    out.length = 0
+    await packs(['export', 'ops-pack', '--version', '2.3.4', '--tags', 'release,ops', '--domain', 'ops.packs', '--license', 'cc-by-4.0', '--output', exportDir], true)
+    const parsed = JSON.parse(stdout())
+    expect(parsed.version).toBe('2.3.4')
+    const skill = readFileSync(join(exportDir, 'SKILL.md'), 'utf8')
+    expect(skill).toContain('version: 2.3.4')
+    expect(skill).toContain('domain: ops.packs')
+    expect(skill).toContain('- release')
   })
 })

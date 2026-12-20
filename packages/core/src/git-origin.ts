@@ -161,6 +161,8 @@ export interface GitScopeSource {
   /** The server's canonical endpoint identity (normalizeEndpointUrl): no userinfo, no token. */
   server: string
   gitlab_host: string | null
+  /** Host-neutral code host (preferred over `gitlab_host` when present, #1980). */
+  code_host?: string | null
   project_paths: Record<string, string>
   /** The scopes the server listed (`scopes`), never `pinned_scopes`. */
   scopes: string[]
@@ -168,11 +170,11 @@ export interface GitScopeSource {
   discovered_at?: string
 }
 
-export type LocalReason = 'no-remote' | 'not-company-gitlab' | 'no-scope-for-project' | 'untrusted-origin'
+export type LocalReason = 'no-remote' | 'not-company-host' | 'not-company-gitlab' | 'no-scope-for-project' | 'untrusted-origin'
 export type UnknownReason = 'git-unreadable' | 'scopes-unavailable' | 'cache-stale' | 'ambiguous-mapping' | 'disagreeing-roots'
 export type GitScopeOutcome =
   | { kind: 'scope'; scope: string; server: string }
-  | { kind: 'local'; reason: LocalReason }
+  | { kind: 'local'; reason: LocalReason; host?: string }
   /** `choices`: where the open folders would save, for `disagreeing-roots`. */
   | { kind: 'unknown'; reason: UnknownReason; choices?: string[] }
   | { kind: 'not-git' }
@@ -202,14 +204,14 @@ function gitlabHostParts(h: string): { host: string; port?: number } | null {
 }
 
 /**
- * Same GitLab: the hostname exactly (both lower-case); the port only when the
- * remote is http(s) and `gitlab_host` names one — a remote without a port is
+ * Same code host: the hostname exactly (both lower-case); the port only when
+ * the remote is http(s) and `codeHost` names one — a remote without a port is
  * on its scheme's default port. An ssh remote's port is never compared: it is
- * GitLab's ssh port, not the web port `gitlab_host` carries.
+ * the host's ssh port, not the web port `code_host` / `gitlab_host` carries.
  */
-function sameGitlab(remote: ParsedRemote, gitlabHost: string | null): boolean {
-  if (gitlabHost === null) return false
-  const g = gitlabHostParts(gitlabHost)
+function sameCodeHost(remote: ParsedRemote, codeHost: string | null): boolean {
+  if (codeHost === null) return false
+  const g = gitlabHostParts(codeHost)
   if (!g || g.host !== remote.host) return false
   if (g.port === undefined || (remote.protocol !== 'https' && remote.protocol !== 'http')) return true
   return (remote.port ?? DEFAULT_PORT[remote.protocol]) === g.port
@@ -243,10 +245,10 @@ export function gitDefaultScope(
   if (origin.kind === 'error') return { kind: 'unknown', reason: 'git-unreadable' }
   if (origin.kind === 'no-remote') return { kind: 'local', reason: 'no-remote' }
   const remote = parseGitRemoteUrl(origin.url)
-  if (!remote) return { kind: 'local', reason: 'not-company-gitlab' }
+  if (!remote) return { kind: 'local', reason: 'not-company-host' }
 
-  const matching = sources.filter(s => sameGitlab(remote, s.gitlab_host))
-  if (matching.length === 0) return { kind: 'local', reason: 'not-company-gitlab' }
+  const matching = sources.filter(s => sameCodeHost(remote, s.code_host ?? s.gitlab_host))
+  if (matching.length === 0) return { kind: 'local', reason: 'not-company-host', host: remote.host }
 
   const now = opts?.now ?? Date.now()
   for (const s of matching) {

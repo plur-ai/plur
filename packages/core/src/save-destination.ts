@@ -28,6 +28,7 @@ export interface SaveDestinationInput {
 
 const localReasons: Record<LocalReason, string> = {
   'no-remote': 'this repo has no origin remote',
+  'not-company-host': 'this repo is not on a configured code host',
   'not-company-gitlab': 'this repo is not on the company GitLab',
   'no-scope-for-project': 'this repo has no team scope',
   'untrusted-origin': 'this repo is not trusted, so its team scope is not used',
@@ -40,6 +41,13 @@ const unknownReasons: Record<UnknownReason, string> = {
   'disagreeing-roots': 'the open folders save to different places',
 }
 
+function describeLocalFolder(folder: Extract<GitScopeOutcome, { kind: 'local' }>): string {
+  if (folder.reason === 'not-company-host' && folder.host) {
+    return `${folder.host} is not a configured code host`
+  }
+  return localReasons[folder.reason]
+}
+
 /** Describe actual delivery; a configured server is never evidence of a save. */
 export function formatSaveDestination(i: SaveDestinationInput): string {
   if (i.delivery === 'remote' && i.heldForReview && !i.waitsForReview) return `sent to ${i.scope} (server), held for review: recall finds it once an admin approves it`
@@ -50,7 +58,7 @@ export function formatSaveDestination(i: SaveDestinationInput): string {
   if (i.localReason) return `${local} — ${i.localReason}`
   // An explicit shared target is not explained by an unrelated repo default.
   if (i.shared) return `${local} — no server store for ${i.scope}`
-  if (i.folder?.kind === 'local') return `${local} — ${localReasons[i.folder.reason]}`
+  if (i.folder?.kind === 'local') return `${local} — ${describeLocalFolder(i.folder)}`
   if (i.folder?.kind === 'unknown') return `${local} — could not tell this repo's team scope (${unknownReasons[i.folder.reason]})`
   return local
 }

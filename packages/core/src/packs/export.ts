@@ -25,7 +25,6 @@ export interface ExportOptions {
   domain?: string
   scope?: string
   tags?: string[]
-  type?: string
 }
 
 
@@ -274,14 +273,16 @@ export function exportPack(
   const shipsProvenance = manifest.provenance !== false
   const frontmatter = yaml.dump({
     name: manifest.name,
-    version: manifest.version,
     description: manifest.description,
     creator: manifest.creator,
     // Always present: export refuses to run without a chosen licence (never the schema default).
     license: packLicense,
+    ...(manifest.tags && manifest.tags.length > 0 ? { tags: manifest.tags } : {}),
     metadata: {
+      version: String(manifest.version),
       injection_policy: 'on_match',
       match_terms: matchTerms,
+      ...(manifest.domain ? { domain: manifest.domain } : {}),
       engram_count: safeEngrams.length,
       ...(shipsProvenance ? { provenance: true } : {}),
     },

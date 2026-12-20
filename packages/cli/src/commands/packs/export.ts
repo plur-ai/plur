@@ -13,6 +13,7 @@ Options:
   --type <type>        Filter by type (behavioral|procedural|architectural|terminological)
   --description <desc> Pack description
   --creator <name>     Creator name
+  --version <semver>   Pack version (default: 1.0.0)
   --license <spdx>     Licence for the pack as a collection. REQUIRED unless
                        provenance.default_license is set in config. Use
                        "unlicensed" to grant nothing explicitly.
@@ -31,6 +32,7 @@ export interface PacksExportOptions {
   description?: string
   creator?: string
   license?: string
+  version?: string
   provenance: boolean
 }
 
@@ -68,6 +70,13 @@ function printExportText(name: string, result: ExportResult, flags: GlobalFlags)
   }
 }
 
+async function selectExportEngrams(plur: Plur, opts: PacksExportOptions) {
+  let engrams = await plur.list({ domain: opts.domain, scope: opts.scope, include_replaced: true })
+  if (opts.tags) engrams = engrams.filter(e => e.tags && opts.tags!.some(t => e.tags.includes(t)))
+  if (opts.type) engrams = engrams.filter(e => e.type === opts.type)
+  return engrams
+}
+
 export async function runPacksExport(
   plur: Plur,
   name: string | undefined,
@@ -75,42 +84,25 @@ export async function runPacksExport(
   flags: GlobalFlags,
 ): Promise<void> {
   if (!name) exit(1, EXPORT_USAGE)
-
-  // Default output to ~/plur-packs/<name> (visible, easy to access)
   const outputDir = opts.outputDir ?? join(homedir(), 'plur-packs', name)
-
-  // Filter engrams thematically
-  let engrams = await plur.list({ domain: opts.domain, scope: opts.scope, include_replaced: true })
-  if (opts.tags) {
-    engrams = engrams.filter(e => e.tags && opts.tags!.some(t => e.tags.includes(t)))
-  }
-  if (opts.type) {
-    engrams = engrams.filter(e => e.type === opts.type)
-  }
+  const engrams = await selectExportEngrams(plur, opts)
   if (engrams.length === 0) {
     exit(1, `No engrams match the given filters. Try broader criteria or check 'plur list'.`)
   }
 
+  const version = opts.version ?? '1.0.0'
   const result = plur.exportPack(engrams, outputDir, {
-    name,
-    version: '1.0.0',
-    description: opts.description,
-    creator: opts.creator,
-    license: opts.license,
-    provenance: opts.provenance,
-    scope: opts.scope,
+    name, version, description: opts.description, creator: opts.creator,
+    license: opts.license, domain: opts.domain, tags: opts.tags, provenance: opts.provenance, scope: opts.scope,
   })
 
   if (shouldOutputJson(flags)) {
     outputJson({
-      path: result.path,
-      engram_count: result.engram_count,
-      integrity: result.integrity,
-      match_terms: result.match_terms,
+      path: result.path, engram_count: result.engram_count, integrity: result.integrity, match_terms: result.match_terms,
       ...(result.provenance_files ? { provenance_files: result.provenance_files } : {}),
       privacy: result.privacy,
       ...(result.not_served ? { not_served: result.not_served } : {}),
-      name,
+      name, version,
     })
   } else {
     printExportText(name, result, flags)

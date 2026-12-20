@@ -7,8 +7,8 @@ import { folderMapAdvice } from './folder-map-advice.js'
 import { fileURLToPath } from 'url'
 import { randomBytes } from 'crypto'
 import { execFileSync } from 'child_process'
-import { readFileSync, realpathSync } from 'fs'
-import { dirname, resolve } from 'path'
+import { readFileSync, realpathSync, statSync } from 'fs'
+import { dirname, isAbsolute, resolve, sep } from 'path'
 import { folderOnCommand } from './tools/session-state.js'
 import { REGISTERED_ADMIN_UNGATED_TOOLS, REGISTERED_FOLDER_GATED_TOOLS } from './tools/admin.js'
 
@@ -318,6 +318,55 @@ export function ancestorHosts(now: number = Date.now()): FolderAskHost[] {
 /** Default write scope when every workspace root (else cwd) resolves `on` to the same scope; otherwise null. */
 export function workspaceWriteScope(plur: Plur, ws: Workspace): WorkspaceScopeDecision {
   return workspaceScopeDecision(ws.roots.length > 0 ? ws.roots : [ws.cwd], dir => plur.resolveFolderPolicy(dir))
+}
+
+function realDir(p: string): string {
+  try { return realpathSync.native(p) } catch { return resolve(p) }
+}
+
+function isWithinRoot(target: string, root: string): boolean {
+  if (target === root) return true
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`
+  return target.startsWith(prefix)
+}
+
+export type SubfolderScopeResult =
+  | { ok: true; scope: string | null; key: string; dir: string }
+  | { ok: false; error: string }
+
+function resolveCandidateDir(roots: string[], trimmed: string): { ok: true; realTarget: string } | { ok: false; error: string } {
+  if (!isAbsolute(trimmed) && roots.length > 1) {
+    return { ok: false, error: 'Relative folder hint is ambiguous when multiple workspace roots are open; pass an absolute path.' }
+  }
+  const candidate = isAbsolute(trimmed) ? trimmed : resolve(roots[0]!, trimmed)
+  try {
+    const realTarget = realpathSync.native(candidate)
+    if (!statSync(realTarget).isDirectory()) return { ok: false, error: `folder "${trimmed}" is not a directory.` }
+    return { ok: true, realTarget }
+  } catch {
+    return { ok: false, error: `folder "${trimmed}" does not exist or cannot be accessed.` }
+  }
+}
+
+/**
+ * Resolve an explicit `folder` hint inside an admitted workspace (#1980).
+ * Refuses any path outside the workspace roots (including symlinks and `..`)
+ * and applies the exact same folder-map and git-origin trust rules as a root.
+ */
+export function resolveWorkspaceSubfolder(plur: Plur, ws: Workspace, folder: string): SubfolderScopeResult {
+  const trimmed = folder.trim()
+  if (!trimmed || trimmed.includes('\0')) return { ok: false, error: 'folder must be a valid path inside the workspace.' }
+  const roots = ws.roots.length > 0 ? ws.roots : [ws.cwd]
+  const resolved = resolveCandidateDir(roots, trimmed)
+  if (!resolved.ok) return resolved
+  if (!roots.map(realDir).some(r => isWithinRoot(resolved.realTarget, r))) {
+    return { ok: false, error: `folder "${trimmed}" is outside the open workspace roots.` }
+  }
+  const off = folderOffAnswer(plur, [resolved.realTarget])
+  if (off !== null) return { ok: false, error: off.message }
+  const subWs: Workspace = { cwd: resolved.realTarget, roots: [resolved.realTarget] }
+  const decision = workspaceWriteScope(plur, subWs)
+  return { ok: true, scope: decision.kind === 'agreed' ? decision.scope : null, key: workspaceKey(subWs), dir: resolved.realTarget }
 }
 
 /** The workspace's identity for a session default: its roots, or its start folder. */

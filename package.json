@@ -10,6 +10,7 @@
     "bench:micro": "tsx benchmark/micro.ts",
     "check:cycles": "node scripts/check-cycles.mjs --max 0",
     "check:complexity": "node scripts/check-complexity.mjs",
+    "check:skills": "node scripts/check-skills.mjs",
     "typecheck:tests": "tsc -p tsconfig.tests.json --noEmit",
     "smoke:release": "bash scripts/smoke-release.sh",
     "evals": "python3 .evals/run.py --config evals/evals.yaml",
