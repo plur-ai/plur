@@ -103,6 +103,9 @@ importers:
       '@plur-ai/ext-consolidate':
         specifier: workspace:*
         version: link:../ext-consolidate
+      '@plur-ai/ext-graph':
+        specifier: workspace:*
+        version: link:../ext-graph
       '@plur-ai/ext-importers':
         specifier: workspace:*
         version: link:../ext-importers
@@ -232,6 +235,15 @@ importers:
       js-yaml:
         specifier: '>=4.3.2 <5'
         version: 4.3.2
+
+  packages/ext-graph:
+    devDependencies:
+      '@plur-ai/core':
+        specifier: workspace:*
+        version: link:../core
+      '@types/node':
+        specifier: ^25.5.0
+        version: 25.5.0
 
   packages/ext-importers:
     optionalDependencies:

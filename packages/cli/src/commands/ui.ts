@@ -3,27 +3,14 @@
  *
  * @module
  */
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { outputInfo, outputText } from '../output.js'
-import { urlOpener } from '@plur-ai/core'
+import { openBrowser } from '../lib/open-browser.js'
 import { createUiServer, parseUiArgs, planViewer } from './ui-server.js'
 export { FLAG_SPEC, FLAGS, FLAGS_WITH_VALUES } from './ui-server.js'
 import { isLoopbackName } from '@plur-ai/ui/server'
 import type { EngramRow } from '@plur-ai/ui'
-
-/** Open a URL in the platform's default browser. Best-effort. */
-function openBrowser(url: string): void {
-  const [command, args] = urlOpener(url)
-  try {
-    // Detached and fully ignored: a browser that writes to our stdout would
-    // corrupt --json output, and one that outlives us must not hold the pipe.
-    spawn(command, args, { stdio: 'ignore', detached: true }).unref()
-  } catch {
-    // A headless box has no browser. The URL is printed either way.
-  }
-}
 
 /**
  * Serve the memory viewer until interrupted.

@@ -39,6 +39,15 @@ export default defineConfig({
       'packages/ext-meta',
       'packages/ext-consolidate',
       'packages/ext-tensions',
+      'packages/ext-graph',
+      {
+        test: {
+          name: 'examples',
+          root: 'examples',
+          include: ['*/*.test.ts'],
+          testTimeout: 30000,
+        },
+      },
       {
         test: {
           // Release tooling: the plugin core-range check, the plugin manifests

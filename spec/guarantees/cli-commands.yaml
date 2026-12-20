@@ -726,10 +726,6 @@ anchors:
     kind: guarantee
     rule: If the socket did not bind to loopback, the folder-reveal route is refused.
     none: no test binds a loopback name that resolves off this machine
-  packages/cli/src/commands/ui.ts#openBrowser:
-    kind: guarantee
-    rule: A launched browser never writes into our output or holds our pipe open.
-    none: no test checks the browser process's stdio
   packages/cli/src/commands/ui.ts#plur:
     kind: guarantee
     rule: Browsing memory with plur ui never writes to the store.
