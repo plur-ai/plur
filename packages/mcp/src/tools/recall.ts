@@ -161,6 +161,7 @@ async function recallHandlerInner(args: RecallArgs, plur: Plur): Promise<Record<
     remote_timeout_ms: 2000,
     deadline_at,
     session_id: _resolveInjectionSession(args),
+    trigger: 'tool' as const, // #1973: the agent called a tool
     ...hintsOf(args),
     session: readTarget.session,
     ...(readTarget.defaultScope !== undefined ? { defaultScope: readTarget.defaultScope } : {}),
@@ -203,6 +204,7 @@ async function injectHandler(args: InjectArgs, plur: Plur): Promise<Record<strin
     budget: args.budget ?? plur.injectionBudget(),
     scope: args.scope,
     source: 'inject' as const,
+    trigger: 'tool' as const, // #1973
     session_id,
     ...hintsOf(args),
   }

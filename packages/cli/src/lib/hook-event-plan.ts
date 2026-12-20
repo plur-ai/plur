@@ -117,6 +117,7 @@ export function eventInjectOptions(o: {
   return {
     budget: o.configBudget ?? DEFAULT_INJECTION_BUDGET,
     source: 'hook' as const,
+    trigger: 'hook:event' as const, // #1973
     include_pinned: o.includePinned ?? true,
     ...(o.remoteOnly
       ? { remote_timeout_ms: REMOTE_TIMEOUT_MS, ...(o.remoteProject ? { remote_project: o.remoteProject } : {}) }
@@ -125,6 +126,14 @@ export function eventInjectOptions(o: {
     ...(o.sessionId ? { session_id: o.sessionId } : {}),
     ...(o.queryContext && o.queryContext.length > 0 ? { query_context: o.queryContext } : {}),
   }
+}
+
+/**
+ * What a team server is told triggered the session's injection (#1973): the
+ * SessionStart hook (compact or resume) or the first UserPromptSubmit.
+ */
+export function sessionInjectTrigger(hookEventName: string): 'hook:session-start' | 'hook:prompt' {
+  return hookEventName === 'SessionStart' ? 'hook:session-start' : 'hook:prompt'
 }
 
 export interface HookInjectCallbacks extends InjectFallbackHooks {

@@ -20,6 +20,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import { detectSecrets, sensitivityCategory } from '../secrets.js'
 import type { Engram } from '../schemas/engram.js'
+import type { RequestTrigger } from '../request-trigger.js'
 import { personalStoreEntry } from '../scope-target.js'
 import { isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter } from '../scope-util.js'
 import { normalizeEndpointUrl } from '../store/remote-store.js'
@@ -34,7 +35,7 @@ export interface RemoteResultsMethods {
   _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
 
   /** @internal Start remote recall leg (returns null when opted out or no host implicated; never rejects). */
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number; trigger?: RequestTrigger }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
 
   /** @internal */
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
@@ -205,7 +206,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return hosts
   },
 
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number; trigger?: RequestTrigger }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
     if (options?.remote === false) return null
     // An origin-derived local/unknown default is a privacy boundary even for
     // always-dial stores. Explicit call/session scopes remain deliberate choices.
@@ -235,6 +236,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       })
     }
     return Object.assign(remoteRecall(hosts, query, {
+      ...(options?.trigger !== undefined ? { trigger: options.trigger } : {}),
       timeoutMs: resolveRemoteRecallTimeoutMs(options?.remote_timeout_ms),
       limit: options?.limit,
       statePath: this.remoteHealthStatePath(),

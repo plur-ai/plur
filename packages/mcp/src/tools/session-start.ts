@@ -145,6 +145,7 @@ async function runSessionInjection(
       budget: plur.injectionBudget(),
       session_id,
       source: 'session_start',
+      trigger: 'tool', // #1973 / #2049: plur_session_start is an MCP tool call
       remote_timeout_ms: WARM_REMOTE_RECALL_TIMEOUT_MS,
       deadline_at,
     })
@@ -166,6 +167,7 @@ async function runSessionInjection(
       budget: plur.injectionBudget(),
       session_id,
       source: 'session_start',
+      trigger: 'tool', // #1973 / #2049
     })
     _recordInjectionTelemetry(session_id, result.injected_packs, state)
     return {

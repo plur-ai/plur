@@ -1381,6 +1381,15 @@ anchors:
       - packages/core/test/remote-recall.test.ts::403 requires 2 CONSECUTIVE before reading as revocation (forbidden)
     lean:
       - PlurSpec/RemoteHealth.lean:refusal_never_counts
+  packages/core/src/request-trigger.ts#requestTriggerHeaders:
+    kind: guarantee
+    rule: A trigger outside the fixed list is never sent to a team server; with no trigger, no X-Plur-Source header is sent.
+    tests:
+      - packages/core/test/request-trigger.test.ts::a value outside the list is not sent
+      - >-
+        packages/core/test/request-trigger.test.ts::a value outside the list (plain JavaScript caller) sends no source
+        header
+      - packages/core/test/request-trigger.test.ts::a recall with no trigger never reports a hook
   packages/core/src/remote-recall.ts#hookRemoteHeaderLine:
     kind: guarantee
     rule: Cooldown and unsupported states never print a line into a prompt header.

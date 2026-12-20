@@ -194,7 +194,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
 
   const plur = createPlur(flags)
   const report = await auditEntries(
-    { recall: (query, lim) => plur.recallHybrid(query, { limit: lim }) },
+    { recall: (query, lim) => plur.recallHybrid(query, { limit: lim, trigger: 'cli' }) },
     source,
     loaded.entries,
     { limit, harnesses: loaded.harnesses },

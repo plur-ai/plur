@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
-import { createRequire } from 'module'
 import { sep } from 'path'
 import { isPlainObject } from '../canonical-json.js'
+import { CORE_VERSION } from '../core-version.js'
 import { tokenFromEnv } from '../config.js'
 import type { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -15,18 +15,6 @@ import type {
     LearnContext
 } from '../types.js'
 export { isPlainObject } from '../canonical-json.js'
-
-/** The version in core's own package.json (beside `src` and `dist`), or undefined when core was bundled into something else. */
-const CORE_VERSION: string | undefined = (() => {
-  const req = createRequire(import.meta.url)
-  for (const rel of ['../package.json', '../../package.json']) {
-    try {
-      const pkg = req(rel) as { name?: string; version?: string }
-      if (pkg.name === '@plur-ai/core') return pkg.version
-    } catch { /* try next relative path */ }
-  }
-  return undefined
-})()
 
 
 /**

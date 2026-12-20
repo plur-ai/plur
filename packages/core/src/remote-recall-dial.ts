@@ -183,6 +183,7 @@ export interface DialHostContext {
   now: () => number
   fetchImpl: typeof fetch
   timerOpts: { maxCreditMs?: number }
+  triggerHeaders: Record<string, string>
 }
 
 function clamp01(n: number): number {
@@ -469,6 +470,9 @@ export async function dialRemoteHost(host: RemoteRecallHost, ctx: DialHostContex
         Authorization: `Bearer ${host.token}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        // What triggered the read and which client sent it (#1973): no
+        // query, folder or user detail.
+        ...ctx.triggerHeaders,
       },
       body: JSON.stringify({
         query: ctx.truncatedQuery,

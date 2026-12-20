@@ -81,6 +81,7 @@ async function buildRecallMessage(opts: {
   const injectOpts = {
     budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
     include_pinned: true,
+    trigger: 'hook:prompt' as const, // #1973: runs before each model turn
     ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
     ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
   }

@@ -156,6 +156,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
         defaultScope: options?.defaultScope,
         remote: options?.remote,
         remote_timeout_ms: options?.remote_timeout_ms,
+        trigger: options?.trigger,
       }, deadlineAt)
       const { result: remoteResult, report } = await this._awaitRemote(remotePromise, deadlineAt)
       const remote = this._remoteInjectCandidates(remoteResult, local)
@@ -201,6 +202,7 @@ export const injectionMethods: InjectionMethods & ThisType<Plur> = {
       remote: options?.remote,
       remote_timeout_ms: options?.remote_timeout_ms,
       remote_project: options?.remote_project,
+      trigger: options?.trigger,
     }, deadlineAt)
 
     const storePath = this._injectionStore() !== null

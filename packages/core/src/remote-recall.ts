@@ -30,6 +30,7 @@ import {
 import { enterpriseRecoveryHint } from './save-destination.js'
 import type { Engram } from './schemas/engram.js'
 import { isSharedScope } from './scope-util.js'
+import { requestTriggerHeaders, type RequestTrigger } from './request-trigger.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 
 export {
@@ -204,6 +205,12 @@ export interface RemoteRecallOptions {
   env?: NodeJS.ProcessEnv
   maxStarvationCreditMs?: number
   deadlineAt?: number
+  /**
+   * What triggered this read (#1973), sent as the `X-Plur-Source` header.
+   * Omitted: no trigger header. The client header is sent either way. A
+   * server that does not know the headers ignores them.
+   */
+  trigger?: RequestTrigger
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +262,7 @@ export async function remoteRecall(
   const health = readRemoteHealth(statePath)
   const today = new Date().toISOString().slice(0, 10)
   const truncatedQuery = query.length > MAX_REMOTE_QUERY_CHARS ? query.slice(0, MAX_REMOTE_QUERY_CHARS) : query
+  const triggerHeaders = requestTriggerHeaders(opts.trigger)
 
   const snapshots = new Map<string, HostHealth>()
   const dialedKeys = new Set<string>()
@@ -273,7 +281,7 @@ export async function remoteRecall(
     health, snapshots, dialedKeys, trialKeys, force, inflight,
     isDeadlineHit: () => deadlineHit,
     statePath, timeoutMs, connectMs, limit: opts.limit,
-    truncatedQuery, today, now, fetchImpl, timerOpts,
+    truncatedQuery, today, now, fetchImpl, timerOpts, triggerHeaders,
   }
 
   const startedAt = now()

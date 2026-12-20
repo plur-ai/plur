@@ -50,6 +50,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       const injectOpts = {
         budget: plur.injectionBudget?.() ?? DEFAULT_INJECTION_BUDGET,
         include_pinned: false,
+        trigger: 'hook:session-start' as const, // #1973
         ...(projectConfig.scope ? { scope: projectConfig.scope } : {}),
         ...(projectRemote.remoteProject ? { remote_project: projectRemote.remoteProject } : {}),
       }

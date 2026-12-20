@@ -32,7 +32,7 @@ import { REMOTE_TIMEOUT_MS, surfaceRemoteOutcomes } from '../lib/hook-remote-log
 import {
   EVENT_HYBRID_DEADLINE_DEFAULT_MS, EVENT_CEILING_DEFAULT_MS, EVENT_WATCHDOG_LOCK_WAIT_MS,
   EVENT_MODEL_CHECK_MS, EVENT_HYBRID_DEADLINE_MS, EVENT_CEILING_MS, eventWatchdogBudgetMs,
-  planEventRetrieval, eventInjectOptions, injectForHook, ABANDONED_HYBRID_WAIT_MS,
+  planEventRetrieval, eventInjectOptions, sessionInjectTrigger, injectForHook, ABANDONED_HYBRID_WAIT_MS,
   settleWithin, extractEventTask, eventSearchQuery, hookAgent, hookQueryContext, type EventRetrievalPlan,
 } from '../lib/hook-event-plan.js'
 
@@ -42,7 +42,7 @@ export {
   WARM_CEILING_MS, warmMarkerHeld, claimWarmMarker,
   EVENT_HYBRID_DEADLINE_DEFAULT_MS, EVENT_CEILING_DEFAULT_MS, EVENT_WATCHDOG_LOCK_WAIT_MS,
   EVENT_MODEL_CHECK_MS, eventWatchdogBudgetMs, type EventRetrievalPlan, planEventRetrieval,
-  eventInjectOptions, injectForHook, ABANDONED_HYBRID_WAIT_MS, settleWithin,
+  eventInjectOptions, sessionInjectTrigger, injectForHook, ABANDONED_HYBRID_WAIT_MS, settleWithin,
 }
 
 /**
@@ -449,6 +449,7 @@ async function injectSession(
   const injectOpts = {
     ...hookAgent(input),
     source: 'hook' as const,
+    trigger: sessionInjectTrigger(hookEventName),
     session_event: 'start' as const,
     remote_timeout_ms: REMOTE_TIMEOUT_MS,
     include_pinned: true,
