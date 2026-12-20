@@ -30,9 +30,9 @@ function numArg(flag, fallback) {
 const MAX_FILE_LOC = numArg('--max-file-loc', 1000)
 const MAX_FN_LINES = numArg('--max-fn-lines', 50)
 const MAX_MCCABE = numArg('--max-mccabe', 10)
-const MAX_LARGE_FILES = numArg('--max-large-files', 2)
-const MAX_PEAK_MCCABE = numArg('--max-peak-mccabe', 109)
-const MAX_VIOLATIONS = numArg('--max-violations', 758)
+const MAX_LARGE_FILES = numArg('--max-large-files', 0)
+const MAX_PEAK_MCCABE = numArg('--max-peak-mccabe', 73)
+const MAX_VIOLATIONS = numArg('--max-violations', 754)
 const JSON_OUT = args.includes('--json')
 
 function walkTs(dir, out = []) {
