@@ -17,6 +17,7 @@ import { join } from 'path'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { runImport } from '../../ext-importers/src/index.js'
+import { consolidateApply, consolidatePlan } from '../../ext-consolidate/src/index.js'
 import type { Engram } from '../src/schemas/engram.js'
 import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/embeddings.js'
 import { PIN_AUDIT_PROPOSAL_KIND, PIN_AUDIT_PROPOSAL_VERSION, type PinAuditProposal } from '../src/pin-audit.js'
@@ -211,7 +212,7 @@ const ENTRY_POINTS: EntryPoint[] = [
       _setCachedEmbedder({
         name: 'stub-gate', dim: DIM, modelId: 'stub', embed, embedBatch: async (ts: string[]) => Promise.all(ts.map(embed)),
       } as Parameters<typeof _setCachedEmbedder>[0])
-      const plan = await b.plur.consolidatePlan({
+      const plan = await consolidatePlan(b.plur, {
         llm: async () => 'CLUSTER_1:\nDECISION: MERGE\nSTATEMENT: Restart the queue worker after each deploy (merged)\nREASON: same rule',
       })
       expect(plan.clusters.length, 'precondition: the two near-identical rows form one cluster').toBe(1)
@@ -219,7 +220,7 @@ const ENTRY_POINTS: EntryPoint[] = [
     },
     save: async (b, text, plan: any) => {
       const edited = { ...plan, clusters: [{ ...plan.clusters[0], decision: 'merge', merged_statement: text }] }
-      const r = await b.plur.consolidateApply(edited, { limit: 1 })
+      const r = await consolidateApply(b.plur, edited, { limit: 1 })
       if (r.applied.length === 0) throw new Error(`skipped: ${JSON.stringify(r.skipped)}`)
     },
   },

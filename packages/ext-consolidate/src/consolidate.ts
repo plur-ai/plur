@@ -28,17 +28,12 @@
  *     Undo is the change journal's.
  */
 import { createHash } from 'crypto'
-import type { Engram } from './schemas/engram.js'
-import { classifyPolarity } from './polarity.js'
-import { DEDUP_DECISION_GUIDE } from './dedup.js'
-import { computeContentHash } from './content-hash.js'
-import { collapseLineTerminators } from './sanitize.js'
-import type { LlmFunction } from './types.js'
-import { buildPinRequest, asPinRequested, pinRequestOf } from './pin-policy.js'
-import { cosineSimilarity } from './embeddings.js'
-import { readersKey } from './readers.js'
-import { effectiveVisibility, isStoredPrivate } from './visibility.js'
-import { PlurError, type PlurErrorCode } from './errors.js'
+import {
+  classifyPolarity, DEDUP_DECISION_GUIDE, computeContentHash, collapseLineTerminators,
+  buildPinRequest, asPinRequested, pinRequestOf, cosineSimilarity, readersKey,
+  effectiveVisibility, isStoredPrivate, PlurError,
+  type Engram, type LlmFunction, type PlurErrorCode,
+} from '@plur-ai/core'
 
 /** Near-paraphrases written by `learn` are queued here for the next plan. */
 export const CONSOLIDATE_QUEUE_FILE = 'consolidate-queue.jsonl'

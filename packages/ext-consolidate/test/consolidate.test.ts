@@ -25,9 +25,9 @@ import {
   mergeEngrams,
   type ConsolidationItem,
 } from '../src/consolidate.js'
-import { pinRequestOf, buildPinRequest, asPinRequested } from '../src/pin-policy.js'
-import type { Engram } from '../src/schemas/engram.js'
-import { fromGram, axis, near, dot, randomUnitVectors } from './fixtures/consolidate-vectors.js'
+import { pinRequestOf, buildPinRequest, asPinRequested } from '@plur-ai/core'
+import type { Engram } from '@plur-ai/core'
+import { fromGram, axis, near, dot, randomUnitVectors } from '../../core/test/fixtures/consolidate-vectors.js'
 
 function items(vs: Float32Array[], block = 'global', prefix = 'E'): ConsolidationItem[] {
   return vs.map((v, i) => ({ id: `${prefix}${i}`, block, v }))

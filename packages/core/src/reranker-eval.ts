@@ -10,7 +10,7 @@ import { isRerankerOff } from './rerankers/index.js'
 import type { RerankerAdapter } from './rerankers/types.js'
 import { atomicWrite } from './atomic-write.js'
 import { logger } from './logger.js'
-import { hashSeed, mulberry32 } from './consolidate.js'
+import { hashSeed, mulberry32 } from './prng.js'
 
 // ─── Tunables ────────────────────────────────────────────────────────
 

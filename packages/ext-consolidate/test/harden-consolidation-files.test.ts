@@ -12,13 +12,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, statSync, mkdirSync, readdirSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { Plur } from '../src/index.js'
-import { logger } from '../src/logger.js'
+import { Plur } from '../../core/src/index.js'
+import { logger, computeContentHash } from '@plur-ai/core'
+import { applyConsolidationCluster } from '../src/runner.js'
 import {
   CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_STATE_FILE, CONSOLIDATE_QUEUE_MAX_BYTES, blockKeyFor,
   type ConsolidationPlan, type PlanCluster,
-} from '../src/consolidate.js'
-import { computeContentHash } from '../src/content-hash.js'
+  consolidateApply, finishNightlyPlan, readConsolidateQueue,
+} from '../src/index.js'
 
 const line = (id: string, nb: string) => JSON.stringify({ at: '2026-11-01T00:00:00.000Z', id, neighbour_id: nb, score: 0.95, scope: 'global' })
 
@@ -58,7 +59,7 @@ describe('consolidation side files', () => {
   it('reading the queue is bounded to its tail', () => {
     const old = Array.from({ length: 40_000 }, (_, i) => line(`ENG-OLD-${i}`, 'ENG-OLD-X')).join('\n') + '\n'
     writeFileSync(queue(), old + line('ENG-RECENT-1', 'ENG-RECENT-2') + '\n')
-    const ids: string[] = (plur as any)._readConsolidateQueue()
+    const ids: string[] = readConsolidateQueue(dir)
     expect(ids).toContain('ENG-RECENT-1')
     expect(ids).not.toContain('ENG-OLD-0')
   })
@@ -72,7 +73,7 @@ describe('consolidation side files', () => {
   } as unknown as ConsolidationPlan)
 
   it('the nightly state is written atomically', () => {
-    ;(plur as any)._finishNightlyPlan(nightlyPlan())
+    ;finishNightlyPlan(plur.consolidateHost(), nightlyPlan())
     expect(JSON.parse(readFileSync(join(dir, CONSOLIDATE_STATE_FILE), 'utf8')).last_plan_id).toBe('P-H9')
     expect(readdirSync(dir).filter(f => f.includes('.tmp'))).toEqual([])
   })
@@ -80,7 +81,7 @@ describe('consolidation side files', () => {
   it('a failed nightly state write is logged, not swallowed', () => {
     mkdirSync(join(dir, CONSOLIDATE_STATE_FILE)) // cannot be replaced by a file
     const warn = vi.spyOn(logger, 'warning')
-    ;(plur as any)._finishNightlyPlan(nightlyPlan())
+    ;finishNightlyPlan(plur.consolidateHost(), nightlyPlan())
     expect(warn.mock.calls.map(c => String(c[0])).join('\n')).toMatch(/nightly state/i)
   })
 
@@ -98,8 +99,8 @@ describe('consolidation side files', () => {
       return real(ev)
     })
     const warn = vi.spyOn(logger, 'warning')
-    const res = await (plur as any)._applyConsolidationCluster({ plan_id: 'P-H9' }, cluster, 'Use pnpm in this repository', new Date())
-    expect(res.merged_id).toBeDefined()
+    const res = await applyConsolidationCluster(plur, { plan_id: 'P-H9' } as ConsolidationPlan, cluster, 'Use pnpm in this repository', new Date())
+    expect('merged_id' in res && res.merged_id).toBeTruthy()
     expect(warn.mock.calls.map(c => String(c[0])).join('\n')).toMatch(/consolidated_into/)
   })
 })

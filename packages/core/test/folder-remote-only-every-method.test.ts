@@ -178,9 +178,8 @@ describe('every public Plur method in a remote-only folder', () => {
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
       // Retrieval and injection overhaul (W1/W5): reads config only.
       injectionSettings: [],
-      // Store consolidation (overhaul W6): planning and health read the personal store; apply writes it.
-      consolidatePlan: [{}], consolidateApply: [{ kind: 'plur.consolidate.plan', version: 1, plan_id: 'CPL-none', clusters: [] }],
-      storeHealth: [], reinforcementOf: [{}],
+      // Store consolidation (overhaul W6): host bridge and health read/write the personal store.
+      consolidateHost: [], storeHealth: [], reinforcementOf: [{}],
       // Rescope plans (W7) and enrichment (W10) read and rewrite personal rows.
       planRescope: [], applyRescopePlan: [{ version: 1, kind: 'plur.rescope-plan', created_at: '2026-11-10', considered: 0, items: [], unmapped: { count: 0, ids: [] } }],
       planEnrichment: [{ llm: async () => '[]', model: 'm' }],
@@ -231,7 +230,7 @@ describe('every public Plur method in a remote-only folder', () => {
       // The change journal holds personal rows in full (overhaul W0).
       'undoChange', 'listChanges', 'getChange', 'redactChangeJournal',
       // Consolidation reads and rewrites personal rows in full (overhaul W6).
-      'consolidatePlan', 'consolidateApply', 'storeHealth',
+      'consolidateHost', 'storeHealth',
       // Rescope plans and enrichment read personal rows (W7, W10); enrichment sends them to a model.
       'planRescope', 'applyRescopePlan', 'planEnrichment', 'applyEnrichmentPlan',
       // Pin requests, the pin audit and its apply act on the personal store (overhaul D2, W3).

@@ -1,0 +1,61 @@
+{
+  "name": "@plur-ai/ext-consolidate",
+  "version": "0.26.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "plur": {
+    "extension": {
+      "name": "plur-consolidate",
+      "permissions": [
+        "memory-text",
+        "write-memories",
+        "model-calls",
+        "operations"
+      ],
+      "hooks": []
+    }
+  },
+  "peerDependencies": {
+    "@plur-ai/core": ">=0.25.0"
+  },
+  "devDependencies": {
+    "@plur-ai/core": "workspace:*",
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^25.5.0",
+    "js-yaml": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "description": "First-party PLUR extension: store consolidation planner, cluster merge applier, and nightly hygiene",
+  "keywords": [
+    "plur",
+    "plur-extension",
+    "consolidation",
+    "memory",
+    "ai"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ext-consolidate"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
