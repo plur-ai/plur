@@ -64,6 +64,25 @@ function loadGuardedPackRows(packsDir: string, dirName: string, allowInjection: 
   }
 }
 
+/**
+ * Dedicated store file for projected pack engrams (`~/.plur/packs/projected-engrams.yaml`).
+ * Keeps BOTH the received pack artifact (`~/.plur/packs/<dir>/engrams.yaml`) AND the
+ * user's personal memory file (`~/.plur/engrams.yaml`, promise PCK-3) untouched across
+ * install, feedback, update, and uninstall while giving projected rows full runtime
+ * lifecycle (embeddings, feedback, forget, rescope, tombstones).
+ */
+export function packProjectionsPath(plur: Pick<Plur, 'paths'>): string {
+  return path.join(plur.paths.packs, 'projected-engrams.yaml')
+}
+
+/** Load projected pack engrams if present (returns `[]` in remote-only mode or when absent). */
+export async function loadProjectedPackRows(plur: Plur): Promise<Engram[]> {
+  if (plur._remoteOnly) return []
+  const projPath = packProjectionsPath(plur)
+  if (!fs.existsSync(projPath)) return []
+  return await plur._loadCached(projPath)
+}
+
 export async function projectInstalledPack(
   plur: Plur,
   result: InstallResult,
@@ -79,16 +98,17 @@ export async function projectInstalledPack(
     ? `pack_updated:${packName}:${result.previous_version}->${result.version}`
     : `pack_updated:${packName}`
   const nowIso = plur._now().toISOString()
+  const projPath = packProjectionsPath(plur)
 
-  const diff = await plur._withStoreLock(plur.paths.engrams, async () => {
-    const existing = await plur._primaryStore.load()
+  const diff = await plur._withStoreLock(projPath, async () => {
+    const existing = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
     const projected = projectPackEngramsIntoRows(existing, packName, incoming, {
       targetScope: result.target_scope,
       nowIso,
       retireReason,
     })
     if (projected.rows.length > 0 || existing.length > 0) {
-      await plur._writeEngrams(plur.paths.engrams, projected.rows, { allowShrink: false })
+      await plur._writeEngrams(projPath, projected.rows, { allowShrink: false })
     }
     return projected.diff
   })
@@ -99,21 +119,20 @@ export async function projectInstalledPack(
 
 export function retireUninstalledPackSync(plur: Plur, manifestName: string | undefined): number {
   if (!manifestName || plur._remoteOnly) return 0
-  if (plur._primaryStore.kind !== 'yaml') return 0
-  const filePath = plur._primaryStore.location ?? plur.paths.engrams
-  if (!fs.existsSync(filePath)) return 0
+  const projPath = packProjectionsPath(plur)
+  if (!fs.existsSync(projPath)) return 0
 
   const nowIso = plur._now().toISOString()
-  const retiredCount = withLock(filePath, () => {
-    const rows = loadEngrams(filePath)
+  const retiredCount = withLock(projPath, () => {
+    const rows = loadEngrams(projPath)
     const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, manifestName, nowIso)
     if (retiredIds.length === 0) return 0
-    saveEngrams(filePath, nextRows, { allowShrink: true })
+    saveEngrams(projPath, nextRows, { allowShrink: true })
     return retiredIds.length
   })
 
   if (retiredCount > 0) {
-    plur._primaryStore.invalidate?.()
+    plur._storeAt(projPath).invalidate?.()
     void plur._syncIndex().catch(err => {
       logger.warning(`[plur] uninstallPack index sync failed: ${(err as Error).message}`)
     })
@@ -210,8 +229,9 @@ export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectio
   try { registry = loadRegistry(plur.paths.packs) } catch { /* ignore */ }
   const nowIso = plur._now().toISOString()
 
-  const report = await plur._withStoreLock(plur.paths.engrams, async () => {
-    let rows = await plur._primaryStore.load()
+  const projPath = packProjectionsPath(plur)
+  const report = await plur._withStoreLock(projPath, async () => {
+    let rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
     const membership = projectedPackMembership(rows)
     const migratedPacks: string[] = []
     const skippedPacks: string[] = []
@@ -232,7 +252,7 @@ export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectio
     }
 
     if (migratedPacks.length > 0 && rows.length > 0) {
-      await plur._writeEngrams(plur.paths.engrams, rows, { allowShrink: false })
+      await plur._writeEngrams(projPath, rows, { allowShrink: false })
     }
     return { migrated_packs: migratedPacks, projected_engrams: projectedCount, skipped_packs: skippedPacks }
   })
@@ -273,22 +293,23 @@ export async function feedbackPackWithoutMutatingArtifact(
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
   const resolved = findPackMatchById(packs, id)
 
-  const handled = await plur._withStoreLock(plur.paths.engrams, async () => {
-    const rows = await plur._primaryStore.load()
+  const projPath = packProjectionsPath(plur)
+  const handled = await plur._withStoreLock(projPath, async () => {
+    const rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
     const targetId = resolved?.engram.id ?? id
     const existingIdx = rows.findIndex(e =>
       e.id === targetId || (typeof e.pack === 'string' && e.pack.length > 0 && packEngramId(id, e.pack) === e.id),
     )
     if (existingIdx >= 0) {
       applyFeedbackSignal(rows[existingIdx], signal, day, applyOpts)
-      await plur._writeEngrams(plur.paths.engrams, rows)
+      await plur._writeEngrams(projPath, rows)
       return true
     }
     if (!resolved) return false
     const { row } = buildProjectedEngram(resolved.engram, resolved.packName, undefined)
     applyFeedbackSignal(row, signal, day, applyOpts)
     rows.push(row)
-    await plur._writeEngrams(plur.paths.engrams, rows)
+    await plur._writeEngrams(projPath, rows)
     return true
   })
 

@@ -195,7 +195,7 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     // Departed ID is retired with a tombstone (not vanished)
     const retired = await plur.getById(removedId)
     expect(retired?.status).toBe('retired')
-    const persistedRetired = loadEngrams(join(root, 'engrams.yaml')).find(e => e.id === removedId)
+    const persistedRetired = loadEngrams(join(root, 'packs', 'projected-engrams.yaml')).find(e => e.id === removedId)
     expect(persistedRetired?.status).toBe('retired')
     expect((persistedRetired?.structured_data?.pack_tombstone as { reason?: string })?.reason).toContain('pack_updated:Evolving Pack:1.0.0->1.1.0')
 
@@ -216,7 +216,7 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     expect(uninstalled.retired_engrams).toBe(1)
     const afterUninstall = await plur.getById(survivingId)
     expect(afterUninstall?.status).toBe('retired')
-    const persistedUninstall = loadEngrams(join(root, 'engrams.yaml')).find(e => e.id === survivingId)
+    const persistedUninstall = loadEngrams(join(root, 'packs', 'projected-engrams.yaml')).find(e => e.id === survivingId)
     expect((persistedUninstall?.structured_data?.pack_tombstone as { reason?: string })?.reason).toBe('pack_uninstalled:Evolving Pack')
 
     plur.close()

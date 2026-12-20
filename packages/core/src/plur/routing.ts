@@ -1,3 +1,4 @@
+import * as fs from 'fs'
 import { legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from '../engrams.js'
 import type { Plur } from '../index.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -7,6 +8,7 @@ import { isScopeWithin } from '../scope-util.js'
 import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
 import { escapeRegExp } from '../redact-token.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
+import { packProjectionsPath } from './pack-projection.js'
 
 export interface RoutingMethods {
   /** @internal */ _tokenEnvFor(url: string, scope?: string): string | undefined
@@ -112,11 +114,18 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
   },
 
   async _findEngramStore(id: string, storeScope?: string): Promise<{ path: string; readonly: boolean; originalId: string } | null> {
-    // Primary first (uses the mtime cache).
+    // Primary first (uses the mtime cache), then projected pack store.
     if (storeScope === undefined) {
       const primaryEngrams = await this._loadCached(this.paths.engrams)
       if (primaryEngrams.find(e => e.id === id)) {
         return { path: this.paths.engrams, readonly: false, originalId: id }
+      }
+      const projPath = packProjectionsPath(this)
+      if (!this._remoteOnly && fs.existsSync(projPath)) {
+        const projected = await this._loadCached(projPath)
+        if (projected.find(e => e.id === id)) {
+          return { path: projPath, readonly: false, originalId: id }
+        }
       }
     }
 

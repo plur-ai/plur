@@ -19,6 +19,7 @@ import {
 import { guardPackRows } from '../packs/load-guard.js'
 import { projectedPackMembership } from '../packs/projection.js'
 import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
+import { loadProjectedPackRows } from './pack-projection.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -250,11 +251,12 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // only those) plus its read corpus — never a personal url store's cache.
     if (this._remoteOnly) return [...(await this._loadCached(this.paths.engrams)), ...(await this._readCorpus())]
     const primary = await this._loadCached(this.paths.engrams)
-    const excludeProjected = projectedPackMembership(primary)
+    const projected = await loadProjectedPackRows(this)
+    const excludeProjected = projectedPackMembership(projected)
     // Unbound, a queued remote-only save is not read at all: it is another folder's team memory, waiting to be delivered, and
     // reading it would hand it to recall, dedup, tensions or a model here.
     // The outbox, flush, forget and update reach it through the primary store.
-    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks({ excludeProjected }))]))
+    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...projected, ...(await this._loadSecondaryAndPacks({ excludeProjected }))]))
   },
 
   async _writeDedupCorpus(scope: string): Promise<Engram[]> {

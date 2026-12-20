@@ -19,12 +19,12 @@ ADR-0003 established that packs on disk are YAML artifacts by definition. That s
 
 ## Decisions
 
-### 1. Immutable Artifact + Primary-Store Projection (#1023)
+### 1. Immutable Artifact + Dedicated Projected-Pack Store (#1023, PCK-3)
 
 - The directory under `~/.plur/packs/<dir>/` is **immutable** after install. Nothing in runtime operation (`feedback`, `decay`, `forget`, `rescope`) ever writes to it. Its §5.5 integrity hash continues to verify the received artifact byte-for-byte.
-- On install, the guarded, sanitized, and namespaced engrams (`packEngramId(id, manifestName)`) are **projected** into the primary store carrying `pack: <manifestName>` and the assigned `scope`.
-- Runtime state (feedback, activation, usage, embeddings, decay, retirement, rescoping) lives on the primary-store copy.
-- **Trade-off accepted:** Duplicate bytes exist on disk (the immutable artifact plus the projected rows in the primary store). This buys intact integrity verification, vector search, decay, individual forgetting, and team-store distribution.
+- On install, the guarded, sanitized, and namespaced engrams (`packEngramId(id, manifestName)`) are **projected** into a dedicated projected-pack store (`~/.plur/packs/projected-engrams.yaml`) carrying `pack: <manifestName>` and the assigned `scope`.
+- Keeping projections in `~/.plur/packs/projected-engrams.yaml` rather than mutating `~/.plur/engrams.yaml` preserves promise **PCK-3** ("installing or removing a pack never changes or deletes my own memories") byte-for-byte on the user's personal memory file while still giving projected pack rows first-class runtime lifecycle (embeddings, feedback, individual `forget`, `rescope`, versioned updates, and retirement tombstones).
+- **Trade-off accepted:** Duplicate bytes exist on disk (the immutable artifact plus the projected rows). This buys intact integrity verification, untouched personal `engrams.yaml`, vector search, individual forgetting, and team-store distribution.
 - **Authority preserved:** Projected rows carry persisted `pack: <name>`. Read, injection, tension, pinning, and export paths treat `engram.pack` with the same authority boundary as `_pack` (lower pin rank, pack attribution note, excluded from re-export, gated by `on_request` policy).
 
 ### 2. Target Scope & Global-Scope Refusal (#1024)

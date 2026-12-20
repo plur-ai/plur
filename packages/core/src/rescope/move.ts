@@ -2,10 +2,12 @@
  * Single-engram rescope execution, move-record bookkeeping, and batch
  * finalization extracted from `plur/forget-rescope.ts`.
  */
+import * as fs from 'fs'
 import { randomUUID } from 'crypto'
 import { computeContentHash, sameContent } from '../content-hash.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import type { Plur } from '../index.js'
+import { loadProjectedPackRows, packProjectionsPath } from '../plur/pack-projection.js'
 import {
   cloneInternalMeta,
   internalMetaOf,
@@ -112,7 +114,9 @@ export async function recordRescopeMoves(
   opts: { keepLocal: boolean; includePrivate: boolean },
 ): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>> {
   const sends = new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
-  const rows = (await plur._loadCached(plur.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
+  const primaryRows = await plur._loadCached(plur.paths.engrams)
+  const projectedRows = await loadProjectedPackRows(plur)
+  const rows = [...primaryRows, ...projectedRows].filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
   const replaced = new Map<string, MoveSend[]>()
   const record = (edit: Parameters<typeof editMoves>[1]): void => {
     try { editMoves(plur.paths.root, edit) } catch (err) { throw new Error(`Nothing was sent: the move could not be recorded. ${(err as Error).message}`) }
@@ -151,6 +155,36 @@ export async function recordRescopeMoves(
   return sends
 }
 
+async function applyStepsToProjectionStore(
+  plur: Plur,
+  steps: RescopeStep[],
+  changed: Set<RescopeStep>,
+): Promise<string[]> {
+  const remaining = steps.filter(s => !changed.has(s))
+  const projPath = packProjectionsPath(plur)
+  if (remaining.length === 0 || plur._remoteOnly || !fs.existsSync(projPath)) return []
+  let retired: string[] = []
+  await plur._withStoreLock(projPath, async () => {
+    const fresh = await plur._storeAt(projPath).load()
+    const touched = new Set<string>()
+    for (const step of remaining) {
+      const at = fresh.findIndex(e => e.id === step.id)
+      if (at === -1) continue
+      if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) continue
+      const row = structuredClone(fresh[at])
+      if (!(await step.change(row))) continue
+      fresh[at] = row
+      changed.add(step)
+      touched.add(step.id)
+    }
+    if (touched.size === 0) return
+    await plur._writeEngrams(projPath, fresh)
+    retired = fresh.filter(e => e.status === 'retired' && touched.has(e.id)).map(e => e.id)
+    await plur._syncIndex()
+  })
+  return retired
+}
+
 export async function finishRescopeBatch(
   plur: Plur,
   pending: Array<RescopeResult | RescopeStep>,
@@ -177,6 +211,8 @@ export async function finishRescopeBatch(
         retired = fresh.filter(e => e.status === 'retired' && [...changed].some(s => s.id === e.id)).map(e => e.id)
         await plur._syncIndex()
       })
+      const projRetired = await applyStepsToProjectionStore(plur, steps, changed)
+      if (projRetired.length > 0) retired = [...retired, ...projRetired]
     } catch (err) {
       failed = err as Error
       changed.clear()
@@ -260,9 +296,9 @@ async function validateRescopeSource(
   lockedRefusal: (row: Engram) => RescopeResult | null,
 ): Promise<{ source: Engram } | { early: RescopeResult }> {
   const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
-  // Rescope only ever moves a memory held in the local primary store; secondary/remote rows are never moved.
+  // Rescope only ever moves a memory held in the local primary or projected pack store; secondary/remote rows are never moved.
   const engrams = await plur._loadCached(plur.paths.engrams)
-  const source = engrams.find(e => e.id === id)
+  const source = engrams.find(e => e.id === id) ?? (await loadProjectedPackRows(plur)).find(e => e.id === id)
   if (!source) {
     const elsewhere = await plur.rowForChange(id)
     return {

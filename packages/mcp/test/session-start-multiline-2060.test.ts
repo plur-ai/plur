@@ -26,21 +26,18 @@ describe('plur_session_start multiline output (#2060)', () => {
       engrams: { text, count: ids.length, injected_ids: ids },
     })
 
-    expect(content.length).toBeGreaterThan(2)
+    expect(content).toHaveLength(1)
     const meta = JSON.parse(content[0]!.text)
     expect(meta.session_id).toBe('sess-2060')
     expect(meta.engrams.count).toBe(ids.length)
     expect(meta.engrams.text).toBeUndefined()
-    expect(meta.engrams.delivered_in_blocks).toBe(content.length - 1)
+    expect(Array.isArray(meta.engrams.lines)).toBe(true)
+    expect(meta.engrams.lines.length).toBeGreaterThan(ids.length)
 
-    const rawCombined = content.map(b => b.text).join('\n')
+    const rawCombined = content[0]!.text
     expect(rawCombined.length).toBeGreaterThan(50_000)
     const maxRawLine = Math.max(...rawCombined.split('\n').map(l => l.length))
     expect(maxRawLine).toBeLessThan(3_000)
-
-    const jsonSerializedBlocks = JSON.stringify(content.slice(1), null, 2)
-    const maxJsonLine = Math.max(...jsonSerializedBlocks.split('\n').map(l => l.length))
-    expect(maxJsonLine).toBeLessThan(3_000)
 
     // Middle rule must survive intact (not head/tail truncated).
     expect(rawCombined).toContain('[ENG-2026-1220-0200] Rule 200:')
@@ -72,7 +69,7 @@ describe('plur_session_start multiline output (#2060)', () => {
       rmSync(home, { recursive: true, force: true })
     })
 
-    it('delivers metadata JSON in content[0] and plain-text multiline engrams in content[1..]', async () => {
+    it('delivers valid single-block JSON with engrams split across short lines', async () => {
       client = new Client({ name: 'test-2060', version: '1' })
       const env = {
         PATH: process.env.PATH ?? '',
@@ -95,16 +92,17 @@ describe('plur_session_start multiline output (#2060)', () => {
         arguments: { task: 'deploy config release' },
       })
       const blocks = res.content as Array<{ type: string; text: string }>
-      expect(blocks.length).toBeGreaterThanOrEqual(2)
+      expect(blocks).toHaveLength(1)
       const meta = JSON.parse(blocks[0]!.text)
       expect(meta.session_id).toBeTruthy()
       expect(meta.engrams.count).toBeGreaterThanOrEqual(2)
       expect(meta.engrams.text).toBeUndefined()
+      expect(Array.isArray(meta.engrams.lines)).toBe(true)
 
-      const engramBlocks = blocks.slice(1).map(c => c.text).join('\n')
-      expect(engramBlocks).toContain('\n')
-      expect(engramBlocks).toContain('Never skip schema validation')
-      expect(engramBlocks).toContain('Always tag release builds')
+      const engramText = (meta.engrams.lines as string[]).join('\n')
+      expect(engramText).toContain('\n')
+      expect(engramText).toContain('Never skip schema validation')
+      expect(engramText).toContain('Always tag release builds')
     })
   })
 })

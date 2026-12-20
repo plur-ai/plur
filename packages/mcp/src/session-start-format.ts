@@ -2,11 +2,12 @@
  * MCP content formatter for `plur_session_start` (#2060).
  *
  * When a host spills a large tool result to a file, putting all injected engram
- * text inside one JSON-escaped string produces a single 50k–100k-char line that
- * line-based readers cannot page through. Moving `engrams.text` out of the JSON
- * metadata block into plain-text MCP content blocks with real line breaks keeps
- * every line short in both raw-text and JSON-serialized spill formats while
- * preserving `content[0]` as parseable metadata JSON for existing callers.
+ * text inside one JSON-escaped string (`engrams.text`) puts 50k–100k chars on a
+ * single line that line-based readers cannot page through. Expanding
+ * `engrams.text` into `engrams.lines: string[]` inside the single pretty-printed
+ * JSON reply keeps every physical line short (≤ 2.4k chars) so spilled files
+ * page cleanly line by line while preserving single-block valid JSON for every
+ * MCP caller (`INJ-7`, `TOOL-3`).
  */
 
 export const SESSION_START_MAX_CHUNK_CHARS = 2_400
@@ -27,21 +28,8 @@ function wrapLongLine(line: string, maxChars: number): string[] {
   return out
 }
 
-function splitPlainTextChunks(text: string, maxChars = SESSION_START_MAX_CHUNK_CHARS): string[] {
-  const lines = text.split('\n').flatMap(l => wrapLongLine(l, maxChars))
-  const chunks: string[] = []
-  let cur: string[] = []
-  for (const line of lines) {
-    const candidate = cur.length > 0 ? `${cur.join('\n')}\n${line}` : line
-    if (cur.length > 0 && JSON.stringify(candidate).length > maxChars) {
-      chunks.push(cur.join('\n'))
-      cur = [line]
-    } else {
-      cur.push(line)
-    }
-  }
-  if (cur.length > 0) chunks.push(cur.join('\n'))
-  return chunks
+function splitEngramLines(text: string, maxChars = SESSION_START_MAX_CHUNK_CHARS): string[] {
+  return text.split('\n').flatMap(l => wrapLongLine(l, maxChars))
 }
 
 function extractEngramRecord(payload: unknown): Record<string, unknown> | null {
@@ -53,21 +41,18 @@ function extractEngramRecord(payload: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Format a `plur_session_start` payload into MCP text content blocks.
- * `content[0]` carries the structured metadata JSON (without `engrams.text`);
- * `content[1..N]` carry the injected engram text as plain text with real line breaks.
+ * Format a `plur_session_start` payload into a single pretty-printed MCP text
+ * block where `engrams.text` is represented as `engrams.lines` (one short
+ * JSON-serialized line per physical line of the injection text).
  */
 export function formatSessionStartMcpContent(payload: unknown): Array<{ type: 'text'; text: string }> {
   const rec = extractEngramRecord(payload)
   if (!rec) return [{ type: 'text', text: JSON.stringify(payload, null, 2) }]
-  const chunks = splitPlainTextChunks(rec.text as string)
+  const lines = splitEngramLines(rec.text as string)
   const { text: _moved, ...engramsMeta } = rec
-  const metaPayload = {
+  const formatted = {
     ...(payload as Record<string, unknown>),
-    engrams: { ...engramsMeta, delivered_in_blocks: chunks.length },
+    engrams: { ...engramsMeta, lines },
   }
-  return [
-    { type: 'text', text: JSON.stringify(metaPayload, null, 2) },
-    ...chunks.map(text => ({ type: 'text' as const, text })),
-  ]
+  return [{ type: 'text', text: JSON.stringify(formatted, null, 2) }]
 }
