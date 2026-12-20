@@ -29,7 +29,6 @@ export {
   attestStore,
   storeRecordMap,
   recordStoreSync,
-  countEngramsInStore,
   emitCheckpoint,
   type CheckpointData,
   type CheckpointSigningOptions,

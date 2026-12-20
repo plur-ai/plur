@@ -30,8 +30,7 @@ export * from './meta/index.js'
 export { classifyPolarity } from './polarity.js'
 export { canonicalize, findProjectConfigPath, readProjectConfig, readProjectConfigFromPath, type ProjectConfig } from './project-config.js'
 export { NO_SESSION, SessionScopeRegistry } from './session-scopes.js'
-export { SessionBreadcrumbs } from './session-state.js'
-export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_GRACE_MS } from './store/async-lock.js'
+export { pendingStoreLockOps, takeOverLockSync, EMPTY_LOCK_GRACE_MS } from './store/async-lock.js'
 // The trust gate a project's REMOTE settings must pass before an adapter may
 // route prompt text to the host they name. Lives in core, not the CLI, so
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
@@ -107,7 +106,6 @@ export {
   escapedText, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
   type PlurCommandArg, type PlurCommandOptions, type ShellArgProblem, type ShellOptions,
 } from './shell.js'
-export { generateGuardrails } from './guardrails.js'
 // Shared memory system-prompt renderer: one
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR
 // memory block byte-identically instead of each vendoring a copy.
@@ -135,20 +133,19 @@ export {
 export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
 export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
 export { computeContentHash, sameContent, isHashable, normalizeStatement } from './content-hash.js'
-export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
+export { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
 export { type Clock, type ClockOption } from './clock.js'
 export { withoutForgottenText, historyQuotes } from './history.js'
-export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
+export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
 export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
-export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-  classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost,
+  classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost,
 } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { dropProfileOf, generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
@@ -207,13 +204,13 @@ export { PGLiteAdapter, type PGLiteAdapterOptions, type VectorPrecision } from '
 export { classifyStoreDuplicates, removePrimaryStoreEntries, type IgnoredStoreEntry, type StoreDuplicateReport } from './store-duplicates.js'
 // Server-Postgres backend (ADR-0005): store AND index in one engine.
 export {
-  BACKEND_TIERS, PGLITE_MIN_ENGRAMS,
+  BACKEND_TIERS,
   POSTGRES_MIN_ENGRAMS, resolveBackendTier, SQLITE_MIN_ENGRAMS, type BackendSelection,
   type BackendSelectionInput,
   type BackendSelectionReason, type BackendTier,
 } from './backend-selection.js'
 export { exportPgliteEmbeddingsToCache, type PgliteEmbeddingsExportReport } from './pglite-embeddings-export.js'
-export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStoreGuard, withAsyncLock, YamlPrimaryStore, type AsyncPrimaryStore, type PrimaryStore, type PrimaryStoreKind } from './store/index.js'
+export { MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStoreGuard, withAsyncLock, YamlPrimaryStore, type PrimaryStore, type PrimaryStoreKind } from './store/index.js'
 // Embedding primitive — public so alternative store backends can compute
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The
 // model identity and EMBED_DIM are a stable contract; changing them is breaking

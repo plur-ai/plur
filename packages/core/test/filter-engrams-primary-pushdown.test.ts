@@ -27,7 +27,7 @@ import { join } from 'path'
 import { Plur } from '../src/index.js'
 import type { Engram } from '../src/schemas/engram.js'
 import type { StorageFilter } from '../src/storage-adapter.js'
-import type { AsyncPrimaryStore, PrimaryStoreKind } from '../src/store/primary-store.js'
+import type { PrimaryStore, PrimaryStoreKind } from '../src/store/primary-store.js'
 
 // ---------------------------------------------------------------------------
 // Minimal primary store + StorageAdapter duck-type mock.
@@ -37,7 +37,7 @@ import type { AsyncPrimaryStore, PrimaryStoreKind } from '../src/store/primary-s
 // loadFiltered so _filterEngrams can call it.
 // ---------------------------------------------------------------------------
 
-class MockPrimaryAdapter implements AsyncPrimaryStore {
+class MockPrimaryAdapter implements PrimaryStore {
   readonly kind: PrimaryStoreKind = 'postgres'
   readonly location: string | null = null
   // Expose the StorageAdapter role and vectorIndex fields directly on the
@@ -126,7 +126,7 @@ describe('_filterEngrams(): primary-store pushdown (#906)', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'plur-906-'))
     adapter = new MockPrimaryAdapter()
-    plur = new Plur({ path: dir, store: adapter as unknown as AsyncPrimaryStore })
+    plur = new Plur({ path: dir, store: adapter as unknown as PrimaryStore })
   })
 
   afterEach(() => {
@@ -218,7 +218,7 @@ describe('_filterEngrams(): pushdown degradation paths (#906)', () => {
       // silently leaves the pushdown path intact, making this test vacuous.
       ;(adapter as unknown as { loadFiltered?: unknown }).loadFiltered = undefined
       expect(typeof (adapter as unknown as { loadFiltered?: unknown }).loadFiltered).not.toBe('function')
-      const plur = new Plur({ path: dir, store: adapter as unknown as AsyncPrimaryStore })
+      const plur = new Plur({ path: dir, store: adapter as unknown as PrimaryStore })
 
       const results = await plur.recallHybrid('fact')
 
@@ -239,7 +239,7 @@ describe('_filterEngrams(): pushdown degradation paths (#906)', () => {
       adapter.seed([makeEngram('ENG-2026-0818-002', 'guarded store fact', 'global')])
       const { ReadonlyStoreGuard } = await import('../src/store/readonly-store-guard.js')
       const guarded = new ReadonlyStoreGuard(adapter as unknown as ConstructorParameters<typeof ReadonlyStoreGuard>[0])
-      const plur = new Plur({ path: dir, store: guarded as unknown as AsyncPrimaryStore, readonly: true })
+      const plur = new Plur({ path: dir, store: guarded as unknown as PrimaryStore, readonly: true })
 
       await plur.recallHybrid('fact')
 
@@ -309,7 +309,7 @@ describe('_filterEngrams(): engrams OUTSIDE the primary store still arrive (#931
 
       const adapter = new MockPrimaryAdapter()
       adapter.seed([makeEngram('ENG-2026-0818-001', 'billing deploys go through the terraform pipeline', 'global')])
-      const plur = new Plur({ path: dir, store: adapter as unknown as AsyncPrimaryStore })
+      const plur = new Plur({ path: dir, store: adapter as unknown as PrimaryStore })
       await plur.installPack(packSource)
 
       const results = await plur.recallHybrid('terraform pipeline billing')

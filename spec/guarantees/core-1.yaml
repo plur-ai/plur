@@ -1684,9 +1684,6 @@ anchors:
     rule: An event's hash never covers its own hash field.
     tests:
       - packages/core/test/history-chain.test.ts::produces same hash regardless of whether hash field is pre-set
-  packages/core/src/history-attest.ts#countEngramsInStore:
-    kind: note
-    why: A thin wrapper with advice to callers; 'always' wording is incidental.
   packages/core/src/history-core.ts#current:
     kind: guarantee
     rule: >-

@@ -10,11 +10,6 @@ import { FAILURE_POLICY, failureKindOfStatus, PER_WRITE_FAILURE_LIMIT, type Fail
 
 export type OutboxState = 'retrying' | 'needs_action'
 
-/** HTTP statuses a retry cannot change. @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26. */
-export const NEEDS_ACTION_STATUSES: ReadonlySet<number> = new Set(
-  Array.from({ length: 100 }, (_, i) => 400 + i).filter(s => FAILURE_POLICY[failureKindOfStatus(s)].state === 'needs_action'),
-)
-
 /**
  * How long an automatic flush waits before re-dialling a `needs_action`
  * entry: at most one attempt per day. An explicit flush (`plur outbox
@@ -26,11 +21,6 @@ export const NEEDS_ACTION_RETRY_MS = 24 * 60 * 60 * 1000
 /** Unknown credentials cannot prove that a refusal has been remedied. */
 export function credentialChanged(previous: string | undefined, current: string | undefined): boolean {
   return !!previous && !!current && previous !== current
-}
-
-/** @deprecated Since 0.25.1, nothing in PLUR parses HTTP statuses out of error text; removed in 0.26. */
-export function statusFromErrorText(_text: string | undefined): number | undefined {
-  return undefined
 }
 
 /** The kind of failure a queue entry records: its status, else the kind stored for a failure without one. */

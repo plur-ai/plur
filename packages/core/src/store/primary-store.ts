@@ -62,8 +62,3 @@ export interface PrimaryStore {
   /** Cheap approximate count for backend selection (must not load or parse the corpus). */
   estimateCount?(): number
 }
-
-/**
- * @deprecated Removed in 0.26. Use {@link PrimaryStore}.
- */
-export type AsyncPrimaryStore = PrimaryStore

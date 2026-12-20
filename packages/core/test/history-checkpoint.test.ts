@@ -17,7 +17,6 @@ import {
   emitCheckpoint,
   attestStore,
   tailSeekLastHash,
-  countEngramsInStore,
   hashEngramsFile,
   appendHistory,
   readHistory,
@@ -363,12 +362,12 @@ describe('attestStore reads once and fails closed', () => {
     expect(second.store_hash).not.toBe(first.store_hash)
   })
 
-  it('agrees with hashEngramsFile and countEngramsInStore', () => {
+  it('agrees with hashEngramsFile and counts active engrams', () => {
     const p = path.join(dir, 'engrams.yaml')
     fs.writeFileSync(p, 'engrams:\n  - id: ENG-001\n    status: active\n', 'utf8')
     const a = attestStore(p)
     expect(a.store_hash).toBe(hashEngramsFile(p))
-    expect(a.engram_count).toBe(countEngramsInStore(p))
+    expect(a.engram_count).toBe(1)
   })
 
   it('THROWS on a malformed store rather than attesting a count of 0', () => {

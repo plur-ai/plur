@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur, computeContentHash, normalizeStatement } from '../src/index.js'
-import { buildDedupPrompt, parseDedupResponse, buildBatchDedupPrompt, parseBatchDedupResponse } from '../src/dedup.js'
+import { buildDedupPrompt, parseDedupResponse } from '../src/dedup.js'
 import { confidenceDecay } from '../src/decay.js'
 import { saveEngrams } from '../src/engrams.js'
 import type { Engram } from '../src/schemas/engram.js'
@@ -442,44 +442,6 @@ REASON: This contradicts the REST-only policy
       expect((result[1] as any).knowledge_type?.cognitive_level).toBe('remember')
       expect((result[2] as any).knowledge_type?.cognitive_level).toBe('apply')
       expect((result[3] as any).knowledge_type?.cognitive_level).toBe('evaluate')
-    })
-  })
-
-  // === Batch dedup prompt parsing ===
-
-  describe('Batch dedup prompt', () => {
-    it('buildBatchDedupPrompt generates multi-statement format', () => {
-      const prompt = buildBatchDedupPrompt(
-        ['Statement A', 'Statement B'],
-        [{ id: 'ENG-001', statement: 'Existing', type: 'behavioral' }],
-      )
-      expect(prompt).toContain('STATEMENT')
-      expect(prompt).toContain('Statement A')
-      expect(prompt).toContain('Statement B')
-    })
-
-    it('parseBatchDedupResponse extracts per-statement decisions', () => {
-      const results = parseBatchDedupResponse(`
-STATEMENT_1:
-DECISION: ADD
-TARGET: none
-
-STATEMENT_2:
-DECISION: NOOP
-TARGET: ENG-001
-      `, 2)
-
-      expect(results).toHaveLength(2)
-      expect(results[0].decision).toBe('ADD')
-      expect(results[1].decision).toBe('NOOP')
-      expect(results[1].target_id).toBe('ENG-001')
-    })
-
-    it('parseBatchDedupResponse defaults to ADD for unparseable', () => {
-      const results = parseBatchDedupResponse('garbage response', 2)
-      expect(results).toHaveLength(2)
-      expect(results[0].decision).toBe('ADD')
-      expect(results[1].decision).toBe('ADD')
     })
   })
 })
