@@ -122,7 +122,7 @@ describe('forget(scope:) targeted-scope path must not claim absence for an unrea
     globalThis.fetch = vi.fn(async () => { throw new Error('ECONNREFUSED') }) as never
 
     const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
-      scope: SCOPE, force: true,
+      store: SCOPE, force: true,
     }).then(() => 'retired', (e: Error) => e.message)
 
     expect(message, 'false absence: the user believes the engram was gone or never existed')
@@ -143,7 +143,7 @@ describe('forget(scope:) targeted-scope path must not claim absence for an unrea
     } as unknown as Response)) as never
 
     const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
-      scope: SCOPE, force: true,
+      store: SCOPE, force: true,
     }).then(() => 'retired', (e: Error) => e.message)
 
     expect(message).toMatch(/not found in store/)
@@ -173,7 +173,7 @@ describe('forget(scope:) targeted-scope path must not claim absence for an unrea
     }) as never
 
     await expect(
-      plur.forget('ENG-GPL-2026-08-13-025', 'targeted retire', { scope: SCOPE, force: true }),
+      plur.forget('ENG-GPL-2026-08-13-025', 'targeted retire', { store: SCOPE, force: true }),
     ).resolves.toEqual({ warnings: [] })
     expect(vi.mocked(globalThis.fetch).mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1)
   })
@@ -186,7 +186,7 @@ describe('forget(scope:) targeted-scope path must not claim absence for an unrea
     } as unknown as Response)) as never
 
     const message = await plur.forget('ENG-GPL-2026-08-13-025', 'testing', {
-      scope: SCOPE, force: true,
+      store: SCOPE, force: true,
     }).then(() => 'retired', (e: Error) => e.message)
 
     expect(message).toMatch(/Cannot reach/)

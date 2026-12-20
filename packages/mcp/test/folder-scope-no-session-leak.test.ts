@@ -44,7 +44,7 @@ describe('folder-scoped MCP calls do not leak synthetic session scopes (D11)', (
     const learn = toolByName('plur_learn')
     const recall = toolByName('plur_recall')
     const inject = toolByName('plur_inject')
-    const episodeToEngram = toolByName('plur_episode_to_engram')
+    const episodeToEngram = toolByName('plur_episodes_promote')
 
     const scopes = ['project:alpha', 'project:beta', 'project:gamma']
     for (const s of scopes) {

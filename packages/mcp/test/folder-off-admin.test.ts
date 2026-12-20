@@ -58,7 +58,7 @@ const entry = (mode: string) => (dir: string) => `version: 1\nfolders:\n  - path
 const ARGS: Record<string, Record<string, unknown>> = {
   plur_status: { check_updates: true },
   plur_doctor: { retry: true, rerank_eval: true },
-  plur_suggest_scope: { statement: 'the deploy runs on mondays' },
+  plur_scopes_suggest: { statement: 'the deploy runs on mondays' },
 }
 
 describe.each([
@@ -81,7 +81,7 @@ describe.each([
       expect({ name, hits, changed: files(s.home).filter(f => !before.includes(f)).map(f => f.split(' ')[0]) }).toEqual({ name, hits: [], changed: [] })
     }
     // A call with missing arguments is not logged there either.
-    await s.call('plur_suggest_scope')
+    await s.call('plur_scopes_suggest')
     expect(files(s.home)).toEqual(before)
     expect(recall).not.toHaveBeenCalled()
     const doctor = await s.call('plur_doctor')

@@ -1,4 +1,3 @@
-import { namedStore } from '@plur-ai/core'
 import { hintsOption, takeHint } from '../lib/hints.js'
 import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
@@ -78,7 +77,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
         continue
       }
       try {
-        const own = namedStore(item, 'plur feedback')
+        if (item.store !== undefined && item.scope !== undefined && item.store !== item.scope) {
+          throw new TypeError('plur feedback: store and scope name two different stores. Pass store only.')
+        }
+        const own = item.store ?? item.scope
         const itemScope = typeof own === 'string' && own.trim() !== '' ? own : named.store
         const { warnings } = await plur.feedback(item.id, item.signal as Signal, { ...named, store: itemScope, injectionId: item.injection_id ?? named.injectionId })
         results.push({ id: item.id, signal: item.signal, success: true, ...(itemScope ? { scope: itemScope } : {}), ...(warnings.length > 0 ? { warnings } : {}) })

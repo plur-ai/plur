@@ -1,6 +1,6 @@
 import {
-  confidenceBand,
-  type LearnContext, type LlmFunction, type MetaField, type TimelineQuery,
+  confidenceBand, logger,
+  type LearnContext, type LlmFunction, type MetaField, type Plur, type TimelineQuery,
 } from '@plur-ai/core'
 import { extractMetaEngrams, validateMetaEngram } from '@plur-ai/ext-meta'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
@@ -73,6 +73,48 @@ interface ReportFailureArgs {
   llm_base_url?: string
   llm_api_key?: string
   llm_model?: string
+}
+
+async function runValidateMeta(args: ValidateMetaArgs, plur: Plur, toolName: string): Promise<Record<string, unknown>> {
+  refuseModelInRemoteOnly(plur, toolName)
+  const llm = makeAgentLlm(plur, args.llm_base_url, args.llm_api_key, args.llm_model)
+  const allEngrams = await plur.list()
+  const meta = allEngrams.find(e => e.id === args.meta_engram_id)
+  if (!meta) {
+    throw new Error(`Meta-engram not found: ${args.meta_engram_id}`)
+  }
+  const testDomain = args.test_domain
+  const testEngrams = await plur.list({ domain: testDomain })
+  const wasRetired = meta.status === 'retired'
+  const result = await validateMetaEngram(meta, testEngrams, testDomain, llm)
+  // When validation retires a meta-engram, always report it in the response.
+  const retiredNow = !wasRetired && meta.status === 'retired'
+  await plur.updateEngram(meta, { actor: 'agent' })
+  return {
+    ...(retiredNow ? {
+      retired: true,
+      note: `Meta-engram ${result.meta_engram_id} was retired: its prediction failed in a third domain. ` +
+        'It no longer injects; its history records the retirement.',
+    } : {}),
+    meta_engram_id: result.meta_engram_id,
+    test_domain: result.test_domain,
+    prediction_held: result.prediction_held,
+    matching_engram_id: result.matching_engram_id,
+    alignment_score: result.alignment_score,
+    rationale: result.rationale,
+    updated_confidence: (meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite,
+    updated_confidence_band: confidenceBand((meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite ?? 0),
+  }
+}
+
+const VALIDATE_META_SCHEMA = {
+  type: 'object' as const,
+  properties: {
+    meta_engram_id: { type: 'string', description: 'META- engram ID to validate' },
+    test_domain: { type: 'string', description: 'Domain to test against (e.g. medicine)' },
+    ...llmEndpointProps({ baseUrl: 'OpenAI-compatible API base URL' }),
+  },
+  required: ['meta_engram_id', 'test_domain', 'llm_base_url', 'llm_api_key'],
 }
 
 const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
@@ -190,7 +232,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
   }),
 
   defineTool<ExtractMetaArgs>({
-    name: 'plur_extract_meta',
+    name: 'plur_meta_extract',
     folderGated: true,
     cursorCore: false,
     description: 'Extract meta-engrams from stored engrams using the 6-stage pipeline (structural analysis → clustering → alignment → formulation → hierarchy). Requires an LLM API endpoint.',
@@ -207,7 +249,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
       required: ['llm_base_url', 'llm_api_key'],
     },
     handler: async (args, plur) => {
-      refuseModelInRemoteOnly(plur, 'plur_extract_meta')
+      refuseModelInRemoteOnly(plur, 'plur_meta_extract')
       const llm = makeAgentLlm(plur, args.llm_base_url, args.llm_api_key, args.llm_model)
       const sourceEngrams = await plur.list({
         include_replaced: false,
@@ -250,7 +292,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
   }),
 
   defineTool<MetaEngramsArgs>({
-    name: 'plur_meta_engrams',
+    name: 'plur_meta_list',
     folderGated: true,
     cursorCore: false,
     description: 'List existing meta-engrams (engrams with META- prefix) with their structural templates and confidence scores',
@@ -306,59 +348,30 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
   }),
 
   defineTool<ValidateMetaArgs>({
-    name: 'plur_validate_meta',
+    name: 'plur_meta_validate',
     folderGated: true,
     cursorCore: true,
     description: 'Test a meta-engram template against engrams from a new domain — updates confidence and domain_coverage. A meta-engram that fails validation in a third domain is demoted (top → mop) or, below top level, RETIRED.',
     annotations: { title: 'Validate meta-engram', destructiveHint: true, idempotentHint: false, openWorldHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        meta_engram_id: { type: 'string', description: 'META- engram ID to validate' },
-        test_domain: { type: 'string', description: 'Domain to test against (e.g. medicine)' },
-        ...llmEndpointProps({ baseUrl: 'OpenAI-compatible API base URL' }),
-      },
-      required: ['meta_engram_id', 'test_domain', 'llm_base_url', 'llm_api_key'],
-    },
-    handler: async (args, plur) => {
-      refuseModelInRemoteOnly(plur, 'plur_validate_meta')
-      const llm = makeAgentLlm(plur, args.llm_base_url, args.llm_api_key, args.llm_model)
-      const allEngrams = await plur.list()
-      const meta = allEngrams.find(e => e.id === args.meta_engram_id)
-      if (!meta) {
-        throw new Error(`Meta-engram not found: ${args.meta_engram_id}`)
-      }
+    inputSchema: VALIDATE_META_SCHEMA,
+    handler: (args, plur) => runValidateMeta(args, plur, 'plur_meta_validate'),
+  }),
 
-      const testDomain = args.test_domain
-      const testEngrams = await plur.list({ domain: testDomain })
-
-      const wasRetired = meta.status === 'retired'
-      const result = await validateMetaEngram(meta, testEngrams, testDomain, llm)
-      // When validation retires a meta-engram, always report it in the response.
-      const retiredNow = !wasRetired && meta.status === 'retired'
-
-      await plur.updateEngram(meta, { actor: 'agent' })
-
-      return {
-        ...(retiredNow ? {
-          retired: true,
-          note: `Meta-engram ${result.meta_engram_id} was retired: its prediction failed in a third domain. ` +
-            'It no longer injects; its history records the retirement.',
-        } : {}),
-        meta_engram_id: result.meta_engram_id,
-        test_domain: result.test_domain,
-        prediction_held: result.prediction_held,
-        matching_engram_id: result.matching_engram_id,
-        alignment_score: result.alignment_score,
-        rationale: result.rationale,
-        updated_confidence: (meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite,
-        updated_confidence_band: confidenceBand((meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite ?? 0),
-      }
+  defineTool<ValidateMetaArgs>({
+    name: 'plur_validate_meta',
+    folderGated: true,
+    cursorCore: true,
+    description: 'Deprecated alias for plur_meta_validate (scheduled for removal in 0.27). Test a meta-engram template against engrams from a new domain — updates confidence and domain_coverage. A meta-engram that fails validation in a third domain is demoted (top → mop) or, below top level, RETIRED.',
+    annotations: { title: 'Validate meta-engram (deprecated alias)', destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    inputSchema: VALIDATE_META_SCHEMA,
+    handler: (args, plur) => {
+      logger.warning('[plur:deprecated] MCP tool "plur_validate_meta" was renamed to "plur_meta_validate" in 0.26 and will be removed in 0.27.')
+      return runValidateMeta(args, plur, 'plur_validate_meta')
     },
   }),
 
   defineTool<EpisodeToEngramArgs>({
-    name: 'plur_episode_to_engram',
+    name: 'plur_episodes_promote',
     folderGated: true,
     cursorCore: false,
     description: 'Promote an episode to a persistent episodic engram — useful when a session event deserves long-term memory',

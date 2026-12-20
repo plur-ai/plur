@@ -106,7 +106,7 @@ describe('MCP meta-engram tool integration', () => {
 
     await plur.saveMetaEngrams([meta])
 
-    const result = await callTool('plur_meta_engrams', {}) as any
+    const result = await callTool('plur_meta_list', {}) as any
     expect(result.count).toBe(1)
     expect(result.total_meta_engrams).toBe(1)
     expect(result.results[0].id).toBe('META-tool-list-test')

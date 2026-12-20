@@ -20,7 +20,7 @@ it.each(['primary', 'secondary'])('%s store: a second forget writes no second re
       id = (await plur.list({ scope: 'project:team' }))[0].id
     } else id = (await plur.learn('The walrus cache is cleared on Mondays', { scope: 'global' })).id
     const file = join(where === 'secondary' ? other : home, 'engrams.yaml')
-    const forget = (force: boolean) => plur.forget(id, 'old', { force, scope: where === 'primary' ? 'primary' : undefined })
+    const forget = (force: boolean) => plur.forget(id, 'old', { force, store: where === 'primary' ? 'primary' : undefined })
     await forget(true)
     const after = readFileSync(file, 'utf8')
     expect(after).toContain('status: retired')

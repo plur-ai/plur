@@ -47,7 +47,7 @@ const listingFails = () => {
 const removals = async () => (await plur.listOutbox()).filter(e => e.kind === 'retire')
 
 const WITHDRAW: Record<string, (id: string) => Promise<unknown>> = {
-  'a forget': id => plur.forget(id, 'wrong', { scope: 'primary', force: true }),
+  'a forget': id => plur.forget(id, 'wrong', { store: 'primary', force: true }),
   'a private mark': id => update(plur, id, { visibility: 'private' }),
   'a move to a local scope': id => plur.rescope(id, 'local'),
   'a status update to retired': id => update(plur, id, { status: 'retired' }),
@@ -204,7 +204,7 @@ describe('withdrawn while another process is sending it', () => {
       if (once) return
       once = true
       // On the wire, not stored yet: withdrawn, and the server asked, by another process.
-      if (how === 'a forget') await other!.forget(s.id, 'wrong', { scope: 'primary', force: true })
+      if (how === 'a forget') await other!.forget(s.id, 'wrong', { store: 'primary', force: true })
       else await update(other!, s.id, { visibility: 'private' })
       await other!.flushOutbox({ force: true })
       stub.holdNextAppend()
@@ -225,7 +225,7 @@ describe('withdrawn while another process is sending it', () => {
     stub.appendHook = async () => {
       if (once) return
       once = true
-      await plur.forget(s.id, 'wrong', { scope: 'primary', force: true })
+      await plur.forget(s.id, 'wrong', { store: 'primary', force: true })
       writeStoreRows(root, storeRows(root).map(r => ({ ...r, structured_data: undefined })))
       stub.holdNextAppend()
     }

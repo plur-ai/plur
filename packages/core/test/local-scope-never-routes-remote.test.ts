@@ -70,7 +70,7 @@ describe('an explicit local scope never routes to a remote (#855)', () => {
   it.each(LOCAL_SCOPES)('forget(scope: "%s") issues no remote DELETE', async scope => {
     const plur = new Plur({ path: dir })
     await expect(
-      plur.forget('ENG-REMOTE-ONLY', 'wrong target', { scope, force: true }),
+      plur.forget('ENG-REMOTE-ONLY', 'wrong target', { store: scope, force: true }),
       `scope "${scope}" names a local target — the remote engram must be untouched`,
     ).rejects.toThrow(/not found in the local store/)
     expect(mutatingCalls('DELETE'), `scope "${scope}" reached the network`).toHaveLength(0)
@@ -90,7 +90,7 @@ describe('an explicit local scope never routes to a remote (#855)', () => {
   it('still routes to the remote when the scope names the remote', async () => {
     // The control. The guard must not have closed the legitimate path.
     const plur = new Plur({ path: dir })
-    await plur.forget('ENG-REMOTE-ONLY', 'genuinely remote', { scope: 'group:test' })
+    await plur.forget('ENG-REMOTE-ONLY', 'genuinely remote', { store: 'group:test' })
     expect(mutatingCalls('DELETE')).toHaveLength(1)
   })
 

@@ -55,7 +55,7 @@ describe('targets follow the rule', () => {
     const plur = new Plur({ path: dir })
     const e = await plur.learn('agent scoped engram for feedback and forget', { scope: 'agent:hermes-1' })
     await expect(plur.feedback(e.id, 'positive', 'agent:hermes-1')).resolves.not.toThrow()
-    await expect(plur.forget(e.id, 'done', { scope: 'agent:hermes-1' })).resolves.not.toThrow()
+    await expect(plur.forget(e.id, 'done', { store: 'agent:hermes-1' })).resolves.not.toThrow()
   })
 })
 

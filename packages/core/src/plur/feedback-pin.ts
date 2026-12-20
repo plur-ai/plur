@@ -97,19 +97,6 @@ function outcomePayload(value: unknown): unknown {
 /** Which store holds the memory: "primary", or the scope of a configured store. */
 export interface StoreOption {
   store?: string
-  /** @deprecated Removed in 0.26. Use `store`. */
-  scope?: string
-}
-
-/**
- * The store a call names, under either name.
- * @deprecated Removed in 0.26. Pass `{ store }` directly.
- */
-export function namedStore(options: StoreOption | undefined, call: string): string | undefined {
-  if (options?.store !== undefined && options.scope !== undefined && options.store !== options.scope) {
-    throw new TypeError(`${call}: store and scope name two different stores. Pass store only.`)
-  }
-  return options?.store ?? options?.scope
 }
 
 export interface FeedbackOptions extends StoreOption {
@@ -212,7 +199,7 @@ export const feedbackPinMethods: FeedbackPinMethods & ThisType<Plur> = {
   async feedback(id: string, signal: 'positive' | 'negative' | 'neutral', scopeOrOptions?: string | FeedbackOptions, more?: FeedbackOptions): Promise<MutationOutcome> {
     this._assertWritable()
     const options = typeof scopeOrOptions === 'object' && scopeOrOptions !== null ? scopeOrOptions : more
-    const scope = scopeOrOptions === undefined || scopeOrOptions === options ? namedStore(options, 'plur.feedback') : scopeOrOptions as string
+    const scope = scopeOrOptions === undefined || scopeOrOptions === options ? options?.store : scopeOrOptions as string
     const warnings: string[] = []
     const rated: { injectionId?: string } = {}
     const payload = options?.payload === undefined ? undefined : outcomePayload(options.payload)

@@ -125,7 +125,7 @@ describe('the local history keeps no free text from a remote-only folder', () =>
     team.seedEngram({ id: 'ENG-2026-10-18-002', scope: TEAM, status: 'active', data: { statement: 'old client rule', type: 'behavioral' } })
     const plur = new Plur({ path: root })
     plur.bindFolder(work)
-    await plur.forget('ENG-2026-10-18-002', 'because REASONSECRET said so', { scope: TEAM })
+    await plur.forget('ENG-2026-10-18-002', 'because REASONSECRET said so', { store: TEAM })
     expect(team.getEngram('ENG-2026-10-18-002')?.status ?? 'gone').not.toBe('active')
     expect(historyText()).not.toContain('REASONSECRET')
   })
@@ -214,7 +214,7 @@ describe('Codex round 2 on #1663', () => {
     const plur = new Plur({ path: root })
     plur.bindFolder(work)
     await plur.feedback('ENG-2026-10-18-004', 'positive', TEAM).catch(() => null)
-    await plur.forget('ENG-2026-10-18-004', 'x', { scope: TEAM }).catch(() => null)
+    await plur.forget('ENG-2026-10-18-004', 'x', { store: TEAM }).catch(() => null)
     await plur.setPinned('ENG-2026-10-18-004', true, { scope: TEAM }).catch(() => null)
     expect(team.feedbackBodies).toEqual([])
     const row = team.getEngram('ENG-2026-10-18-004')!
@@ -333,7 +333,7 @@ describe('Codex round 3 on #1663', () => {
       const plur = new Plur({ path: root })
       plur.bindFolder(work)
       // Refused as remote-only: whose row it is could not be established.
-      await expect(plur.forget('ENG-2026-10-18-009', 'x', { scope: TEAM })).rejects.toThrow(/remote-only/)
+      await expect(plur.forget('ENG-2026-10-18-009', 'x', { store: TEAM })).rejects.toThrow(/remote-only/)
       expect(host.requests.filter(r => r.startsWith('DELETE'))).toEqual([])
     } finally { await host.stop() }
   })

@@ -282,7 +282,7 @@ describe('re-audit of #1521', () => {
 
   it('B-3: an unbound forget with an explicit local scope deletes a queued remote-only save outright', async () => {
     const { q } = await queuedSave('Queued client secret X2')
-    await new Plur({ path: root }).forget(q.id, 'x', { scope: 'primary', force: true }).catch(() => {})
+    await new Plur({ path: root }).forget(q.id, 'x', { store: 'primary', force: true }).catch(() => {})
     expect(rows().some(r => r.statement === 'Queued client secret X2')).toBe(false)
   })
 

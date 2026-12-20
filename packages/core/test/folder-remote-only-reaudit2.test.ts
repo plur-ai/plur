@@ -165,7 +165,7 @@ describe('a personal url scope is refused from the folder', () => {
     server.seedEngram({ id: 'ENG-2026-10-02-010', scope: 'user:me', status: 'active', data: { statement: 'my personal remote note' } })
     const plur = bound()
     expect(await refused(() => plur.feedback('ENG-2026-10-02-010', 'negative', 'user:me'))).toBeInstanceOf(RemoteOnlyWriteError)
-    expect(await refused(() => plur.forget('ENG-2026-10-02-010', 'x', { scope: 'user:me' }))).toBeInstanceOf(RemoteOnlyWriteError)
+    expect(await refused(() => plur.forget('ENG-2026-10-02-010', 'x', { store: 'user:me' }))).toBeInstanceOf(RemoteOnlyWriteError)
     expect(server.getEngram('ENG-2026-10-02-010')?.status).toBe('active')
   })
 })

@@ -71,7 +71,7 @@ describe('status() local and remote-cached engram counts (#1822)', () => {
     const kept = await plur.learn('Kept rule for the fixture', { scope: 'global' })
     const gone = await plur.learn('Retired rule for the fixture', { scope: 'global' })
     expect(kept.id).not.toBe(gone.id)
-    await plur.forget(gone.id, 'fixture', { scope: 'primary' })
+    await plur.forget(gone.id, 'fixture', { store: 'primary' })
     const s = await plur.status()
     expect(s.local_engram_count).toBe(1)
     expect(s.remote_cached_engram_count).toBe(0)

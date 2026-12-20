@@ -39,7 +39,7 @@ import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js
 import type { UploadLocalResult } from '../types.js'
 import { unsentContent } from '../unsent-content.js'
 import { isStoredPrivate } from '../visibility.js'
-import { namedStore, type StoreOption } from './feedback-pin.js'
+import { type StoreOption } from './feedback-pin.js'
 import type {
   MutationOutcome,
   RescopeApplyResult,
@@ -367,7 +367,7 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
   async forget(id: string, reasonOrOptions?: string | ForgetOptions, more?: ForgetOptions): Promise<MutationOutcome> {
     const given = typeof reasonOrOptions === 'object' && reasonOrOptions !== null ? reasonOrOptions : more
     const reason = typeof reasonOrOptions === 'string' ? reasonOrOptions : given?.reason
-    const scope = namedStore(given, 'plur.forget')
+    const scope = given?.store
     const options = { force: given?.force, ownerConfirmed: given?.ownerConfirmed, ...(scope !== undefined ? { scope } : {}) }
     let pass: WritePass | null = null
     try { pass = await this._writePass() } catch (err) { logger.warning(`[plur] extensions are not told about forgetting ${id}: ${(err as Error).message}`) }

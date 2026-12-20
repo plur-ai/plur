@@ -95,7 +95,7 @@ describe('listOutbox (#667)', () => {
     const plur = new Plur({ path: dir })
     await queue(plur, 1)
     const [entry] = await plur.listOutbox()
-    await plur.forget(entry.id, 'no longer wanted', { scope: 'primary', force: true })
+    await plur.forget(entry.id, 'no longer wanted', { store: 'primary', force: true })
     // The failed send may have landed, so what the server holds of it is still listed for removal.
     expect((await plur.listOutbox()).filter(e => e.kind === 'push')).toEqual([])
   })

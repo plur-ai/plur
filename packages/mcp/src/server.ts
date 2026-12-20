@@ -4,12 +4,12 @@ import { join } from 'path'
 import {
   Plur, PLUR_PACKAGE, UPDATE_COMMAND, checkForUpdate,
   formatUpdateCheckFailure, VERSION_CHECK_SUCCESS_TTL_MS,
-  sanitizeClientRuntime, type RemedyHost,
+  logger, sanitizeClientRuntime, type RemedyHost,
 } from '@plur-ai/core'
 import {
   FOLDER_SCOPE, SERVER_STATE, type FolderScopeContext, type ToolProfile,
   createServerSessionState, getToolDefinitions, mcpCanary, releaseServerSessionState,
-  removedToolAnswer, setActiveToolProfile, validateToolArgs,
+  removedToolAnswer, resolveToolAlias, setActiveToolProfile, validateToolArgs,
 } from './tools.js'
 import { payloadDropLogPath, recordPayloadDrop } from './drop-log.js'
 import {
@@ -60,14 +60,27 @@ function scheduleVersionChecks(instance: Plur, folder: string): void {
   }
 }
 
+function resolveDirectTool(tools: ReturnType<typeof getToolDefinitions>, name: string) {
+  const direct = tools.find(t => t.name === name)
+  if (direct) return direct
+  const alias = resolveToolAlias(name)
+  if (!alias.deprecated) return undefined
+  const canonical = tools.find(t => t.name === alias.canonical)
+  if (canonical) {
+    logger.warning(`[plur:deprecated] MCP tool "${name}" was renamed to "${alias.canonical}" in 0.26 and will be removed in 0.27.`)
+  }
+  return canonical
+}
+
 function unknownToolResponse(name: string) {
-  const hidden = getToolDefinitions('full').find(t => t.name === name)
+  const alias = resolveToolAlias(name)
+  const hidden = getToolDefinitions('full').find(t => t.name === alias.canonical)
   if (hidden) {
     return {
       content: [{ type: 'text' as const, text: JSON.stringify({
-        error: `Tool "${name}" exists but is not directly callable under the current tool profile.`,
+        error: `Tool "${name}" exists${alias.deprecated ? ` (renamed to "${alias.canonical}" in 0.26)` : ''} but is not directly callable under the current tool profile.`,
         success: false,
-        hint: `Call it via plur_admin: { action: "${name}", args: { ... } } — same arguments, same validation, same result. To expose all tools directly, set PLUR_TOOL_PROFILE=full.`,
+        hint: `Call it via plur_admin: { action: "${alias.canonical}", args: { ... } } — same arguments, same validation, same result. To expose all tools directly, set PLUR_TOOL_PROFILE=full.`,
       }) }],
       isError: true,
     }
@@ -168,15 +181,16 @@ export async function createServer(plur?: Plur, options?: {
   server.setRequestHandler('tools/call', (request) => trackInFlight(async () => {
     const release = await acquireCall()
     try {
-      const tool = tools.find(t => t.name === request.params.name)
+      const tool = resolveDirectTool(tools, request.params.name)
       if (!tool) return unknownToolResponse(request.params.name)
       if (options?.toolGate) {
         const line = await options.toolGate()
         if (line !== null) return { content: [{ type: 'text', text: line }], isError: true }
       }
-      const gated = tool.name === 'plur_admin'
+      const rawGated = tool.name === 'plur_admin'
         ? (request.params.arguments as Record<string, unknown> | undefined)?.action
         : tool.name
+      const gated = typeof rawGated === 'string' ? resolveToolAlias(rawGated).canonical : rawGated
       let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
       let memoryOff: MemoryOff | null = null
       if (typeof gated === 'string' && FOLDER_GATED_TOOLS.has(gated)) {

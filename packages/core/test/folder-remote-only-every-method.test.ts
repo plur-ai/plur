@@ -350,7 +350,7 @@ describe('a queued remote-only save, acted on from outside the folder', () => {
       expect(r.structured_data?._outbox?.remote_only, label).toBe(true)
       expect(r.structured_data?._outbox?.target_scope, label).toBe(TEAM)
     }
-    await outside.forget(q.id, 'done', { scope: 'primary', force: true }).catch(() => {})
+    await outside.forget(q.id, 'done', { store: 'primary', force: true }).catch(() => {})
     expect(row(), 'forget deletes it outright').toBeUndefined()
   }, 120_000)
 })

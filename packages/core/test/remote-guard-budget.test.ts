@@ -92,7 +92,7 @@ describe('ambiguity guards are bounded across the whole store walk', () => {
       scope: 'global', type: 'behavioral',
     })
     slowRemotes()
-    await plur.forget(e.id, 'explicitly local', { scope: 'primary', force: true })
+    await plur.forget(e.id, 'explicitly local', { store: 'primary', force: true })
     expect(probes, 'an explicitly-scoped retire must not touch the network').toBe(0)
   })
 })

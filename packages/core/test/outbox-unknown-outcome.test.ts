@@ -194,7 +194,7 @@ describe('the server answered with a memory it already had', () => {
 
   it.each(['forget', 'mark private'])('a %s made meanwhile does not retire it', async what => {
     await queue()
-    alreadyThere(async id => what === 'forget' ? plur.forget(id, 'x', { scope: 'primary', force: true })
+    alreadyThere(async id => what === 'forget' ? plur.forget(id, 'x', { store: 'primary', force: true })
       : plur.updateEngram({ ...(await plur.getById(id))!, visibility: 'private' }))
     await plur.flushOutbox({ force: true })
     await plur.flushOutbox({ force: true })

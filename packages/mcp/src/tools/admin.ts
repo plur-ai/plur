@@ -1,3 +1,4 @@
+import { logger } from '@plur-ai/core'
 import { FOLDER_SCOPE, SERVER_STATE, type ToolDefinition, type ToolProfile } from './types.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import { validateToolArgs } from './validate.js'
@@ -13,6 +14,26 @@ import { doctorTool, type ToolSurfaceDescription } from './doctor.js'
 import { syncStoreTools } from './sync-stores.js'
 import { packTools } from './packs.js'
 import { episodesMetaTools } from './episodes-meta.js'
+
+/**
+ * Deprecated MCP tool name aliases retained for one minor release (0.26 -> removed in 0.27).
+ * Maps legacy inverted names to their canonical noun-first `plur_<family>_<verb>` names.
+ */
+export const DEPRECATED_TOOL_ALIASES: Readonly<Record<string, string>> = {
+  plur_meta_engrams: 'plur_meta_list',
+  plur_extract_meta: 'plur_meta_extract',
+  plur_validate_meta: 'plur_meta_validate',
+  plur_suggest_scope: 'plur_scopes_suggest',
+  plur_episode_to_engram: 'plur_episodes_promote',
+}
+
+/** Resolve a legacy MCP tool alias to its canonical name. */
+export function resolveToolAlias(name: string): { canonical: string; deprecated: boolean } {
+  if (Object.prototype.hasOwnProperty.call(DEPRECATED_TOOL_ALIASES, name)) {
+    return { canonical: DEPRECATED_TOOL_ALIASES[name], deprecated: true }
+  }
+  return { canonical: name, deprecated: false }
+}
 
 /**
  * Tools that were removed, with what replaces them. A call to a removed name
@@ -174,11 +195,16 @@ function buildAdminDispatchTool(all: readonly ToolDefinition[]): ToolDefinition 
             'stay visible to your client).',
         }
       }
-      const target = byName.get(action)
+      const direct = byName.get(action)
+      const alias = direct ? null : resolveToolAlias(action)
+      const target = direct ?? (alias?.deprecated ? byName.get(alias.canonical) : undefined)
       if (!target) {
         const removed = removedToolAnswer(action)
         if (removed) return { ...removed, _isError: true }
         return { error: `Unknown action "${action}". Valid actions: help, ${adminActions.join(', ')}`, success: false, _isError: true }
+      }
+      if (alias?.deprecated) {
+        logger.warning(`[plur:deprecated] MCP tool "${action}" was renamed to "${alias.canonical}" in 0.26 and will be removed in 0.27.`)
       }
       // Destructive tools are never dispatched through plur_admin; call them directly with their own annotations.
       if (target.annotations?.destructiveHint === true) {
