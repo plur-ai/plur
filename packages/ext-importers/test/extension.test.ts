@@ -61,5 +61,13 @@ describe('plur-importers first-party extension', () => {
     await expect(
       plur.callExtension('plur-importers', 'import', { from: 'generic', file: '/etc/passwd' }),
     ).rejects.toThrow(/inline "content"/)
+
+    // ADV-05: gp-engram SQLite source and >2 MiB inline content are refused via extension operations
+    await expect(
+      plur.callExtension('plur-importers', 'preview', { from: 'gp-engram', content: 'x', file: '/tmp/foo.db' }),
+    ).rejects.toThrow(/only available via the CLI/)
+    await expect(
+      plur.callExtension('plur-importers', 'preview', { from: 'generic', content: 'x'.repeat(2 * 1024 * 1024 + 1) }),
+    ).rejects.toThrow(/limit is/)
   })
 })

@@ -31,6 +31,44 @@ import type { RemoteStore } from '../store/remote-store.js'
 import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
 
+async function removeSentFromProjectedStore(
+  plur: Plur,
+  remainingIds: string[],
+  replaced: Map<string, MoveSend[]>,
+): Promise<void> {
+  if (remainingIds.length === 0 || plur._remoteOnly) return
+  const projPath = packProjectionsPath(plur)
+  if (!fs.existsSync(projPath)) return
+  const remainingSet = new Set(remainingIds)
+  await plur._withStoreLock(projPath, async () => {
+    const fresh = await plur._storeAt(projPath).load()
+    let touched = false
+    for (const row of fresh) {
+      if (!remainingSet.has(row.id)) continue
+      removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
+      touched = true
+    }
+    if (touched) await plur._writeEngrams(projPath, fresh, { allowShrink: false })
+  })
+}
+
+async function applyReplacedRemovals(plur: Plur, replaced: Map<string, MoveSend[]>): Promise<void> {
+  if (replaced.size === 0) return
+  const updatedPrimary = new Set<string>()
+  await plur._withStoreLock(plur.paths.engrams, async () => {
+    const fresh = await plur._loadTargeted([...replaced.keys()])
+    const changed = fresh.filter(e => replaced.has(e.id))
+    for (const row of changed) {
+      removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
+      updatedPrimary.add(row.id)
+    }
+    await plur._updateEngrams(fresh, changed)
+  })
+  const remainingIds = [...replaced.keys()].filter(id => !updatedPrimary.has(id))
+  await removeSentFromProjectedStore(plur, remainingIds, replaced)
+  for (const [id, old] of replaced) forgetMove(plur.paths.root, id, old.map(m => m.key))
+}
+
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
   id: string
@@ -143,15 +181,7 @@ export async function recordRescopeMoves(
       sends.set(row.id, { ...send, again: same !== undefined, unsettled })
     }
   })
-  if (replaced.size > 0) {
-    await plur._withStoreLock(plur.paths.engrams, async () => {
-      const fresh = await plur._loadTargeted([...replaced.keys()])
-      const changed = fresh.filter(e => replaced.has(e.id))
-      for (const row of changed) removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
-      await plur._updateEngrams(fresh, changed)
-    })
-    for (const [id, old] of replaced) forgetMove(plur.paths.root, id, old.map(m => m.key))
-  }
+  await applyReplacedRemovals(plur, replaced)
   return sends
 }
 
@@ -236,7 +266,7 @@ export async function finishRescopeBatch(
       }
     }
   }
-  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), primaryFailed ?? projFailed) : r)
+  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), changed.has(r) ? undefined : (primaryFailed ?? projFailed)) : r)
   if (retired.length > 0) for (const message of plur._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
   return { results, success: results.every(r => r.status !== 'error') }
 }
@@ -502,6 +532,7 @@ async function rescopeOneRemote(
   if (refusedBy) return refusedBy
 
   const current = (await plur._loadTargeted([id])).find(e => e.id === id)
+    ?? (await loadProjectedPackRows(plur)).find(e => e.id === id)
   if (current && withdrawn(current)) return notMoved()
   if (!current || current.status === 'retired' || current.scope !== source.scope || textHash(movedContent(current)) !== send.content || textHash(movedContent(source)) !== send.content) {
     return {

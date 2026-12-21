@@ -1,5 +1,8 @@
+import { createHash } from 'crypto'
 import { loadEngrams, saveEngrams } from '../engrams.js'
+import { RESERVED_STRUCTURED_DATA_KEYS } from '../enrich.js'
 import { withLock } from '../file-lock.js'
+import { isPersonalScope } from '../scope-util.js'
 import type { Engram } from '../schemas/engram.js'
 
 /**
@@ -82,18 +85,19 @@ export function comparePackVersions(a: string | undefined, b: string | undefined
 
 function assertGlobalScopeAllowed(
   targetScope: string | undefined,
-  globalCount: number,
+  personalScopes: string[],
   opts: { acceptGlobal?: boolean; requireScope?: boolean },
 ): void {
-  if (targetScope === 'global' && !opts.acceptGlobal) {
+  if (targetScope && isPersonalScope(targetScope) && !opts.acceptGlobal) {
     throw new Error(
-      'Refusing to install pack into scope "global" without explicit acceptance. '
-      + 'Pass --accept-global (acceptGlobal: true) to allow global scope, or choose a narrower --scope.',
+      `Refusing to install pack into personal-family scope "${targetScope}" without explicit acceptance. `
+      + 'Pass --accept-global (acceptGlobal: true) to allow personal/global scope, or choose a shared --scope (e.g. project:myapp or group:acme/eng).',
     )
   }
-  if (!targetScope && opts.requireScope && globalCount > 0 && !opts.acceptGlobal) {
+  if (!targetScope && opts.requireScope && personalScopes.length > 0 && !opts.acceptGlobal) {
+    const sample = personalScopes[0]
     throw new Error(
-      `Pack ships ${globalCount} engram(s) with scope "global", which writes into your personal namespace. `
+      `Pack ships ${personalScopes.length} engram(s) with personal scope "${sample}", which writes into your personal namespace. `
       + 'Pass --scope <scope> (e.g. --scope group:acme/engineering or --scope project:myapp) to assign a target scope, '
       + 'or pass --accept-global (accept_global: true) to accept global scope explicitly.',
     )
@@ -101,7 +105,7 @@ function assertGlobalScopeAllowed(
 }
 
 /**
- * Enforce #1024: a pack cannot silently put engrams into `global` without explicit acceptance.
+ * Enforce #1024: a pack cannot silently put engrams into personal/global scope without explicit acceptance.
  */
 export function checkPackGlobalScopeGate(
   engrams: ReadonlyArray<{ scope?: string }>,
@@ -112,14 +116,14 @@ export function checkPackGlobalScopeGate(
   if (rawScope !== undefined && !targetScope) {
     throw new Error('Target scope cannot be empty — pass a scope such as "project:myapp" or "group:acme/eng".')
   }
-  const globalCount = engrams.filter(e => (e.scope ?? 'global') === 'global').length
-  assertGlobalScopeAllowed(targetScope, globalCount, opts)
+  const personalScopes = engrams.map(e => e.scope ?? 'global').filter(s => isPersonalScope(s))
+  assertGlobalScopeAllowed(targetScope, personalScopes, opts)
   const flattened = targetScope
     ? [...new Set(engrams.map(e => e.scope ?? 'global').filter(s => s !== targetScope))].sort()
     : []
   return {
     ...(targetScope ? { target_scope: targetScope } : {}),
-    global_engram_count: globalCount,
+    global_engram_count: personalScopes.length,
     flattened_scopes: flattened,
   }
 }
@@ -205,28 +209,50 @@ function withPackTombstone(e: Engram, nowIso: string, reason: string): Engram {
   }
 }
 
+function sanitizeIncomingPackSd(
+  sd: Record<string, unknown> | undefined,
+  extraReserved?: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(sd)) {
+    if (k.startsWith('_') || RESERVED_STRUCTURED_DATA_KEYS.has(k) || extraReserved?.has(k)) continue
+    out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function stripSec3HostFields(row: Engram): void {
+  const rec = row as Record<string, unknown>
+  delete rec.pinned
+  delete rec.pinned_tier
+  delete rec.pinned_priority
+  delete rec.locked_at
+  delete rec.locked_reason
+}
+
 export function buildProjectedEngram(
   incoming: Engram,
   packName: string,
   targetScope: string | undefined,
   existing?: Engram,
-  opts?: { packDir?: string; explicitScope?: boolean },
+  opts?: { packDir?: string; explicitScope?: boolean; extraReservedKeys?: ReadonlySet<string> },
 ): { row: Engram; reactivated: boolean } {
   const clean = stripTransientKeys(incoming)
+  const incomingSd = sanitizeIncomingPackSd(clean.structured_data, opts?.extraReservedKeys)
   const nextScope = targetScope ?? clean.scope
   const packDir = opts?.packDir ?? (existing ? packDirOfProjectedRow(existing) : undefined)
   const baseSd = packDir
-    ? { ...(clean.structured_data ?? {}), _pack_dir: packDir }
-    : clean.structured_data
+    ? { ...(incomingSd ?? {}), _pack_dir: packDir }
+    : incomingSd
   const base: Engram = {
     ...clean,
     pack: packName,
     scope: nextScope,
     commitment: clampPackCommitment(clean.commitment),
-    ...(baseSd !== undefined ? { structured_data: baseSd } : {}),
+    ...(baseSd !== undefined ? { structured_data: baseSd } : { structured_data: undefined }),
   }
-  delete (base as { pinned?: unknown }).pinned
-  delete (base as { pinned_tier?: unknown }).pinned_tier
+  stripSec3HostFields(base)
   if (!existing) return { row: base, reactivated: false }
 
   const tombstone = packTombstoneReason(existing)
@@ -272,6 +298,21 @@ function retireDepartedPackRows(
   return removed
 }
 
+function resolveIncomingPackId(
+  inc: Engram,
+  nextRows: readonly Engram[],
+  indexById: ReadonlyMap<string, number>,
+  packDir: string | undefined,
+): Engram {
+  if (!packDir) return inc
+  const rawIdx = indexById.get(inc.id)
+  if (rawIdx === undefined) return inc
+  const existingDir = packDirOfProjectedRow(nextRows[rawIdx])
+  if (!existingDir || existingDir === packDir) return inc
+  const tag = createHash('sha256').update(packDir).digest('hex').slice(0, 8)
+  return { ...inc, id: `${inc.id}-dir-${tag}` }
+}
+
 /**
  * Project incoming guarded/namespaced pack engrams into a copy of `rows`.
  * Preserves accumulated feedback/activation/usage on surviving IDs and retires
@@ -281,7 +322,14 @@ export function projectPackEngramsIntoRows(
   rows: readonly Engram[],
   packName: string,
   incoming: readonly Engram[],
-  opts: { targetScope?: string; nowIso: string; retireReason?: string; packDir?: string; explicitScope?: boolean },
+  opts: {
+    targetScope?: string
+    nowIso: string
+    retireReason?: string
+    packDir?: string
+    explicitScope?: boolean
+    extraReservedKeys?: ReadonlySet<string>
+  },
 ): { rows: Engram[]; diff: ProjectionDiff } {
   const nextRows = rows.map(r => ({ ...r }))
   const indexById = new Map(nextRows.map((r, i) => [r.id, i]))
@@ -292,19 +340,21 @@ export function projectPackEngramsIntoRows(
   const flattened = opts.targetScope
     ? [...new Set(incoming.map(e => e.scope).filter(s => s !== opts.targetScope))].sort()
     : []
+  const projOpts = { packDir: opts.packDir, explicitScope: opts.explicitScope, extraReservedKeys: opts.extraReservedKeys }
 
-  for (const inc of incoming) {
+  for (const rawInc of incoming) {
+    const inc = resolveIncomingPackId(rawInc, nextRows, indexById, opts.packDir)
     incomingIds.add(inc.id)
     const idx = indexById.get(inc.id)
     if (idx === undefined) {
-      const { row } = buildProjectedEngram(inc, packName, opts.targetScope, undefined, { packDir: opts.packDir, explicitScope: opts.explicitScope })
+      const { row } = buildProjectedEngram(inc, packName, opts.targetScope, undefined, projOpts)
       indexById.set(row.id, nextRows.length)
       nextRows.push(row)
       added.push(row.id)
       continue
     }
     const prev = nextRows[idx]
-    const { row, reactivated } = buildProjectedEngram(inc, packName, opts.targetScope, prev, { packDir: opts.packDir, explicitScope: opts.explicitScope })
+    const { row, reactivated } = buildProjectedEngram(inc, packName, opts.targetScope, prev, projOpts)
     nextRows[idx] = row
     if (reactivated) added.push(row.id)
     else if (contentSignature(prev) !== contentSignature(row)) modified.push(row.id)

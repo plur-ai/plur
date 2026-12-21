@@ -57,6 +57,40 @@ async function runTensionScan(args: Record<string, unknown>, ctx: JobContext): P
   }
 }
 
+const MAX_AUDIT_ENTRIES = 500
+const MAX_AUDIT_ENTRY_CHARS = 8192
+
+const textField = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+function normalizeProvidedEntry(item: unknown, i: number): MemoryEntry {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    throw new Error(`plur-tensions: entries[${i}] must be an object`)
+  }
+  const r = item as Record<string, unknown>
+  const body = textField(r.body)
+  const description = textField(r.description)
+  if (body.length > MAX_AUDIT_ENTRY_CHARS || description.length > MAX_AUDIT_ENTRY_CHARS) {
+    throw new Error(`plur-tensions: entries[${i}] exceeds ${MAX_AUDIT_ENTRY_CHARS} characters`)
+  }
+  return {
+    source: textField(r.source) || 'inline',
+    topic: textField(r.topic),
+    description,
+    body,
+    filepath: textField(r.filepath),
+    ageDays: typeof r.ageDays === 'number' && Number.isFinite(r.ageDays) ? r.ageDays : 0,
+  }
+}
+
+function validateProvidedEntries(raw: unknown): MemoryEntry[] | null {
+  if (raw === undefined) return null
+  if (!Array.isArray(raw)) throw new Error('plur-tensions: "entries" must be an array of memory entries')
+  if (raw.length > MAX_AUDIT_ENTRIES) {
+    throw new Error(`plur-tensions: at most ${MAX_AUDIT_ENTRIES} entries allowed per operation (got ${raw.length})`)
+  }
+  return raw.map(normalizeProvidedEntry)
+}
+
 async function runAuditOperation(args: Record<string, unknown>, ctx: JobContext): Promise<AuditReport> {
   if (args.cwd !== undefined) {
     throw new Error('plur-tensions: arbitrary "cwd" path is not allowed via extension operations; omit "cwd" to audit the workspace root or pass explicit "entries"')
@@ -64,7 +98,7 @@ async function runAuditOperation(args: Record<string, unknown>, ctx: JobContext)
   const rawSource = optString(args, 'source') ?? 'all'
   const source = (['claude-code', 'hermes', 'cursor', 'claw', 'all'].includes(rawSource) ? rawSource : 'all') as AuditSource
   const limit = Math.min(20, Math.max(1, optNumber(args, 'limit', 5)))
-  const provided = Array.isArray(args.entries) ? (args.entries as MemoryEntry[]) : null
+  const provided = validateProvidedEntries(args.entries)
   const loaded = provided ? { entries: provided } : loadEntriesForSource(source)
   return auditEntries(
     { recall: (query, lim) => ctx.memory.recall(query, { limit: lim }) },
@@ -86,10 +120,13 @@ async function runReconcileOperation(args: Record<string, unknown>, ctx: JobCont
       learnDraft: (statement, opts) => ctx.memory.learn(statement, opts),
       noteContradiction: (a, b, reason) => ctx.memory.noteContradiction(a, b, reason),
       canNoteContradiction: async (matchedId) => {
+        if (typeof ctx.memory.canNoteContradiction === 'function') {
+          return ctx.memory.canNoteContradiction(matchedId)
+        }
         const row = await ctx.memory.getById(matchedId)
         if (!row || row.status !== 'active') return false
         const meta = row as unknown as Record<string, unknown>
-        return !row.pack && !meta._pack && !meta._remote && !meta._store
+        return !row.pack && !meta._pack && !meta._storeScope && !meta._fromRemoteStore
       },
     },
     plan,

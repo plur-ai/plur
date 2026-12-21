@@ -205,6 +205,12 @@ export function memoryAccess(plur: Plur, caller: MemoryCaller): ExtensionMemory 
       }), undefined)
     },
 
+    async canNoteContradiction(id) {
+      may()
+      const row = await plur.rowForChange(id)
+      return Boolean(row && row.status === 'active' && !elsewhere(row) && await there(row))
+    },
+
     async noteContradiction(a, b, reason) {
       may()
       const rows = await Promise.all([a, b].map(id => plur.rowForChange(id)))

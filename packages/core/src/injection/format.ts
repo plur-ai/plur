@@ -30,7 +30,8 @@ import {
   type WireEngram,
 } from '../inject.js'
 import { packNameOf } from '../internal-meta.js'
-import { isPackProjected, projectedPackMembership } from '../packs/projection.js'
+import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
+import { loadProjectedPackMembership } from '../plur/pack-projection.js'
 import { logger } from '../logger.js'
 import { BOOKKEEPING_RESERVE_MS } from '../plur/helpers.js'
 import type { ServePass } from '../plur/serve-pass.js'
@@ -131,11 +132,12 @@ function filterPermittedCorpus(
   allEngrams: Engram[],
   allPacks: LoadedPack[],
   permitted: readonly string[] | undefined,
+  projectedOverride?: ProjectedPackMembership,
 ): { engrams: Engram[]; packs: LoadedPack[] } {
   const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
   // Compute projected-pack membership BEFORE scope filtering so a pack projected
   // into a narrower `--scope` can never fall back to its raw `global` disk artifact.
-  const projected = projectedPackMembership(allEngrams)
+  const projected = projectedOverride ?? projectedPackMembership(allEngrams)
   // Raw unprojected disk pack rows carry `_pack` without `_projected_pack`; never
   // score them a second time under personal rules — keep projected rows as the runtime source of truth.
   const withoutPacks = allEngrams.filter(
@@ -374,7 +376,10 @@ export async function formatInjection(
   embeddingBoosts = merged.embeddingBoosts
   const storeOrder = merged.storeOrder
 
-  const { engrams, packs } = filterPermittedCorpus(allEngrams, allPacks, options?.scopes)
+  const projectedOverride = (storePool !== null || Boolean(plur._remoteOnly))
+    ? await loadProjectedPackMembership(plur)
+    : undefined
+  const { engrams, packs } = filterPermittedCorpus(allEngrams, allPacks, options?.scopes, projectedOverride)
   const selection = 'unified' as const
   const includePinned = options?.include_pinned !== false
   const unifiedResult = await plur._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,

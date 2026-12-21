@@ -159,14 +159,32 @@ function readCursorRuleFile(filepath: string, allowedRoot: string, label: string
   }
 }
 
+function isSafeDirInside(dir: string, root: string): boolean {
+  try {
+    const st = lstatSync(dir)
+    if (!st.isDirectory() || st.isSymbolicLink()) return false
+    const realRoot = realpathSync(root)
+    const realDir = realpathSync(dir)
+    return realDir === realRoot || realDir.startsWith(realRoot + sep)
+  } catch {
+    return false
+  }
+}
+
 export function loadCursorMemory(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): MemoryEntry[] {
   const entries: MemoryEntry[] = []
-  const rulesDir = env.CURSOR_RULES_DIR?.trim() || join(cwd, '.cursor', 'rules')
+  const explicitRulesDir = env.CURSOR_RULES_DIR?.trim()
+  const rulesDir = explicitRulesDir || join(cwd, '.cursor', 'rules')
+  const allowedRoot = explicitRulesDir || cwd
   try {
-    const files = readdirSync(rulesDir).filter(f => f.endsWith('.mdc') || f.endsWith('.md')).sort()
-    for (const f of files) {
-      const entry = readCursorRuleFile(join(rulesDir, f), rulesDir, f)
-      if (entry) entries.push(entry)
+    if (!explicitRulesDir && (!isSafeDirInside(join(cwd, '.cursor'), cwd) || !isSafeDirInside(rulesDir, cwd))) {
+      // Symlinked .cursor or .cursor/rules escaping cwd is ignored.
+    } else {
+      const files = readdirSync(rulesDir).filter(f => f.endsWith('.mdc') || f.endsWith('.md')).sort()
+      for (const f of files) {
+        const entry = readCursorRuleFile(join(rulesDir, f), allowedRoot, f)
+        if (entry) entries.push(entry)
+      }
     }
   } catch { /* no rules directory */ }
   const legacy = readCursorRuleFile(join(cwd, '.cursorrules'), cwd, '.cursorrules')

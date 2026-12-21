@@ -22,9 +22,15 @@ import { carriedTexts } from '../suppression-store.js'
 import { liftCommand } from './forget-matching.js'
 import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
 
+import { knownExtensionNames } from '../extensions/slots.js'
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
-import { validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
+import {
+  validateEpistemic,
+  validateMeasuredUnder,
+  validateReconsiderWhen,
+  validateVerticals,
+} from '../verticals.js'
 
 type RoutedScopeMarker = { scope: string; confidence: number; reason: string }
 type UnscopedScopeResolution = { scope: string; routed: RoutedScopeMarker | null; refusedShared: RoutedScopeMarker | null }
@@ -70,6 +76,9 @@ export interface ScopeGuardsMethods {
 
   /** @internal */
   _guardSensitiveScope(statement: string, context?: LearnContext): Promise<SensitiveScopeGuardResult>
+
+  /** @internal */
+  _validateLearnMetadata(context: LearnContext | undefined): void
 
   /** @internal */
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined
@@ -351,15 +360,24 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     }
   },
 
+  _validateLearnMetadata(context: LearnContext | undefined): void {
+    validateLearnStructuredData(context?.structured_data, {
+      extraReservedKeys: knownExtensionNames(this.paths.root),
+    })
+    validateVerticals(context?.verticals)
+    validateEpistemic(context?.epistemic)
+    validateReconsiderWhen(context?.reconsider_when)
+    this._validatedMeasuredUnder(context)
+  },
+
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined {
     const raw = context?.measured_under
     if (raw === undefined || raw === null) return undefined
-    const parsed = MeasuredUnderSchema.safeParse(raw)
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
-      throw new TypeError(`plur.learn: invalid measured_under — ${issues}. Every dimension must be a string.`)
+    try {
+      return validateMeasuredUnder(raw)
+    } catch (err) {
+      throw new TypeError(`plur.learn: invalid measured_under — ${(err as Error).message}. Every dimension must be a string.`)
     }
-    return parsed.data
   },
 
   admitWrite(request: WriteRequest): WriteAdmission {
@@ -400,10 +418,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     }
     // Core structured fields + custom JSON keys and v2.1 metadata validated before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
-    validateLearnStructuredData(context?.structured_data)
-    validateVerticals(context?.verticals)
-    validateEpistemic(context?.epistemic)
-    validateReconsiderWhen(context?.reconsider_when)
+    this._validateLearnMetadata(context)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
       throw new TypeError(`plur.${fn}: actor must be "owner" or "agent", got ${String(context.actor)}`)
     }

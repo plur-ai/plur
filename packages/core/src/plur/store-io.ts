@@ -19,7 +19,7 @@ import {
 import { guardPackRows } from '../packs/load-guard.js'
 import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
-import { loadProjectedPackRows } from './pack-projection.js'
+import { loadProjectedPackMembership, loadProjectedPackRows } from './pack-projection.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -278,7 +278,11 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // A scope that is not a deliverable team scope (a hand-written `user:`
     // one) reads packs only.
     const ro = this._remoteOnly.scope
-    return await this._loadSecondaryAndPacks({ remoteOnlyScope: ro && this._isDeliverableTeamScope(ro) ? ro : null })
+    const excludeProjected = await loadProjectedPackMembership(this)
+    return await this._loadSecondaryAndPacks({
+      remoteOnlyScope: ro && this._isDeliverableTeamScope(ro) ? ro : null,
+      excludeProjected,
+    })
   },
 
   _loadInstalledPacks(): LoadedPack[] {

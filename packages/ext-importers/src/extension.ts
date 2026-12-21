@@ -4,8 +4,23 @@ import type { FieldMapping, ImportRecord } from './types.js'
 import { getImportSource, listImportSources } from './registry.js'
 
 const MAX_EXTENSION_RECORDS = 500
+const MAX_EXTENSION_CONTENT_BYTES = 2 * 1024 * 1024
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+
+function validateInlineContent(from: string, raw: unknown): string {
+  if (from === 'gp-engram') {
+    throw new Error('importers: "gp-engram" reads a local SQLite database and is only available via the CLI ("plur import --from gp-engram --file <path>")')
+  }
+  if (typeof raw !== 'string') {
+    throw new Error('importers: extension operations require inline "content" (arbitrary local "file" paths are refused; use "plur import --from <source> --file <path>" from the CLI)')
+  }
+  const bytes = Buffer.byteLength(raw, 'utf8')
+  if (bytes > MAX_EXTENSION_CONTENT_BYTES) {
+    throw new Error(`importers: inline "content" is ${bytes} bytes; limit is ${MAX_EXTENSION_CONTENT_BYTES} bytes`)
+  }
+  return raw
+}
 
 function parseImportArgs(args: Record<string, unknown>): {
   from: string
@@ -15,12 +30,9 @@ function parseImportArgs(args: Record<string, unknown>): {
   mapping?: FieldMapping
 } {
   const from = str(args.from)
-  const file = str(args.file)
-  const content = typeof args.content === 'string' ? args.content : undefined
   if (!from) throw new Error('importers: "from" is required (generic | mem0 | gp-engram)')
-  if (content === undefined) {
-    throw new Error('importers: extension operations require inline "content" (arbitrary local "file" paths are refused; use "plur import --from <source> --file <path>" from the CLI)')
-  }
+  const content = validateInlineContent(from, args.content)
+  const file = str(args.file)
   const scope = str(args.scope) || undefined
   const mapping = args.mapping && typeof args.mapping === 'object' ? args.mapping as FieldMapping : undefined
   const defaultFile = from === 'mem0' ? 'inline.json' : 'inline.jsonl'

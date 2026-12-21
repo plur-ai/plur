@@ -1,6 +1,7 @@
 import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
-import { validateLearnStructuredData } from '../enrich.js'
+import { RESERVED_STRUCTURED_DATA_KEYS, validateLearnStructuredData } from '../enrich.js'
+import { knownExtensionNames } from '../extensions/slots.js'
 import { deepJsonEqual, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { applyFeedbackSignal } from '../feedback.js'
@@ -329,9 +330,12 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
       : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
+    const extNames = knownExtensionNames(this.paths.root)
     const nonInternalSd = hit.structured_data && typeof hit.structured_data === 'object'
       ? Object.fromEntries(
-        Object.entries(hit.structured_data as Record<string, unknown>).filter(([k]) => !k.startsWith('_')),
+        Object.entries(hit.structured_data as Record<string, unknown>).filter(
+          ([k]) => !k.startsWith('_') && !RESERVED_STRUCTURED_DATA_KEYS.has(k) && !extNames.has(k),
+        ),
       )
       : undefined
     const copy: Engram = {

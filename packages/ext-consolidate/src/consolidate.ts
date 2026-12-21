@@ -159,9 +159,26 @@ function nonEmptyArray<T>(xs: readonly T[] | undefined): readonly T[] | undefine
   return Array.isArray(xs) && xs.length > 0 ? xs : undefined
 }
 
+const IGNORED_SD_KEYS = new Set([
+  'body', 'kind', 'enrichment', 'consolidation', 'extraction',
+  'pin_request', 'pack_tombstone', 'meta', 'original_statement',
+])
+
+function customStructuredDataOf(e: Engram): Record<string, unknown> | undefined {
+  const sd = (e as { structured_data?: Record<string, unknown> }).structured_data
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(sd)) {
+    if (k.startsWith('_') || IGNORED_SD_KEYS.has(k) || v === undefined) continue
+    out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function memberDiffersFromBase(e: Engram, base: Engram): boolean {
   const pairs: Array<[unknown, unknown]> = [
     [structuredBodyOf(e), structuredBodyOf(base)],
+    [customStructuredDataOf(e), customStructuredDataOf(base)],
     [nonEmptyString(e.rationale), base.rationale],
     [e.dual_coding, base.dual_coding],
     [e.verticals, base.verticals],
@@ -686,13 +703,8 @@ const RELATION_KEYS = ['broader', 'narrower', 'related', 'conflicts', 'supersede
 type RelationKey = typeof RELATION_KEYS[number]
 type Relations = Record<RelationKey, string[]>
 
-function emptyRelations(): Relations {
-  return { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
-}
-
-function uniq<T>(xs: Iterable<T>): T[] {
-  return [...new Set(xs)]
-}
+const emptyRelations = (): Relations => ({ broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] })
+const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)]
 
 const COMMITMENT_RANK: Record<string, number> = { exploring: 0, leaning: 1, decided: 2, locked: 3 }
 /** Higher is more restrictive; an unknown value counts as private. */
@@ -825,9 +837,10 @@ export function mergeEngrams(
   delete (out as { pinned_tier?: unknown }).pinned_tier
   delete (out as { pinned_priority?: unknown }).pinned_priority
 
-  const sd = { ...((base as { structured_data?: Record<string, unknown> }).structured_data ?? {}) }
-  delete sd._outbox
-  delete sd.pin_request
+  const inheritedSd: Record<string, unknown> = {}
+  for (const member of members) Object.assign(inheritedSd, structuredClone(customStructuredDataOf(member) ?? {}))
+  const sd = { ...inheritedSd, ...((base as { structured_data?: Record<string, unknown> }).structured_data ?? {}) }
+  delete sd._outbox; delete sd.pin_request
   sd.consolidation = { from: members.map(e => e.id), plan_id: m.planId, cluster_id: m.clusterId, at: m.now }
   out.structured_data = sd
 

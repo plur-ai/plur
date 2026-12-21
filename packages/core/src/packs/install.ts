@@ -108,6 +108,11 @@ export interface InstallOptions {
   /** Target directory under `packsDir` to replace in place (used by `updatePack`). */
   targetDir?: string
   /**
+   * True when the caller explicitly passed a `--scope` override (distinct from
+   * `updatePack` inheriting the pack's recorded install scope).
+   */
+  explicitScope?: boolean
+  /**
    * Override the prompt-injection block. Secrets and private-visibility engrams
    * are ALWAYS blocked regardless; there is no option for those, by design
    * (ENGRAM-STANDARD-v1 §5.6.1 step 2).

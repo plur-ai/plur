@@ -117,6 +117,11 @@ function countForget(engram: Engram, force: boolean | undefined, reason: string 
     engram.status = 'retired'
     engram.updated_at = now.toISOString()
     if (reason && !engram.rationale) engram.rationale = `Retired: ${reason}`
+    if (engram.structured_data && 'pack_tombstone' in engram.structured_data) {
+      const rest = { ...engram.structured_data }
+      delete rest.pack_tombstone
+      engram.structured_data = Object.keys(rest).length > 0 ? rest : undefined
+    }
   }
   return { before, after }
 }

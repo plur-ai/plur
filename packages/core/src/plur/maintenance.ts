@@ -504,7 +504,8 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     this._assertWritable()
     const existing = await this._loadAllEngrams()
     const result = await installPack(this.paths.packs, source, existing, opts)
-    const projection = await projectInstalledPack(this, result, { explicitScope: opts?.scope !== undefined })
+    const explicitScope = opts?.explicitScope ?? (opts?.scope !== undefined)
+    const projection = await projectInstalledPack(this, result, { explicitScope })
     if (projection) result.projection = projection
     return result
   },
@@ -516,7 +517,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
     this._assertWritable()
     const result = uninstallPack(this.paths.packs, name)
-    const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name, result.name)
+    const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name, result.dir)
     return { ...result, retired_engrams: retired }
   },
 

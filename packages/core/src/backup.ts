@@ -17,6 +17,7 @@ import { parseEngramEntry } from './engrams.js'
 import { logger } from './logger.js'
 import { atomicWrite } from './atomic-write.js'
 import { BACKUP_DIR, readLastWritten, recordLastWritten } from './backup-marker.js'
+import { withLock } from './file-lock.js'
 
 export { BACKUP_DIR, recordLastWritten }
 
@@ -309,16 +310,27 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
 /** Queue snapshots, kept for as long as the store snapshot of the same day. */
 const QUEUE_SNAPSHOT = /^outbox-(\d{4}-\d{2}-\d{2})\.yaml$/
 /** Projected pack snapshots, kept alongside the store snapshot of the same day. */
-const PROJECTED_PACKS_SNAPSHOT = /^projected-engrams-(\d{4}-\d{2}-\d{2})\.yaml$/
+const PROJECTED_PACKS_SNAPSHOT = /^projected-engrams-(\d{4}-\d{2}-\d{2})\.yaml(?:\.sha256)?$/
 
 /**
  * Copy projected pack engrams (`packs/projected-engrams.yaml`) beside the daily
- * store snapshot so pack feedback, rescopes, and forget tombstones survive restore.
+ * store snapshot under its store lock, validating its bytes and writing a `.sha256` sidecar.
  */
 function snapshotProjectedPacks(root: string, storePath: string, stamp: string, mode: number | undefined): void {
   const proj = path.join(path.dirname(storePath), 'packs', 'projected-engrams.yaml')
-  if (!fs.existsSync(proj)) return
-  writeFileDurable(path.join(root, BACKUP_DIR, `projected-engrams-${stamp}.yaml`), fs.readFileSync(proj), mode)
+  if (path.resolve(proj) === path.resolve(storePath) || !fs.existsSync(proj)) return
+  withLock(proj, () => {
+    if (!fs.existsSync(proj)) return
+    const bytes = fs.readFileSync(proj)
+    const validity = validateStoreBytes(bytes)
+    if (!validity.ok) {
+      logger.warning(`[plur:backup] skipping projected-engrams snapshot (${validity.reasons.join('; ')})`)
+      return
+    }
+    const dest = path.join(root, BACKUP_DIR, `projected-engrams-${stamp}.yaml`)
+    writeFileDurable(dest, bytes, mode)
+    writeFileDurable(`${dest}.sha256`, Buffer.from(`${sha256(bytes)}  ${path.basename(dest)}\n${validity.count} engrams\n`, 'utf8'), mode)
+  })
 }
 
 /** Remove projected-pack snapshots whose store snapshot is gone. */

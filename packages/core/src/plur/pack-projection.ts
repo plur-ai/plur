@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
+import { loadEngrams, matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
+import { knownExtensionNames } from '../extensions/slots.js'
 import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
 import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -9,11 +10,13 @@ import type { InstallOptions, InstallResult } from '../packs/install.js'
 import { isTransientPackDir, loadPack } from '../packs/load.js'
 import { guardPackRows } from '../packs/load-guard.js'
 import {
+  type ProjectedPackMembership,
   type ProjectionDiff,
   isPackProjected,
   projectPackEngramsIntoRows,
   projectedPackMembership,
   retirePackProjectionsFileSync,
+  retirePackProjectionsInRows,
 } from '../packs/projection.js'
 import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import type { Engram } from '../schemas/engram.js'
@@ -69,8 +72,12 @@ function enforceProjectedRowInvariants(row: Engram): Engram {
     ...row,
     ...(row.commitment === 'locked' ? { commitment: 'decided' as const } : {}),
   }
-  delete (next as { pinned?: unknown }).pinned
-  delete (next as { pinned_tier?: unknown }).pinned_tier
+  const rec = next as Record<string, unknown>
+  delete rec.pinned
+  delete rec.pinned_tier
+  delete rec.pinned_priority
+  delete rec.locked_at
+  delete rec.locked_reason
   if (typeof next.pack === 'string' && next.pack.length > 0) {
     return { ...next, _pack: next.pack, _projected_pack: true } as Engram
   }
@@ -97,6 +104,14 @@ export async function loadProjectedPackRows(plur: Plur): Promise<Engram[]> {
   return rows.map(enforceProjectedRowInvariants)
 }
 
+/** Return projected-pack membership metadata (`ids`, `packs`, `dirs` only) from `packs/projected-engrams.yaml`. */
+export async function loadProjectedPackMembership(plur: Plur): Promise<ProjectedPackMembership> {
+  const projPath = packProjectionsPath(plur)
+  if (!fs.existsSync(projPath)) return projectedPackMembership([])
+  const rows = plur._remoteOnly ? loadEngrams(projPath) : await plur._loadCached(projPath)
+  return projectedPackMembership(rows)
+}
+
 export async function projectInstalledPack(
   plur: Plur,
   result: InstallResult,
@@ -116,13 +131,17 @@ export async function projectInstalledPack(
     const retireReason = result.previous_version && result.version
       ? `pack_updated:${packName}:${result.previous_version}->${result.version}`
       : `pack_updated:${packName}`
-    const existing = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
+    let existing = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
+    for (const staleDir of result.superseded ?? []) {
+      existing = retirePackProjectionsInRows(existing, packName, nowIso, `pack_superseded:${staleDir}`, staleDir).rows
+    }
     const projected = projectPackEngramsIntoRows(existing, packName, incoming, {
       targetScope: result.target_scope,
       nowIso,
       retireReason,
       packDir: dirName,
       explicitScope: opts?.explicitScope,
+      extraReservedKeys: knownExtensionNames(plur.paths.root),
     })
     if (projected.rows.length > 0 || existing.length > 0) {
       await plur._writeEngrams(projPath, projected.rows, { allowShrink: false })
@@ -182,7 +201,7 @@ function buildUpdateInstallOptions(
   targetDir?: string,
 ): InstallOptions {
   const effectiveScope = opts.scope ?? recordedScope
-  const out: InstallOptions = { requireScope: true }
+  const out: InstallOptions = { requireScope: true, explicitScope: opts.scope !== undefined }
   if (targetDir !== undefined) out.targetDir = targetDir
   if (effectiveScope !== undefined) out.scope = effectiveScope
   if (opts.acceptGlobal === true) out.acceptGlobal = true

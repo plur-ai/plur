@@ -106,6 +106,8 @@ export interface ExtensionMemory extends ExtensionMemoryReads {
   update(id: string, change: ExtensionMemoryUpdate): Promise<SavedMemory>
   /** Put a contradiction between two of the owner's own memories on their review list. It resolves nothing. */
   noteContradiction(a: string, b: string, reason: string): Promise<void>
+  /** Pre-flight check matching `noteContradiction`: true when `id` is an active local primary memory linkable here. */
+  canNoteContradiction?(id: string): Promise<boolean>
 }
 
 /** What every hook receives beside its event. */

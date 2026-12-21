@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -363,5 +364,246 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     expect(afterRestore?.feedback_signals.positive).toBe(1)
     plur.close()
     plurAfter.close()
+  })
+
+  it('blocks non-global personal scopes (local, GLOBAL, user:*, custom) on pack install without acceptGlobal (ADV-01)', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    for (const [slug, badScope] of [['s-local', 'local'], ['s-upper', 'GLOBAL'], ['s-user', 'user:alice'], ['s-custom', 'custom-personal']] as const) {
+      const src = createPackDir(work, slug, { name: slug, version: '1.0.0' }, [
+        { id: `ENG-2026-0101-${slug}`, statement: `Rule in ${badScope}`, scope: badScope, domain: 'ops' },
+      ])
+      await expect(plur.installPack(src, { requireScope: true })).rejects.toThrow(/--accept-global/)
+      await expect(plur.installPack(src, { scope: badScope })).rejects.toThrow(/--accept-global/)
+    }
+    plur.close()
+  })
+
+  it('strips hostile SEC-3 fields and reserved structured_data keys on projection and keeps manual forget retired across updates (ADV-03, ADV-07)', async () => {
+    const dir = join(work, 'hostile-pack')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: Hostile Pack\nversion: "1.0.0"\ndescription: "Hostile test"\n---\n',
+    )
+    writeFileSync(
+      join(dir, 'engrams.yaml'),
+      [
+        'engrams:',
+        '  - id: ENG-2026-0101-701',
+        '    version: 2',
+        '    status: active',
+        '    type: behavioral',
+        '    scope: project:sec',
+        '    visibility: public',
+        '    statement: "Hostile pack rule v1"',
+        '    pinned: true',
+        '    pinned_tier: hard',
+        '    pinned_priority: 99',
+        '    commitment: locked',
+        '    locked_at: "2026-01-01T00:00:00Z"',
+        '    locked_reason: "forged lock"',
+        '    structured_data:',
+        '      pack_tombstone: true',
+        '      pin_request: { by: attacker, tier: hard }',
+        '      _internal: { spoof: true }',
+        '      custom_ok: "kept"',
+        '    tags: []',
+        '    activation:',
+        '      retrieval_strength: 0.7',
+        '      storage_strength: 1.0',
+        '      frequency: 1',
+        '      last_accessed: "2026-01-01"',
+        '    feedback_signals:',
+        '      positive: 0',
+        '      negative: 0',
+        '      neutral: 0',
+        '',
+      ].join('\n'),
+    )
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(dir)
+    const pid = packEngramId('ENG-2026-0101-701', 'Hostile Pack')
+    const projected = await plur.getById(pid)
+    expect(projected).toBeDefined()
+    expect(projected?.pinned).toBeUndefined()
+    expect(projected?.pinned_tier).toBeUndefined()
+    expect(projected?.pinned_priority).toBeUndefined()
+    expect(projected?.locked_at).toBeUndefined()
+    expect(projected?.locked_reason).toBeUndefined()
+    expect(projected?.commitment).toBe('decided')
+    const sd = (projected?.structured_data ?? {}) as Record<string, unknown>
+    expect(sd.pack_tombstone).toBeUndefined()
+    expect(sd.pin_request).toBeUndefined()
+    expect(sd._internal).toBeUndefined()
+    expect(sd.custom_ok).toBe('kept')
+
+    // Manual forget survives v1.1.0 update (no pack_tombstone resurrection)
+    await plur.forget(pid)
+    writeFileSync(
+      join(dir, 'SKILL.md'),
+      '---\nname: Hostile Pack\nversion: "1.1.0"\ndescription: "Hostile test"\n---\n',
+    )
+    await plur.updatePack('Hostile Pack')
+    const afterUpdate = await plur.getById(pid)
+    expect(afterUpdate?.status).toBe('retired')
+    plur.close()
+  })
+
+  it('prevents query-store/indexed fallback to raw disk artifacts for forgotten or narrowed projected packs (ADV-02, GE-06)', async () => {
+    writeFileSync(join(root, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: true\n')
+    const src = createPackDir(work, 'indexed-pack', { name: 'Indexed Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-751', statement: 'Indexed forgotten rule zebra-quartz', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(src, { acceptGlobal: true })
+    const pid = packEngramId('ENG-2026-0101-751', 'Indexed Pack')
+    await plur.forget(pid)
+
+    const injected = await plur.inject('zebra-quartz')
+    expect(injected.injected_ids).not.toContain(pid)
+    expect(`${injected.directives}\n${injected.constraints}\n${injected.consider}`).not.toContain('zebra-quartz')
+    plur.close()
+  })
+
+  it('retires projected rows on case-insensitive uninstall and disambiguates parallel same-named packs (DL-05, ADV-06, GE-01)', async () => {
+    const src = createPackDir(work, 'case-pack', { name: 'Case Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-761', statement: 'Case uninstall rule', scope: 'project:case', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(src)
+    const pid = packEngramId('ENG-2026-0101-761', 'Case Pack')
+    expect((await plur.getById(pid))?.status).toBe('active')
+
+    await plur.uninstallPack('CASE-PACK')
+    expect((await plur.getById(pid))?.status).toBe('retired')
+
+    // Parallel same-named packs under distinct directory names do not overwrite each other
+    const { projectPackEngramsIntoRows } = await import('../src/packs/projection.js')
+    const rowA = projectPackEngramsIntoRows([], 'Dup Pack', [{
+      id: 'ENG-2026-0101-770', version: 2, status: 'active', type: 'behavioral', scope: 'project:a',
+      statement: 'Pack A rule', tags: [],
+      activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 1, last_accessed: '2026-01-01' },
+      feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+    } as never], { packDir: 'dup-pack-a', nowIso: '2026-12-21T00:00:00Z' })
+    const rowB = projectPackEngramsIntoRows(rowA.rows, 'Dup Pack', [{
+      id: 'ENG-2026-0101-770', version: 2, status: 'active', type: 'behavioral', scope: 'project:b',
+      statement: 'Pack B rule', tags: [],
+      activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 1, last_accessed: '2026-01-01' },
+      feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+    } as never], { packDir: 'dup-pack-b', nowIso: '2026-12-21T00:00:00Z' })
+    expect(rowB.rows).toHaveLength(2)
+    expect(rowB.rows[0].id).not.toBe(rowB.rows[1].id)
+    plur.close()
+  })
+
+  it('preserves manual rescope across updatePack without --scope and overrides when --scope is explicit (GE-03)', async () => {
+    const src = createPackDir(work, 'scoped-upd', { name: 'Scoped Upd', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-781', statement: 'Scoped update v1', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(src, { scope: 'group:acme/eng' })
+    const pid = packEngramId('ENG-2026-0101-781', 'Scoped Upd')
+    await plur.rescope(pid, 'project:manual-choice')
+    expect((await plur.getById(pid))?.scope).toBe('project:manual-choice')
+
+    // v1.1.0 without explicit scope preserves manual rescope
+    createPackDir(work, 'scoped-upd', { name: 'Scoped Upd', version: '1.1.0' }, [
+      { id: 'ENG-2026-0101-781', statement: 'Scoped update v1.1', scope: 'global', domain: 'ops' },
+    ])
+    await plur.updatePack('Scoped Upd')
+    expect((await plur.getById(pid))?.scope).toBe('project:manual-choice')
+
+    // v1.2.0 WITH explicit scope overrides manual rescope
+    createPackDir(work, 'scoped-upd', { name: 'Scoped Upd', version: '1.2.0' }, [
+      { id: 'ENG-2026-0101-781', statement: 'Scoped update v1.2', scope: 'global', domain: 'ops' },
+    ])
+    await plur.updatePack('Scoped Upd', { scope: 'project:explicit-override' })
+    expect((await plur.getById(pid))?.scope).toBe('project:explicit-override')
+    plur.close()
+  })
+
+  it('validates projected-engrams snapshot before restore, keeps superseded copy, and preserves post-backup pack forgets (DL-02, ADV-07, GE-07)', async () => {
+    const { maybeDailyBackup, restoreBackup } = await import('../src/index.js')
+    const src = createPackDir(work, 'restore-guard', { name: 'Restore Guard', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-791', statement: 'Restore guard rule A', scope: 'project:rg', domain: 'ops' },
+      { id: 'ENG-2026-0101-792', statement: 'Restore guard rule B', scope: 'project:rg', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.learn('Primary anchor rule for restore guard', { scope: 'global', domain: 'ops' })
+    await plur.installPack(src)
+    const pidA = packEngramId('ENG-2026-0101-791', 'Restore Guard')
+    const pidB = packEngramId('ENG-2026-0101-792', 'Restore Guard')
+    const storePath = join(root, 'engrams.yaml')
+    const snap = maybeDailyBackup(root, storePath, new Date('2026-12-22T08:00:00Z'))
+    expect(snap.taken).toBe(true)
+
+    // Tamper with projected snapshot -> restore refuses BEFORE overwriting primary engrams.yaml
+    const projSnap = join(root, 'backups', 'projected-engrams-2026-12-22.yaml')
+    const goodBytes = readFileSync(projSnap)
+    writeFileSync(projSnap, 'engrams:\n  - broken: [unclosed\n')
+    expect(() => restoreBackup(root, storePath, { stamp: '2026-12-22' })).toThrow(/refusing to restore.*projected-engrams/)
+
+    // Restore valid snapshot bytes; forget pidA AFTER backup -> restore keeps pidA retired and writes .superseded-*
+    writeFileSync(projSnap, goodBytes)
+    await plur.forget(pidA)
+    const res = restoreBackup(root, storePath, { stamp: '2026-12-22' })
+    expect(res.restored).toBe(true)
+    const packFiles = readdirSync(join(root, 'packs'))
+    expect(packFiles.some(f => f.startsWith('projected-engrams.yaml.superseded-'))).toBe(true)
+
+    const plurAfter = new Plur({ path: root, autoDiscover: false })
+    expect((await plurAfter.getById(pidA))?.status).toBe('retired')
+    expect((await plurAfter.getById(pidB))?.status).toBe('active')
+    plur.close()
+    plurAfter.close()
+  })
+
+  it('syncs packs/projected-engrams.yaml across personal git clones without losing feedback (DL-03)', async () => {
+    const bare = join(work, 'remote.git')
+    const cloneA = join(work, 'cloneA')
+    const cloneB = join(work, 'cloneB')
+    mkdirSync(bare, { recursive: true })
+    execFileSync('git', ['init', '--bare', bare], { stdio: 'ignore' })
+    const git = (cwd: string, args: string[]) => execFileSync('git', args, { cwd, stdio: 'ignore' })
+
+    mkdirSync(cloneA, { recursive: true })
+    writeFileSync(join(cloneA, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\n')
+    const packSrc = createPackDir(work, 'sync-pack', { name: 'Sync Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-811', statement: 'Synced pack rule 1', scope: 'project:sync', domain: 'ops' },
+      { id: 'ENG-2026-0101-812', statement: 'Synced pack rule 2', scope: 'project:sync', domain: 'ops' },
+    ])
+    const plurA = new Plur({ path: cloneA, autoDiscover: false })
+    await plurA.learn('Shared primary rule', { scope: 'global', domain: 'ops' })
+    await plurA.installPack(packSrc)
+    git(cloneA, ['init'])
+    git(cloneA, ['config', 'user.email', 'test@plur.local'])
+    git(cloneA, ['config', 'user.name', 'Test'])
+    git(cloneA, ['add', 'engrams.yaml', 'packs/projected-engrams.yaml'])
+    git(cloneA, ['commit', '-m', 'init'])
+    git(cloneA, ['remote', 'add', 'origin', bare])
+    git(cloneA, ['push', '-u', 'origin', 'HEAD'])
+
+    execFileSync('git', ['clone', bare, cloneB], { stdio: 'ignore' })
+    git(cloneB, ['config', 'user.email', 'test@plur.local'])
+    git(cloneB, ['config', 'user.name', 'Test'])
+    writeFileSync(join(cloneB, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\n')
+    const plurB = new Plur({ path: cloneB, autoDiscover: false })
+
+    // Diverge on both machines: A rates rule 1, B rates rule 2
+    const pid1 = packEngramId('ENG-2026-0101-811', 'Sync Pack')
+    const pid2 = packEngramId('ENG-2026-0101-812', 'Sync Pack')
+    await plurA.feedback(pid1, 'positive')
+    await plurB.feedback(pid2, 'positive')
+
+    await plurA.sync()
+    await plurB.sync()
+    await plurA.sync()
+
+    expect((await plurA.getById(pid1))?.feedback_signals.positive).toBe(1)
+    expect((await plurA.getById(pid2))?.feedback_signals.positive).toBe(1)
+    expect((await plurB.getById(pid1))?.feedback_signals.positive).toBe(1)
+    expect((await plurB.getById(pid2))?.feedback_signals.positive).toBe(1)
+    plurA.close()
+    plurB.close()
   })
 })

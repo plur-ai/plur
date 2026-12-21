@@ -695,6 +695,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       syncIndex: () => this._syncIndex(),
       offendingHitsForScope: (statement: string, scope: string) => this._offendingHitsForScope(statement, scope),
       admit: (statement: string, context?: LearnAsyncContext) => {
+        this._validateLearnMetadata(context)
         const content = learnContextContent(context)
         const admitted = this._admitWrite({
           operation: 'learn', caller: 'plur.learnAsync', statement, fields: content, visibility: context?.visibility,

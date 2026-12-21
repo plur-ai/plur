@@ -7,8 +7,10 @@
  */
 import {
   EpistemicSchema,
+  MeasuredUnderSchema,
   VERTICAL_NAMESPACE_RE,
   type Epistemic,
+  type MeasuredUnder,
   type Verticals,
 } from './schemas/engram.js'
 
@@ -29,6 +31,18 @@ export const MAX_RECONSIDER_WHEN_ITEMS = 20
 
 /** Maximum character length of a single `reconsider_when` trigger string. */
 export const MAX_RECONSIDER_WHEN_ITEM_CHARS = 400
+
+/** Maximum number of `evidence_refs` or `contradictory_refs` pointers on an `epistemic` block. */
+export const MAX_EPISTEMIC_REFS = 32
+
+/** Maximum character length of a single epistemic reference string. */
+export const MAX_EPISTEMIC_REF_CHARS = 300
+
+/** Maximum number of dimensions on a `measured_under` block. */
+export const MAX_MEASURED_UNDER_KEYS = 24
+
+/** Maximum character length of a single `measured_under` dimension key or value. */
+export const MAX_MEASURED_UNDER_VALUE_CHARS = 400
 
 /** Keys forbidden at any nesting depth to prevent prototype pollution. */
 export const FORBIDDEN_NESTED_KEYS: ReadonlySet<string> = new Set([
@@ -118,9 +132,20 @@ export function validateVerticals(raw: unknown): Verticals | undefined {
   return out
 }
 
-const trimStringList = (xs: string[] | undefined): string[] | undefined => {
+function trimBoundedRefList(xs: string[] | undefined, field: string): string[] | undefined {
   if (!xs) return undefined
-  const cleaned = xs.map(s => s.trim()).filter(Boolean)
+  if (xs.length > MAX_EPISTEMIC_REFS) {
+    throw new TypeError(`epistemic.${field}: at most ${MAX_EPISTEMIC_REFS} refs allowed (got ${xs.length})`)
+  }
+  const cleaned: string[] = []
+  for (let i = 0; i < xs.length; i++) {
+    const trimmed = xs[i].trim()
+    if (!trimmed) continue
+    if (trimmed.length > MAX_EPISTEMIC_REF_CHARS) {
+      throw new TypeError(`epistemic.${field}[${i}]: exceeds ${MAX_EPISTEMIC_REF_CHARS} characters`)
+    }
+    cleaned.push(trimmed)
+  }
   return cleaned.length > 0 ? cleaned : undefined
 }
 
@@ -133,14 +158,42 @@ export function validateEpistemic(raw: unknown): Epistemic | undefined {
     throw new TypeError(`epistemic: invalid value — ${issues}`)
   }
   const { status, failure_cause, evidence_refs, contradictory_refs } = parsed.data
-  const evidence = trimStringList(evidence_refs)
-  const contradictory = trimStringList(contradictory_refs)
+  const evidence = trimBoundedRefList(evidence_refs, 'evidence_refs')
+  const contradictory = trimBoundedRefList(contradictory_refs, 'contradictory_refs')
   return {
     status,
     ...(failure_cause ? { failure_cause } : {}),
     ...(evidence ? { evidence_refs: evidence } : {}),
     ...(contradictory ? { contradictory_refs: contradictory } : {}),
   }
+}
+
+function validateMeasuredUnderEntry(k: string, v: unknown): string {
+  if (FORBIDDEN_NESTED_KEYS.has(k) || k.length === 0 || k.length > 64) {
+    throw new TypeError(`invalid dimension key "${k}"`)
+  }
+  if (typeof v !== 'string') throw new TypeError(`${k}: expected string, got ${typeof v}`)
+  if (v.length > MAX_MEASURED_UNDER_VALUE_CHARS) {
+    throw new TypeError(`${k}: exceeds ${MAX_MEASURED_UNDER_VALUE_CHARS} characters`)
+  }
+  return v
+}
+
+/** Validate a `measured_under` record: plain string-only dimensions, bounded count/length, no prototype keys. */
+export function validateMeasuredUnder(raw: unknown): MeasuredUnder | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!isPlainRecord(raw)) throw new TypeError('must be a plain object mapping dimension -> string')
+  const entries = Object.entries(raw).filter(([, v]) => v !== undefined)
+  if (entries.length > MAX_MEASURED_UNDER_KEYS) {
+    throw new TypeError(`at most ${MAX_MEASURED_UNDER_KEYS} dimensions allowed (got ${entries.length})`)
+  }
+  const clean: Record<string, string> = {}
+  for (const [k, v] of entries) clean[k] = validateMeasuredUnderEntry(k, v)
+  const parsed = MeasuredUnderSchema.safeParse(clean)
+  if (!parsed.success) {
+    throw new TypeError(parsed.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; '))
+  }
+  return parsed.data
 }
 
 function cleanReconsiderItem(item: unknown, index: number): string | null {

@@ -4,7 +4,13 @@
  */
 import { isPlainObject } from '../canonical-json.js'
 import { z } from 'zod'
-import { ActivationSchema, EpistemicSchema, VERTICAL_NAMESPACE_RE, type Engram } from '../schemas/engram.js'
+import { ActivationSchema, type Engram } from '../schemas/engram.js'
+import {
+  validateEpistemic,
+  validateMeasuredUnder,
+  validateReconsiderWhen,
+  validateVerticals,
+} from '../verticals.js'
 import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
 import { isScopeWithin } from '../scope-util.js'
@@ -20,6 +26,12 @@ import {
  * `.passthrough()` keeps unmodeled fields. Exported so remote-recall.ts validates
  * /api/v1/recall rows through the SAME schema — one trust boundary.
  */
+const validOrNullish = <T>(fn: (raw: unknown) => T) =>
+  z.unknown().refine(v => {
+    if (v === undefined || v === null) return true
+    try { fn(v); return true } catch { return false }
+  }).optional()
+
 export const RemoteRowSchema = z.object({
   id: z.string().regex(/^(ENG|ABS|META)-[A-Za-z0-9-]+$/),
   scope: z.string().min(1),
@@ -34,10 +46,10 @@ export const RemoteRowSchema = z.object({
   summary: z.string().nullish(),
   domain: z.string().nullish(),
   contraindications: z.array(z.string()).nullish(),
-  epistemic: EpistemicSchema.nullish(),
-  verticals: z.record(z.string().regex(VERTICAL_NAMESPACE_RE), z.record(z.string(), z.unknown())).nullish(),
-  reconsider_when: z.array(z.string()).nullish(),
-  measured_under: z.record(z.string(), z.unknown()).nullish(),
+  epistemic: validOrNullish(validateEpistemic),
+  verticals: validOrNullish(validateVerticals),
+  reconsider_when: validOrNullish(validateReconsiderWhen),
+  measured_under: validOrNullish(validateMeasuredUnder),
 }).passthrough()
 
 /** Timeout for each page fetch inside load() when a degraded network never delivers headers. */

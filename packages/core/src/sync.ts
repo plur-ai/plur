@@ -459,6 +459,22 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
         { base: pv.base.rows, live: pv.l === null ? pv.base.rows : pv.live.rows, theirs: pv.theirs.rows },
         rules,
       )
+      const pLiveIds = new Set(pStore.live.map(idOf))
+      const pRepoIds = new Set(pStore.repo.map(idOf))
+      const pBefore = new Set(pv.base.rows.map(idOf))
+      const pRemoved = assertNoUnrecordedLoss(root, pStore.goneHere.filter(r => !rules.removedThere(r)), pv.live.rows.filter(r => pBefore.has(idOf(r))).length, id => pLiveIds.has(id), 'the pull')
+      const pSent = rules.remote ? assertNoUnrecordedLoss(root, pStore.goneThere, pv.theirs.rows.length, id => pRepoIds.has(id), 'the push') : []
+      if (pv.l === null && pv.b !== null && pStore.goneThere.length > 0) {
+        for (const r of pStore.goneThere) { pStore.live.push(r); pStore.repo.push(r) }
+      } else pRemoved.push(...pSent)
+      if (pRemoved.length > 0) {
+        plan.losing.files.set('projected-removed.yaml', yaml.dump({ engrams: pRemoved }, YAML_DUMP_OPTS))
+        plan.losing.names.push(`projected pack rows removed with no record of a forget: ${some(pRemoved.map(r => String(idOf(r))))}`)
+      }
+      if (pStore.conflicts.length > 0) {
+        plan.losing.files.set('projected-conflicts.yaml', yaml.dump(pStore.conflicts, YAML_DUMP_OPTS))
+        plan.losing.names.push(`projected pack rows changed on two machines, and one text was taken: ${some([...new Set(pStore.conflicts.map(c => c.id))])}`)
+      }
       const pTop = mergeValue(pv.base.top, pv.l === null ? pv.base.top : pv.live.top, pv.theirs.top) as Record<string, unknown>
       const pLive = textFor(pStore.live, pTop, [{ text: pv.l, ...pv.live }, { text: pv.t, ...pv.theirs }])
       plan.live.set(PROJECTED_PACK_FILE, pLive)
@@ -636,8 +652,11 @@ function replaceLive(root: string, plan: Plan): boolean {
   const changes = [...plan.live].filter(([file, text]) => text !== plan.read.get(file))
   const locked = (paths: string[], fn: () => boolean): boolean => paths.length === 0 ? fn() : withLock(paths[0], () => locked(paths.slice(1), fn))
   const packs = changes.map(([file]) => file).filter(file => file.startsWith('packs/'))
-  // A rating changes a pack's engrams.yaml under the lock of that file; an install or removal holds the one of the folder.
-  const own = packs.filter(file => file.endsWith('/engrams.yaml') && plan.read.get(file) !== null).map(file => join(root, file)).sort()
+  // A rating changes a pack's engrams.yaml or projected-engrams.yaml under its own lock; install/removal holds the folder lock.
+  const own = packs
+    .filter(file => file === PROJECTED_PACK_FILE || (file.endsWith('/engrams.yaml') && plan.read.get(file) !== null))
+    .map(file => join(root, file))
+    .sort()
   return locked(packs.length > 0 ? [join(root, 'packs'), ...own] : [], () => putInPlace(root, plan, changes))
 }
 

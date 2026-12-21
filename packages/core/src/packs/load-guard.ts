@@ -1,4 +1,5 @@
 import * as fs from 'fs'
+import { RESERVED_STRUCTURED_DATA_KEYS } from '../enrich.js'
 import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
 import { detectPromptInjection, scanRecord, truncateToScanLimit } from '../secrets.js'
@@ -99,7 +100,10 @@ export function guardPackRows(rows: Engram[], file: string, opts: { allowInjecti
       out.relations = { ...out.relations, supersedes: out.relations.supersedes.filter((id: unknown) => shipped.has(id as string)) }
     }
     const sd = out.structured_data
-    if (sd && typeof sd === 'object' && !Array.isArray(sd)) out.structured_data = Object.fromEntries(Object.entries(sd).filter(([k]) => !k.startsWith('_')))
+    if (sd && typeof sd === 'object' && !Array.isArray(sd)) {
+      const filtered = Object.entries(sd).filter(([k]) => !k.startsWith('_') && !RESERVED_STRUCTURED_DATA_KEYS.has(k))
+      out.structured_data = filtered.length > 0 ? Object.fromEntries(filtered) : undefined
+    }
     return out as Engram
   })
   return sanitizePackEngrams(guarded).engrams

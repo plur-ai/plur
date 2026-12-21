@@ -109,4 +109,48 @@ describe('plur-consolidate extension', () => {
     expect(merged.measured_under).toEqual({ env: 'prod' })
     expect(merged.contraindications).toEqual(['Never during maintenance'])
   })
+
+  it('protects non-base custom structured_data and outcome in member_content and merges custom keys without clobbering base (DL-06)', () => {
+    const base = {
+      id: 'ENG-2026-0101-101',
+      version: 2,
+      status: 'active',
+      type: 'procedural',
+      scope: 'global',
+      statement: 'Base custom sd statement',
+      tags: [],
+      structured_data: { shared_key: 'from-base', base_only: true },
+      activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 2, last_accessed: '2026-12-20' },
+      feedback_signals: { positive: 1, negative: 0, neutral: 0 },
+      write_count: 2,
+    } as never
+    const secondary = {
+      id: 'ENG-2026-0101-102',
+      version: 2,
+      status: 'active',
+      type: 'procedural',
+      scope: 'global',
+      statement: 'Secondary custom sd statement',
+      tags: [],
+      outcome: 'prevented outage',
+      structured_data: { shared_key: 'from-secondary', ext_payload: { preserved: 42 }, _internal: { skip: true } },
+      activation: { retrieval_strength: 0.5, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-19' },
+      feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+      write_count: 1,
+    } as never
+
+    expect(nonBaseMembersCarryContent([base, secondary])).toBe(true)
+    const merged = mergeEngrams([base, secondary], {
+      id: 'ENG-2026-0101-103',
+      statement: 'Merged custom sd statement',
+      now: '2026-12-21T00:00:00Z',
+      planId: 'plan-2',
+      clusterId: 'c-2',
+    })
+    const sd = (merged.structured_data ?? {}) as Record<string, unknown>
+    expect(sd.shared_key).toBe('from-base')
+    expect(sd.base_only).toBe(true)
+    expect(sd.ext_payload).toEqual({ preserved: 42 })
+    expect(sd._internal).toBeUndefined()
+  })
 })

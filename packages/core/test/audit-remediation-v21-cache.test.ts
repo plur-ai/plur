@@ -167,4 +167,89 @@ describe('Pre-release audit remediation: v2.1, epistemic, structured_data & cach
     expect(third.entries['ENG-2']?.hash).toBe('h2')
     expect(_embeddingCacheLoadStats().diskLoads).toBe(2)
   })
+
+  it('validates measured_under, caps epistemic refs, and salvages oversized remote v2.1 fields (ADV-08)', async () => {
+    const { validateMeasuredUnder, validateEpistemic } = await import('../src/verticals.js')
+    expect(() => validateMeasuredUnder({ env: 123 })).toThrow(/expected string/)
+    expect(() => validateMeasuredUnder(JSON.parse('{"__proto__": "x"}'))).toThrow(/invalid dimension key/)
+    expect(() => validateMeasuredUnder({ k: 'x'.repeat(401) })).toThrow(/exceeds 400/)
+    const tooMany: Record<string, string> = {}
+    for (let i = 0; i < 25; i++) tooMany[`k${i}`] = 'v'
+    expect(() => validateMeasuredUnder(tooMany)).toThrow(/at most 24/)
+
+    const manyRefs = Array.from({ length: 33 }, (_, i) => `ref-${i}`)
+    expect(() => validateEpistemic({ status: 'untested', evidence_refs: manyRefs })).toThrow(/at most 32/)
+    expect(() => validateEpistemic({ status: 'untested', evidence_refs: ['x'.repeat(301)] })).toThrow(/exceeds 300/)
+
+    const salvaged = salvageRemoteRow({
+      id: 'ENG-2026-0101-905',
+      scope: 'global',
+      status: 'active',
+      statement: 'Oversized remote v2.1 fields',
+      epistemic: { status: 'untested', evidence_refs: manyRefs },
+      reconsider_when: ['a'.repeat(500)],
+      measured_under: { bad: 42 },
+    })
+    expect(salvaged).not.toBeNull()
+    expect(salvaged?.data.epistemic).toBeUndefined()
+    expect(salvaged?.data.reconsider_when).toBeUndefined()
+    expect(salvaged?.data.measured_under).toBeUndefined()
+  })
+
+  it('rejects malformed v2.1 metadata on learnAsync/learnBatch exact duplicate hash hit (DL-08, GE-08)', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.learn('Exact dedup validation statement', { scope: 'global', domain: 'ops' })
+
+    await expect(
+      plur.learnAsync('Exact dedup validation statement', {
+        scope: 'global',
+        epistemic: { status: 'bogus-status' as never },
+      }),
+    ).rejects.toThrow(/epistemic: invalid value/)
+
+    await expect(
+      plur.learnAsync('Exact dedup validation statement', {
+        scope: 'global',
+        measured_under: { bad: 123 as never },
+      }),
+    ).rejects.toThrow(/invalid measured_under/)
+
+    const batch = await plur.learnBatch([
+      {
+        statement: 'Exact dedup validation statement',
+        context: { scope: 'global', verticals: { 'BAD NS!': { a: 1 } } },
+      },
+    ])
+    expect(batch.failures).toHaveLength(1)
+    expect(batch.failures[0].error).toMatch(/verticals/)
+    plur.close()
+  })
+
+  it('allows _promoteTeamCopy when source team engram carries reserved internal structured_data keys (DL-01)', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    const res = await plur._promoteTeamCopy({
+      id: 'ENG-2026-0101-990',
+      version: 2,
+      status: 'active',
+      type: 'procedural',
+      scope: 'group:acme/eng',
+      statement: 'Team rule with enrichment and consolidation metadata',
+      domain: 'ops',
+      tags: ['team'],
+      structured_data: {
+        enrichment: { score: 0.9 },
+        consolidation: { from: ['ENG-1'] },
+        pin_request: { by: 'consolidate' },
+        custom_note: 'keep-me',
+      },
+      activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 1, last_accessed: '2026-12-20' },
+      feedback_signals: { positive: 1, negative: 0, neutral: 0 },
+    } as never, [], 'global', undefined, null)
+    expect(res).toBeDefined()
+    const sd = (res.structured_data ?? {}) as Record<string, unknown>
+    expect(sd.custom_note).toBe('keep-me')
+    expect(sd.enrichment).toBeUndefined()
+    expect(sd.pin_request).toBeUndefined()
+    plur.close()
+  })
 })

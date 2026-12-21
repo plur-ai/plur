@@ -197,4 +197,85 @@ describe('@plur-ai/ext-tensions', () => {
     expect(res.applied).toHaveLength(1)
     expect(res.applied[0].warning).toContain('self-contradiction')
   })
+
+  it('blocks symlinked .cursor/rules dirs, bounds entries payloads, and skips non-editable secondary targets before creating orphan drafts (ADV-04, ADV-05, DL-07, GE-04)', async () => {
+    // ADV-04: symlinked .cursor/rules directory pointing outside work is refused
+    const outsideDir = join(home, 'outside-rules')
+    mkdirSync(outsideDir, { recursive: true })
+    writeFileSync(join(outsideDir, 'leak.mdc'), 'Secret outside rule content')
+    const symWork = join(home, 'sym-work')
+    mkdirSync(join(symWork, '.cursor'), { recursive: true })
+    symlinkSync(outsideDir, join(symWork, '.cursor', 'rules'))
+    expect(loadCursorMemory(symWork)).toEqual([])
+
+    // Secondary read-only store containing a conflicting engram (DL-07 / GE-04)
+    const teamStorePath = join(home, 'team-engrams.yaml')
+    writeFileSync(
+      teamStorePath,
+      [
+        'engrams:',
+        '  - id: ENG-2026-0101-950',
+        '    version: 2',
+        '    status: active',
+        '    type: architectural',
+        '    scope: global',
+        '    statement: "DeployService has been retired and replaced by ReleaseWorker"',
+        '    tags: []',
+        '    activation:',
+        '      retrieval_strength: 0.9',
+        '      storage_strength: 1.0',
+        '      frequency: 5',
+        '      last_accessed: "2026-12-20"',
+        '    feedback_signals:',
+        '      positive: 2',
+        '      negative: 0',
+        '      neutral: 0',
+        '',
+      ].join('\n'),
+    )
+    writeFileSync(
+      join(home, 'config.yaml'),
+      `embeddings:\n  enabled: false\nindex: false\nstores:\n  - scope: group:acme/eng\n    path: ${JSON.stringify(teamStorePath)}\n`,
+    )
+    const plur = new Plur({
+      path: home,
+      autoDiscover: false,
+      extensions: [{
+        extension: plurTensionsExtension,
+        permissions: ['memory-text', 'write-memories', 'model-calls', 'operations'],
+      }],
+    })
+    await plur.ready()
+
+    // ADV-05: oversized entries payload and >500 entries refused
+    await expect(
+      plur.callExtension('plur-tensions', 'audit', {
+        entries: [{ source: 'inline', topic: 'x', description: 'y', body: 'z'.repeat(9000), filepath: '', ageDays: 0 }],
+      }),
+    ).rejects.toThrow(/exceeds 8192/)
+    await expect(
+      plur.callExtension('plur-tensions', 'audit', {
+        entries: Array.from({ length: 501 }, () => ({ source: 'inline', topic: 'x', description: 'y', body: 'ok', filepath: '', ageDays: 0 })),
+      }),
+    ).rejects.toThrow(/at most 500/)
+
+    // DL-07 / GE-04: real Plur extension reconcile skips non-primary secondary-store conflict BEFORE writing an orphan draft
+    const beforeCount = (await plur.list({ scope: 'global' })).length
+    const rec = await plur.callExtension('plur-tensions', 'reconcile', {
+      apply: true,
+      entries: [{
+        source: 'cursor:deploy.mdc',
+        topic: 'deploy',
+        description: 'DeployService runs on primary cluster',
+        body: 'DeployService runs on primary cluster with automatic rollback enabled.',
+        filepath: join(work, '.cursor', 'rules', 'deploy.mdc'),
+        ageDays: 1,
+      }],
+    }) as { result: { applied: unknown[]; skipped: Array<{ reason: string }> } }
+    const afterCount = (await plur.list({ scope: 'global' })).length
+    expect(rec.result.skipped.length).toBeGreaterThanOrEqual(1)
+    expect(rec.result.skipped[0].reason).toContain('cannot be linked in a local tension')
+    expect(afterCount).toBe(beforeCount)
+    plur.close()
+  })
 })
