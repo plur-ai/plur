@@ -253,6 +253,11 @@ items:
     what: "One-time migration projecting already-installed packs into projected-engrams.yaml."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.consolidateApply:
+    kind: write
+    what: "Apply a reviewed plan that merges near-copies and retires the rest."
+    adapter: todo
+    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
   plur.approvePinRequest:
     kind: write
     what: "Approve a pin an agent asked for."
@@ -462,9 +467,11 @@ items:
     what: "Read association-strength delta history events."
     adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.consolidateHost:
-    kind: other
-    what: "Narrow host capability bridge handed to @plur-ai/ext-consolidate."
+  plur.consolidatePlan:
+    kind: read
+    what: "Find clusters of near-copies and propose merges (changes nothing)."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
   plur.pendingPinRequests:
     kind: read
     what: "Memories waiting for the owner to approve a pin."
