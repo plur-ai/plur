@@ -100,18 +100,15 @@ importers:
         specifier: 0.10.0
         version: 0.10.0
     devDependencies:
-      '@plur-ai/ext-consolidate':
-        specifier: workspace:*
-        version: link:../ext-consolidate
       '@plur-ai/ext-graph':
         specifier: workspace:*
         version: link:../ext-graph
+      '@plur-ai/ext-harness-audit':
+        specifier: workspace:*
+        version: link:../ext-harness-audit
       '@plur-ai/ext-importers':
         specifier: workspace:*
         version: link:../ext-importers
-      '@plur-ai/ext-tensions':
-        specifier: workspace:*
-        version: link:../ext-tensions
       '@plur-ai/gateway':
         specifier: workspace:*
         version: link:../gateway
@@ -221,22 +218,16 @@ importers:
         specifier: ^22.0.0
         version: 22.19.15
 
-  packages/ext-consolidate:
+  packages/ext-graph:
     devDependencies:
       '@plur-ai/core':
         specifier: workspace:*
         version: link:../core
-      '@types/js-yaml':
-        specifier: ^4.0.9
-        version: 4.0.9
       '@types/node':
         specifier: ^25.5.0
         version: 25.5.0
-      js-yaml:
-        specifier: '>=4.3.2 <5'
-        version: 4.3.2
 
-  packages/ext-graph:
+  packages/ext-harness-audit:
     devDependencies:
       '@plur-ai/core':
         specifier: workspace:*
@@ -275,15 +266,6 @@ importers:
       js-yaml:
         specifier: '>=4.3.2 <5'
         version: 4.3.2
-
-  packages/ext-tensions:
-    devDependencies:
-      '@plur-ai/core':
-        specifier: workspace:*
-        version: link:../core
-      '@types/node':
-        specifier: ^25.5.0
-        version: 25.5.0
 
   packages/gateway:
     dependencies:

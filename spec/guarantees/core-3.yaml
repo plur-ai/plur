@@ -88,7 +88,7 @@ anchors:
       A save whose readers would let nobody read it, or cannot be read, is refused; the author of a memory is always among its readers.
     tests:
       - packages/core/test/readers.test.ts::refuses readers that could let nobody read it, or that cannot be read
-  packages/ext-consolidate/src/consolidate.ts#readers:
+  packages/core/src/consolidate.ts#readers:
     kind: guarantee
     rule: >-
       Memories for different readers are never merged by consolidation.
@@ -1413,61 +1413,61 @@ anchors:
       undoable.
     tests:
       - packages/core/test/change-journal.test.ts
-  packages/ext-consolidate/src/consolidate.ts#(module):
+  packages/core/src/consolidate.ts#(module):
     kind: guarantee
     rule: >-
       Within a block every engram's top-k neighbours at or above the threshold are found from the stored vectors: exactly
       for blocks up to `exactBlockMax`, and by random-hyperplane LSH above that, so a 100k store is never compared
       all-pairs. Core never calls a model API itself. One journalled change…
     tests:
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#blockKeyFor:
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#blockKeyFor:
     kind: guarantee
     rule: Engrams in different blocks are never compared.
     tests:
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#candidatePairs:
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#candidatePairs:
     kind: guarantee
     rule: a reported pair always has its true score.
     tests:
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#mergeEngrams:
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#mergeEngrams:
     kind: guarantee
     rule: >-
       never pinned: a pinned original (or one with a pending pin request) becomes `structured_data.pin_request` in
       pin-policy's shape (by/via `consolidate`), so `plur pins review` lists it; The most restrictive visibility of any
       member: a merge never publishes a private row.
     tests:
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#parseConsolidationResponse:
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#parseConsolidationResponse:
     kind: guarantee
     rule: >-
       Anything unclear is `pending` — never a merge; an empty STATEMENT line is not a merge; a long run of spaces or
       tabs is parsed in linear time.
     tests:
-      - packages/ext-consolidate/test/audit-024-r4-consolidate-parse-speed.test.ts
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/audit-024-r3-consolidate-empty-statement.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#PlanMember:
+      - packages/core/test/audit-024-r4-consolidate-parse-speed.test.ts
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/audit-024-r3-consolidate-empty-statement.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#PlanMember:
     kind: guarantee
     rule: apply refuses the cluster if it changed.
     tests:
-      - packages/ext-consolidate/test/consolidate.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
-  packages/ext-consolidate/src/consolidate.ts#PlanCluster:
+      - packages/core/test/consolidate.test.ts
+      - packages/core/test/consolidate-apply.test.ts
+  packages/core/src/consolidate.ts#PlanCluster:
     kind: guarantee
     rule: >-
       The owner's approval covers the merged statement as it stands when it is set: the model pass clears it whenever
       it writes a decision into the cluster, and with `approved_statement_hash` apply refuses the cluster unless the
       statement still hashes to it (security audit 2026-11-27).
     tests:
-      - packages/ext-consolidate/test/audit-024-f2-consolidation-approval.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
+      - packages/core/test/audit-024-f2-consolidation-approval.test.ts
+      - packages/core/test/consolidate-apply.test.ts
   packages/core/src/enrich.ts#(module):
     kind: guarantee
     rule: >-

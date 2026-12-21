@@ -2,18 +2,14 @@ import { confirmLockedChange, withLockedConfirmation } from '../lib/locked-confi
 import { existsSync, readFileSync } from 'fs'
 import { join, resolve } from 'path'
 import {
-  ChangeJournalError,
-  CONSOLIDATE_CHANGE_KIND,
-  checkOwnerTerminal,
-} from '@plur-ai/core'
-import {
   approvalCovers,
   assertConsolidationPlan,
+  ChangeJournalError,
+  CONSOLIDATE_CHANGE_KIND,
   ConsolidateError,
-  consolidateApply,
-  consolidatePlan,
+  checkOwnerTerminal,
   type ConsolidationPlan,
-} from '@plur-ai/ext-consolidate'
+} from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 import { resolveLlmOrExit, missingLlmMessage, type LlmBridgeOptions } from '../lib/llm-bridge.js'
@@ -144,7 +140,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       const locked = p.clusters.find(c => c.decision === 'merge' && c.protected_reasons.includes('locked') && approvalCovers(c, c.merged_statement ?? ''))
       const ask = locked !== undefined && checkOwnerTerminal({ what: 'Merging locked memories' }).ok
       if (ask) await confirmLockedChange(locked.members.map(m => m.id).join(', '), 'merging it with its near-copies', `plur consolidate --apply ${applyFile} --yes`)
-      res = await consolidateApply(plur, p, { limit, ownerConfirmed: ask })
+      res = await plur.consolidateApply(p, { limit, ownerConfirmed: ask })
     } catch (err) {
       if (err instanceof ConsolidateError || err instanceof ChangeJournalError) exit(1, err.message)
       throw err
@@ -174,7 +170,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     const prior = readPlan(outPath)
     if (!prior.progress?.complete && prior.clusters.some(c => c.decision === 'pending')) resumeFrom = prior
   }
-  const result = await consolidatePlan(plur, {
+  const result = await plur.consolidatePlan({
     llm: model?.llm,
     nightly,
     sampleSize: sample,

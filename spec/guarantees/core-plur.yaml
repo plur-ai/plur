@@ -1018,7 +1018,7 @@ anchors:
         keeps it (no migration)
     promises:
       - PRV-1
-  packages/ext-consolidate/src/consolidate.ts#strictest:
+  packages/core/src/consolidate.ts#strictest:
     kind: guarantee
     rule: A merge takes the most restrictive visibility of its members and never publishes a private memory.
     tests:
@@ -1863,11 +1863,11 @@ anchors:
       - >-
         packages/core/test/rescope.test.ts::dedup on target (constraint 5): identical engram already at the target is
         idempotent success
-  packages/ext-consolidate/src/runner.ts#blocks:
+  packages/core/src/consolidate-runner.ts#blocks:
     kind: guarantee
     rule: never merges authors.
     tests:
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
+      - packages/core/test/consolidate-apply.test.ts
   packages/core/src/plur/consolidation.ts#ConsolidationMethods:
     kind: guarantee
     rule: >-
@@ -1876,14 +1876,14 @@ anchors:
       whose content is being let go of — forgotten, compacted away, found…
     tests:
       - packages/core/test/change-journal.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
+      - packages/core/test/consolidate-apply.test.ts
       - packages/core/test/learn-reinforce.test.ts
   packages/core/src/plur/consolidation.ts#consolidationMethods._applyChange:
     kind: guarantee
     rule: History is the audit trail, never a gate on the write.
     tests:
       - packages/core/test/change-journal.test.ts
-      - packages/ext-consolidate/test/consolidate-apply.test.ts
+      - packages/core/test/consolidate-apply.test.ts
       - packages/core/test/learn-reinforce.test.ts
   packages/core/src/plur/consolidation.ts#consolidationMethods.listChanges:
     kind: guarantee

@@ -178,8 +178,8 @@ describe('every public Plur method in a remote-only folder', () => {
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
       // Retrieval and injection overhaul (W1/W5): reads config only.
       injectionSettings: [],
-      // Store consolidation (overhaul W6): host bridge and health read/write the personal store.
-      consolidateHost: [], storeHealth: [], reinforcementOf: [{}],
+      // Store consolidation (overhaul W6): plan, apply and health read/write the personal store.
+      consolidatePlan: [], consolidateApply: [{ kind: 'plur.consolidate.plan', version: 1, plan_id: 'P-1', created_at: '2026-11-10T00:00:00.000Z', updated_at: '2026-11-10T00:00:00.000Z', mode: 'full', threshold: 0.85, seed: '2026-11-10', seed_source: 'date', stats: { rows: 0, eligible: 0, excluded: {}, without_vector: 0, candidate_pairs: 0, clusters_found: 0, mixed_polarity: 0, protected: 0 }, clusters: [], progress: { decided: 0, pending: 0, complete: true, model_calls: 0, model_errors: 0 } }], storeHealth: [], reinforcementOf: [{}],
       // Rescope plans (W7) and enrichment (W10) read and rewrite personal rows.
       planRescope: [], applyRescopePlan: [{ version: 1, kind: 'plur.rescope-plan', created_at: '2026-11-10', considered: 0, items: [], unmapped: { count: 0, ids: [] } }],
       planEnrichment: [{ llm: async () => '[]', model: 'm' }],
@@ -230,7 +230,7 @@ describe('every public Plur method in a remote-only folder', () => {
       // The change journal holds personal rows in full (overhaul W0).
       'undoChange', 'listChanges', 'getChange', 'redactChangeJournal',
       // Consolidation reads and rewrites personal rows in full (overhaul W6).
-      'consolidateHost', 'storeHealth',
+      'consolidatePlan', 'consolidateApply', 'storeHealth',
       // Rescope plans and enrichment read personal rows (W7, W10); enrichment sends them to a model.
       'planRescope', 'applyRescopePlan', 'planEnrichment', 'applyEnrichmentPlan',
       // Pin requests, the pin audit and its apply act on the personal store (overhaul D2, W3).

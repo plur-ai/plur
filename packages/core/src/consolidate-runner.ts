@@ -1,27 +1,23 @@
 import * as fs from 'node:fs'
 import { join } from 'node:path'
+import { atomicWrite } from './atomic-write.js'
+import { computeContentHash } from './content-hash.js'
+import { ExtensionRefusedError } from './extensions/report.js'
+import { generateEngramId, parseNamespacedId } from './engrams.js'
+import { isLockedMemoryError, type OwnerConfirmedOption } from './locked.js'
+import { logger } from './logger.js'
+import { readChangeJournal, type ChangeRecord, type PendingChange } from './change-journal.js'
+import { resolveConsolidateConfig, type PlurConfig } from './schemas/config.js'
+import type { Engram } from './schemas/engram.js'
+import type { LlmFunction } from './types.js'
+import type { HistoryEvent } from './history-core.js'
+import type { WriteAdmission, WriteRequest } from './write-gate.js'
 import {
-  atomicWrite,
-  computeContentHash,
   CONSOLIDATE_CHANGE_KIND,
   CONSOLIDATE_QUEUE_FILE,
   CONSOLIDATE_QUEUE_MAX_BYTES,
   CONSOLIDATE_STATE_FILE,
   CONSOLIDATION_PLAN_KIND,
-  ExtensionRefusedError,
-  generateEngramId,
-  isLockedMemoryError,
-  logger,
-  parseNamespacedId,
-  readChangeJournal,
-  resolveConsolidateConfig,
-  type ChangeRecord,
-  type ConsolidateHost,
-  type Engram,
-  type LlmFunction,
-  type OwnerConfirmedOption,
-} from '@plur-ai/core'
-import {
   approvalCovers,
   assertConsolidationPlan,
   blockKeyFor,
@@ -52,10 +48,33 @@ import {
   type PlanCluster,
 } from './consolidate.js'
 
-export type ConsolidateTarget = ConsolidateHost | { consolidateHost(): ConsolidateHost }
+/** Internal store-wiring contract consumed by the consolidation runner. */
+export interface ConsolidateHost {
+  readonly root: string
+  readonly config: PlurConfig
+  readonly readonly: boolean
+  readonly embeddingsDisabled: boolean
+  reloadConfigIfChanged(): void
+  now(): Date
+  remoteOnlyRefuseLocalStore(what: string): void
+  isRemoteBackedScope(scope: string): boolean
+  assertChangeJournalSupported(): void
+  loadPrimary(): Promise<Engram[]>
+  loadAll(): Promise<Engram[]>
+  engramVectors(eligible: Engram[], opts?: { embedMissing?: boolean; disabled?: boolean }): Promise<{ vectors: Map<string, Float32Array>; missing: string[] }>
+  idsInUse(): Promise<string[]>
+  rememberMintedId(id: string): void
+  appendHistory(event: HistoryEvent): void
+  dropQuotes(ids: readonly string[]): string[]
+  consolidationExclusion(engram: Engram): string | null
+  admitWrite(request: WriteRequest): WriteAdmission
+  beginChange(kind: string, meta?: Record<string, unknown>, options?: OwnerConfirmedOption): PendingChange
+}
+
+export type ConsolidateTarget = ConsolidateHost | { _consolidateHost(): ConsolidateHost }
 
 function toHost(target: ConsolidateTarget): ConsolidateHost {
-  return 'consolidateHost' in target ? target.consolidateHost() : target
+  return '_consolidateHost' in target ? target._consolidateHost() : target
 }
 
 function readQueueTail(path: string): string | null {

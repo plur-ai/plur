@@ -27,4 +27,4 @@ export {
   type ReconciliationApplyResult,
   type ReconciliationPlan,
 } from './reconcile.js'
-export { plurTensionsExtension, default } from './extension.js'
+export { plurHarnessAuditExtension, default } from './extension.js'

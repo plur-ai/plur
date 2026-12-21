@@ -799,7 +799,7 @@ set_plugin_core_floor langchain-js
 
 # First-party extensions (@plur-ai/ext-*): always at the release version and
 # require at least this release's @plur-ai/core peer floor (A-11).
-for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
   node -e '
     const fs = require("fs");
     const [p, v] = process.argv.slice(1);
@@ -1248,7 +1248,7 @@ if [ -n "$OPENCODE_VERSION" ]; then
   preflight_check opencode "$OPENCODE_VERSION" || PREFLIGHT_OK=false
 fi
 preflight_check langchain "$VERSION" || PREFLIGHT_OK=false
-for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
   preflight_check "$ext" "$VERSION" || PREFLIGHT_OK=false
 done
 if [ "$PREFLIGHT_OK" != true ]; then
@@ -1620,7 +1620,7 @@ if [ -n "$OPENCODE_VERSION" ]; then
   promote_latest "@plur-ai/opencode@$OPENCODE_VERSION"
 fi
 promote_latest "@plur-ai/langchain@$VERSION"
-for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
   promote_latest "@plur-ai/$ext@$VERSION"
 done
 echo ""
@@ -1897,7 +1897,7 @@ if [ -n "$CLAW_VERSION" ]; then
   verify_pins "@plur-ai/claw" "$CLAW_VERSION"
 fi
 verify_pins "@plur-ai/langchain" "$VERSION"
-for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
   verify_pins "@plur-ai/$ext" "$VERSION"
 done
 # Every plugin's published `latest`, released in this run or not, must accept
@@ -1935,7 +1935,7 @@ if [ -n "$OPENCODE_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/opencode@$OPENCODE_VERSION"
 fi
 NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/langchain@$VERSION"
-for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/$ext@$VERSION"
 done
 echo "  npm: $NPM_PUBLISHED"

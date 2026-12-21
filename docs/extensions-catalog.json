@@ -30,30 +30,17 @@
       "directory": "packages/ext-meta"
     },
     {
-      "package": "@plur-ai/ext-consolidate",
-      "name": "plur-consolidate",
-      "category": "hygiene",
-      "summary": "Near-duplicate cluster planning, owner-approved merge execution, and nightly store hygiene.",
-      "permissions": ["memory-text", "write-memories", "model-calls", "operations"],
-      "operations": ["preview", "plan"],
-      "jobs": ["nightly-plan"],
-      "checks": ["consolidation-queue"],
-      "cli": "plur consolidate [--plan|--apply <file>|--undo <change-id>]",
-      "bundled_in": ["@plur-ai/cli"],
-      "directory": "packages/ext-consolidate"
-    },
-    {
-      "package": "@plur-ai/ext-tensions",
-      "name": "plur-tensions",
+      "package": "@plur-ai/ext-harness-audit",
+      "name": "plur-harness-audit",
       "category": "consistency",
-      "summary": "Contradiction scanning and multi-harness working-memory audit and reconciliation (Claude Code, Hermes, Cursor).",
-      "permissions": ["memory-text", "write-memories", "model-calls", "operations"],
-      "operations": ["scan", "audit", "reconcile"],
-      "jobs": ["scan-tensions", "audit-harnesses"],
+      "summary": "Multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).",
+      "permissions": ["memory-text", "write-memories", "operations", "local-records"],
+      "operations": ["audit", "reconcile"],
+      "jobs": ["audit-harnesses"],
       "checks": ["harness-consistency"],
       "cli": "plur audit --source <claude-code|hermes|cursor|all> [--reconcile [--apply]]",
       "bundled_in": ["@plur-ai/cli"],
-      "directory": "packages/ext-tensions"
+      "directory": "packages/ext-harness-audit"
     },
     {
       "package": "@plur-ai/ext-graph",

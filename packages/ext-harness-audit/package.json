@@ -1,5 +1,5 @@
 {
-  "name": "@plur-ai/ext-consolidate",
+  "name": "@plur-ai/ext-harness-audit",
   "version": "0.26.0",
   "type": "module",
   "main": "dist/index.js",
@@ -14,12 +14,11 @@
   },
   "plur": {
     "extension": {
-      "name": "plur-consolidate",
+      "name": "plur-harness-audit",
       "needsLocalRecords": true,
       "permissions": [
         "memory-text",
         "write-memories",
-        "model-calls",
         "operations",
         "local-records"
       ],
@@ -31,19 +30,19 @@
   },
   "devDependencies": {
     "@plur-ai/core": "workspace:*",
-    "@types/js-yaml": "^4.0.9",
-    "@types/node": "^25.5.0",
-    "js-yaml": "^4.1.0"
+    "@types/node": "^25.5.0"
   },
   "engines": {
     "node": ">=22.13"
   },
   "license": "Apache-2.0",
-  "description": "First-party PLUR extension: store consolidation planner, cluster merge applier, and nightly hygiene",
+  "description": "First-party PLUR extension: multi-harness working-memory audit and consistency reconciliation",
   "keywords": [
     "plur",
     "plur-extension",
-    "consolidation",
+    "harness",
+    "audit",
+    "reconcile",
     "memory",
     "ai"
   ],
@@ -51,7 +50,7 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/plur-ai/plur",
-    "directory": "packages/ext-consolidate"
+    "directory": "packages/ext-harness-audit"
   },
   "author": "PLUR <info@plur.ai>",
   "exports": {

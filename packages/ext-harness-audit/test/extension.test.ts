@@ -11,17 +11,17 @@ import {
   loadAllHarnessMemories,
   loadCursorMemory,
   planReconciliation,
-  plurTensionsExtension,
+  plurHarnessAuditExtension,
   type MemoryEntry,
 } from '../src/index.js'
 
-describe('@plur-ai/ext-tensions', () => {
+describe('@plur-ai/ext-harness-audit', () => {
   let home: string
   let work: string
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), 'plur-ext-tensions-'))
-    work = mkdtempSync(join(tmpdir(), 'plur-ext-tensions-work-'))
+    home = mkdtempSync(join(tmpdir(), 'plur-ext-harness-audit-'))
+    work = mkdtempSync(join(tmpdir(), 'plur-ext-harness-audit-work-'))
     writeFileSync(join(home, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\n')
   })
 
@@ -85,13 +85,13 @@ describe('@plur-ai/ext-tensions', () => {
     expect(extractEntities('see ENG-2026-07-26-015 and DeployService').has('ENG-2026-07-26-015')).toBe(true)
   })
 
-  it('builds a dry-run reconciliation plan and runs audit/reconcile/scan operations via Plur', async () => {
+  it('builds a dry-run reconciliation plan and runs audit/reconcile operations via Plur', async () => {
     const plur = new Plur({
       path: home,
       autoDiscover: false,
       extensions: [{
-        extension: plurTensionsExtension,
-        permissions: ['memory-text', 'write-memories', 'model-calls', 'operations'],
+        extension: plurHarnessAuditExtension,
+        permissions: ['memory-text', 'write-memories', 'operations'],
       }],
     })
     await plur.ready()
@@ -115,24 +115,24 @@ describe('@plur-ai/ext-tensions', () => {
     const dryPlan = planReconciliation(report, { scope: 'global', dryRun: true })
     expect(dryPlan.summary.promote_draft).toBe(1)
 
-    const dryRes = await plur.callExtension('plur-tensions', 'reconcile', { entries, apply: false }) as {
+    const dryRes = await plur.callExtension('plur-harness-audit', 'reconcile', { entries, apply: false }) as {
       plan: { dry_run: boolean; summary: { promote_draft: number } }
     }
     expect(dryRes.plan.dry_run).toBe(true)
     expect(dryRes.plan.summary.promote_draft).toBe(1)
 
-    const applyRes = await plur.callExtension('plur-tensions', 'reconcile', { entries, apply: true }) as {
+    const applyRes = await plur.callExtension('plur-harness-audit', 'reconcile', { entries, apply: true }) as {
       result: { applied: Array<{ kind: string; engram_id: string }> }
     }
     expect(applyRes.result.applied).toHaveLength(1)
     expect(applyRes.result.applied[0].kind).toBe('promote_draft')
 
     const checks = await plur.extensionChecks()
-    expect(checks.some(c => c.extension === 'plur-tensions' && c.check === 'harness-consistency' && c.status === 'ok')).toBe(true)
+    expect(checks.some(c => c.extension === 'plur-harness-audit' && c.check === 'harness-consistency' && c.status === 'ok')).toBe(true)
 
     // A-07: arbitrary cwd is refused via extension operations
     await expect(
-      plur.callExtension('plur-tensions', 'audit', { source: 'cursor', cwd: '/etc' }),
+      plur.callExtension('plur-harness-audit', 'audit', { source: 'cursor', cwd: '/etc' }),
     ).rejects.toThrow(/arbitrary "cwd"/)
   })
 
@@ -241,27 +241,27 @@ describe('@plur-ai/ext-tensions', () => {
       path: home,
       autoDiscover: false,
       extensions: [{
-        extension: plurTensionsExtension,
-        permissions: ['memory-text', 'write-memories', 'model-calls', 'operations'],
+        extension: plurHarnessAuditExtension,
+        permissions: ['memory-text', 'write-memories', 'operations'],
       }],
     })
     await plur.ready()
 
     // ADV-05: oversized entries payload and >500 entries refused
     await expect(
-      plur.callExtension('plur-tensions', 'audit', {
+      plur.callExtension('plur-harness-audit', 'audit', {
         entries: [{ source: 'inline', topic: 'x', description: 'y', body: 'z'.repeat(9000), filepath: '', ageDays: 0 }],
       }),
     ).rejects.toThrow(/exceeds 8192/)
     await expect(
-      plur.callExtension('plur-tensions', 'audit', {
+      plur.callExtension('plur-harness-audit', 'audit', {
         entries: Array.from({ length: 501 }, () => ({ source: 'inline', topic: 'x', description: 'y', body: 'ok', filepath: '', ageDays: 0 })),
       }),
     ).rejects.toThrow(/at most 500/)
 
     // DL-07 / GE-04: real Plur extension reconcile skips non-primary secondary-store conflict BEFORE writing an orphan draft
     const beforeCount = (await plur.list({ scope: 'global' })).length
-    const rec = await plur.callExtension('plur-tensions', 'reconcile', {
+    const rec = await plur.callExtension('plur-harness-audit', 'reconcile', {
       apply: true,
       entries: [{
         source: 'cursor:deploy.mdc',
@@ -283,7 +283,7 @@ describe('@plur-ai/ext-tensions', () => {
     const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
       plur: { extension: { needsLocalRecords?: boolean; permissions?: string[] } }
     }
-    expect(plurTensionsExtension.needsLocalRecords).toBe(true)
+    expect(plurHarnessAuditExtension.needsLocalRecords).toBe(true)
     expect(pkg.plur.extension.needsLocalRecords).toBe(true)
     expect(pkg.plur.extension.permissions).toContain('local-records')
     const fakeCtx = {
@@ -299,14 +299,14 @@ describe('@plur-ai/ext-tensions', () => {
         now: () => new Date(),
       },
       llm: async () => '',
-    } as unknown as Parameters<NonNullable<typeof plurTensionsExtension.operations>['audit']['run']>[1]
+    } as unknown as Parameters<NonNullable<typeof plurHarnessAuditExtension.operations>['audit']['run']>[1]
     await expect(
-      plurTensionsExtension.operations!.audit.run({ source: 'all' }, fakeCtx),
+      plurHarnessAuditExtension.operations!.audit.run({ source: 'all' }, fakeCtx),
     ).rejects.toThrow(/remote-only/)
     await expect(
-      plurTensionsExtension.operations!.reconcile.run({ source: 'all' }, fakeCtx),
+      plurHarnessAuditExtension.operations!.reconcile.run({ source: 'all' }, fakeCtx),
     ).rejects.toThrow(/remote-only/)
-    const check = await plurTensionsExtension.checks![0].run(fakeCtx)
+    const check = await plurHarnessAuditExtension.checks![0].run(fakeCtx)
     expect(check.status).toBe('ok')
     expect(check.detail).toContain('remote-only')
   })

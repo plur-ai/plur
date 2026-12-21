@@ -16,7 +16,7 @@ import {
   type MemoryEntry,
   type ReconciliationApplyResult,
   type ReconciliationPlan,
-} from '@plur-ai/ext-tensions'
+} from '@plur-ai/ext-harness-audit'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { remoteOnlyCommandRefusal } from '../lib/folder-gate.js'
 import { parseFlags, type FlagSpec } from '../lib/parse-flags.js'
@@ -143,7 +143,7 @@ function reportEmptySource(source: string, fromJson: string | undefined): void {
   if (source === 'hermes' && !fromJson) {
     outputText(`No Hermes memory found in ${hermesMemoriesDir()}. Set HERMES_HOME if Hermes lives elsewhere.`)
   } else if (source === 'claw' && !fromJson) {
-    outputText(`Adapter for "${source}" is a stub. Either implement loadClawMemory() in @plur-ai/ext-tensions, or use --from-json <path> with output from that runtime's audit_adapter.`)
+    outputText(`Adapter for "${source}" is a stub. Either implement loadClawMemory() in @plur-ai/ext-harness-audit, or use --from-json <path> with output from that runtime's audit_adapter.`)
   } else {
     outputText('No memory entries found.')
   }

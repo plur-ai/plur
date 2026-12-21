@@ -37,8 +37,7 @@ export default defineConfig({
       'packages/gateway',
       'packages/ext-importers',
       'packages/ext-meta',
-      'packages/ext-consolidate',
-      'packages/ext-tensions',
+      'packages/ext-harness-audit',
       'packages/ext-graph',
       {
         test: {

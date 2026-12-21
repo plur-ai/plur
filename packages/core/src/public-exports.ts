@@ -313,12 +313,19 @@ export {
   type ChangeRecord, type ChangeRowSnapshot, type ChangeTx, type PendingChange, type UndoChangeOptions, type ChangeConflictRow,
 } from './change-journal.js'
 export {
+  candidatePairs, completeLinkageClusters, blockKeyFor, polarityOf, mixedPolarity, protectedReasons, clusterProtectedReasons, mergeBase, nonBaseMembersCarryContent, structuredBodyOf,
+  nightlySeed, seededSample, seededRandom, buildConsolidationPrompt, parseConsolidationResponse,
+  mergeEngrams, retireInto, remapReferences, assertConsolidationPlan, approvalStatementHash, approvalCovers,
+  ConsolidateError, ConsolidateApplyDisabledError, ConsolidateTrialRequiredError, ConsolidatePlanInvalidError,
   CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_STATE_FILE, CONSOLIDATE_QUEUE_MAX_BYTES, CONSOLIDATE_QUEUE_KEEP_ENTRIES,
   CONSOLIDATE_CHANGE_KIND, CONSOLIDATION_PLAN_KIND, PARAPHRASE_QUEUE_THRESHOLD,
-  hashSeed, mulberry32, seededRandom, seededSample, nightlySeed, groupBy, blockKeyFor,
-  type StoreHealth,
+  type ConsolidationPlan, type PlanCluster, type PlanMember, type ConsolidationItem, type NeighbourPair, type Cluster,
+  type ClusterDecision, type ProtectedReason,
+  type ConsolidatePlanOptions, type ConsolidateApplyOptions, type ConsolidateApplyResult, type StoreHealth, type ConsolidateSkipReason,
+} from './consolidate.js'
+export {
+  hashSeed, mulberry32, groupBy,
 } from './prng.js'
-export type { ConsolidateHost } from './plur/consolidation.js'
 export { DEDUP_DECISION_GUIDE } from './dedup.js'
 export { collapseLineTerminators } from './sanitize.js'
 export { readersKey } from './readers.js'

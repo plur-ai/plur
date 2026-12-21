@@ -12,9 +12,14 @@ import {
   CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_QUEUE_KEEP_ENTRIES, CONSOLIDATE_QUEUE_MAX_BYTES,
   PARAPHRASE_QUEUE_THRESHOLD, type StoreHealth, blockKeyFor, groupBy, nightlySeed, seededSample,
 } from '../prng.js'
-import type { PlurConfig } from '../schemas/config.js'
-import type { WriteAdmission, WriteRequest } from '../write-gate.js'
-import type { HistoryEvent } from '../history-core.js'
+import type {
+  ConsolidateApplyOptions, ConsolidateApplyResult, ConsolidatePlanOptions, ConsolidationPlan,
+} from '../consolidate.js'
+import {
+  consolidateApply as runConsolidateApply,
+  consolidatePlan as runConsolidatePlan,
+  type ConsolidateHost,
+} from '../consolidate-runner.js'
 import { CHANGE_JOURNAL_FILE, ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
 import { type Engram } from '../schemas/engram.js'
 import { PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied } from '../pin-policy.js'
@@ -24,29 +29,6 @@ import { join } from 'path'
 import { atomicWrite } from '../atomic-write.js'
 import { resolveLearnConfig } from '../schemas/config.js'
 import type { ReinforcementInfo } from './types.js'
-
-/** Narrow host capabilities exposed to `@plur-ai/ext-consolidate`. */
-export interface ConsolidateHost {
-  readonly root: string
-  readonly config: PlurConfig
-  readonly readonly: boolean
-  readonly embeddingsDisabled: boolean
-  reloadConfigIfChanged(): void
-  now(): Date
-  remoteOnlyRefuseLocalStore(what: string): void
-  isRemoteBackedScope(scope: string): boolean
-  assertChangeJournalSupported(): void
-  loadPrimary(): Promise<Engram[]>
-  loadAll(): Promise<Engram[]>
-  engramVectors(eligible: Engram[], opts?: { embedMissing?: boolean; disabled?: boolean }): Promise<{ vectors: Map<string, Float32Array>; missing: string[] }>
-  idsInUse(): Promise<string[]>
-  rememberMintedId(id: string): void
-  appendHistory(event: HistoryEvent): void
-  dropQuotes(ids: readonly string[]): string[]
-  consolidationExclusion(engram: Engram): string | null
-  admitWrite(request: WriteRequest): WriteAdmission
-  beginChange(kind: string, meta?: Record<string, unknown>, options?: OwnerConfirmedOption): PendingChange
-}
 
 type PreviewedChangePlan<T> = {
   decide: (get: (id: string) => Engram | undefined, all: () => Engram[]) => T
@@ -91,8 +73,14 @@ export interface ConsolidationMethods {
   /** @internal */
   _reinforceExactEnabled(context?: { reinforce_exact_default?: boolean }): boolean
 
-  /** Narrow host bridge for `@plur-ai/ext-consolidate`. */
-  consolidateHost(): ConsolidateHost
+  /** @internal */
+  _consolidateHost(): ConsolidateHost
+
+  /** Plan consolidation of near-duplicate clusters in the primary store. */
+  consolidatePlan(options?: ConsolidatePlanOptions): Promise<ConsolidationPlan>
+
+  /** Apply a consolidation plan as journalled, undoable changes. */
+  consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
 
   /** Read-only store health metrics (size, sampled near-copy share, pin budget load) for `plur status`. */
   storeHealth(options?: { sampleSize?: number; seed?: string; now?: Date }): Promise<StoreHealth>
@@ -262,8 +250,7 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     return resolveLearnConfig(this.config).reinforce_exact
   },
 
-  consolidateHost(): ConsolidateHost {
-    this._remoteOnlyRefuseLocalStore('Consolidating the local store (run it outside the remote-only folder)')
+  _consolidateHost(): ConsolidateHost {
     const host = this
     return {
       root: this.paths.root,
@@ -289,6 +276,14 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
       admitWrite: request => this.admitWrite(request),
       beginChange: (kind, meta, opts) => this.beginChange(kind, meta, opts),
     }
+  },
+
+  async consolidatePlan(options: ConsolidatePlanOptions = {}): Promise<ConsolidationPlan> {
+    return runConsolidatePlan(this._consolidateHost(), options)
+  },
+
+  async consolidateApply(plan: ConsolidationPlan, options: ConsolidateApplyOptions = {}): Promise<ConsolidateApplyResult> {
+    return runConsolidateApply(this._consolidateHost(), plan, options)
   },
 
   async storeHealth(options: { sampleSize?: number; seed?: string; now?: Date } = {}): Promise<StoreHealth> {

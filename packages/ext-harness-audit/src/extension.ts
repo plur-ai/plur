@@ -1,8 +1,7 @@
-import {
-  scanForTensions,
-  type ExtensionOperationDefinition,
-  type JobContext,
-  type PlurExtension,
+import type {
+  ExtensionOperationDefinition,
+  JobContext,
+  PlurExtension,
 } from '@plur-ai/core'
 import {
   auditEntries,
@@ -39,24 +38,6 @@ function loadEntriesForSource(source: AuditSource, cwd?: string): { entries: Mem
   }
 }
 
-async function runTensionScan(args: Record<string, unknown>, ctx: JobContext): Promise<Record<string, unknown>> {
-  const scope = optString(args, 'scope')
-  const domain = optString(args, 'domain')
-  const limit = Math.min(200, Math.max(2, optNumber(args, 'limit', 200)))
-  const engrams = (await ctx.memory.list({ scope, domain, limit })).filter(e => e.status === 'active')
-  const result = await scanForTensions(engrams, prompt => ctx.llm(prompt))
-  for (const t of result.tensions) {
-    await ctx.memory.noteContradiction(t.id_a, t.id_b, t.reason)
-  }
-  return {
-    scanned: engrams.length,
-    pairs_checked: result.pairs_checked,
-    new_tensions: result.new_tensions,
-    tensions: result.tensions,
-    skipped: result.skipped,
-  }
-}
-
 const MAX_AUDIT_ENTRIES = 500
 const MAX_AUDIT_ENTRY_CHARS = 8192
 
@@ -64,13 +45,13 @@ const textField = (v: unknown): string => (typeof v === 'string' ? v : '')
 
 function normalizeProvidedEntry(item: unknown, i: number): MemoryEntry {
   if (!item || typeof item !== 'object' || Array.isArray(item)) {
-    throw new Error(`plur-tensions: entries[${i}] must be an object`)
+    throw new Error(`plur-harness-audit: entries[${i}] must be an object`)
   }
   const r = item as Record<string, unknown>
   const body = textField(r.body)
   const description = textField(r.description)
   if (body.length > MAX_AUDIT_ENTRY_CHARS || description.length > MAX_AUDIT_ENTRY_CHARS) {
-    throw new Error(`plur-tensions: entries[${i}] exceeds ${MAX_AUDIT_ENTRY_CHARS} characters`)
+    throw new Error(`plur-harness-audit: entries[${i}] exceeds ${MAX_AUDIT_ENTRY_CHARS} characters`)
   }
   return {
     source: textField(r.source) || 'inline',
@@ -84,19 +65,19 @@ function normalizeProvidedEntry(item: unknown, i: number): MemoryEntry {
 
 function validateProvidedEntries(raw: unknown): MemoryEntry[] | null {
   if (raw === undefined) return null
-  if (!Array.isArray(raw)) throw new Error('plur-tensions: "entries" must be an array of memory entries')
+  if (!Array.isArray(raw)) throw new Error('plur-harness-audit: "entries" must be an array of memory entries')
   if (raw.length > MAX_AUDIT_ENTRIES) {
-    throw new Error(`plur-tensions: at most ${MAX_AUDIT_ENTRIES} entries allowed per operation (got ${raw.length})`)
+    throw new Error(`plur-harness-audit: at most ${MAX_AUDIT_ENTRIES} entries allowed per operation (got ${raw.length})`)
   }
   return raw.map(normalizeProvidedEntry)
 }
 
 async function runAuditOperation(args: Record<string, unknown>, ctx: JobContext): Promise<AuditReport> {
   if (ctx.remoteOnly) {
-    throw new Error('plur-tensions: local harness audit is disabled in remote-only folders')
+    throw new Error('plur-harness-audit: local harness audit is disabled in remote-only folders')
   }
   if (args.cwd !== undefined) {
-    throw new Error('plur-tensions: arbitrary "cwd" path is not allowed via extension operations; omit "cwd" to audit the workspace root or pass explicit "entries"')
+    throw new Error('plur-harness-audit: arbitrary "cwd" path is not allowed via extension operations; omit "cwd" to audit the workspace root or pass explicit "entries"')
   }
   const rawSource = optString(args, 'source') ?? 'all'
   const source = (['claude-code', 'hermes', 'cursor', 'claw', 'all'].includes(rawSource) ? rawSource : 'all') as AuditSource
@@ -138,12 +119,6 @@ async function runReconcileOperation(args: Record<string, unknown>, ctx: JobCont
   return { report, plan, result }
 }
 
-const scanOp: ExtensionOperationDefinition = {
-  description: 'Scan active memories for contradictions and queue them for review',
-  timeout_ms: 120_000,
-  run: runTensionScan,
-}
-
 const auditOp: ExtensionOperationDefinition = {
   description: 'Audit Claude Code, Hermes, and Cursor working memories against PLUR engrams',
   run: async (args, ctx) => ({ ...(await runAuditOperation(args, ctx)) }),
@@ -154,24 +129,17 @@ const reconcileOp: ExtensionOperationDefinition = {
   run: runReconcileOperation,
 }
 
-/** First-party PLUR extension for contradiction scanning and multi-harness memory reconciliation. */
-export const plurTensionsExtension: PlurExtension = {
+/** First-party PLUR extension for multi-harness working-memory auditing and consistency reconciliation. */
+export const plurHarnessAuditExtension: PlurExtension = {
   apiVersion: 1,
-  name: 'plur-tensions',
+  name: 'plur-harness-audit',
   version: VERSION,
   needsLocalRecords: true,
   operations: {
-    scan: scanOp,
     audit: auditOp,
     reconcile: reconcileOp,
   },
   jobs: [
-    {
-      name: 'scan-tensions',
-      schedule: '0 4 * * *',
-      timeout_ms: 180_000,
-      run: ctx => runTensionScan({}, ctx),
-    },
     {
       name: 'audit-harnesses',
       schedule: '0 5 * * 0',
@@ -197,4 +165,4 @@ export const plurTensionsExtension: PlurExtension = {
   ],
 }
 
-export default plurTensionsExtension
+export default plurHarnessAuditExtension

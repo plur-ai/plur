@@ -1,15 +1,14 @@
 # PLUR Extensions
 
-PLUR keeps `@plur-ai/core` focused on memory storage, retrieval, feedback, forgetting, sync, packs, and the guarded extension runtime. Specialized workflows ship as first-party extensions (`@plur-ai/ext-*`) using the `apiVersion: 1` extension interface.
+PLUR keeps `@plur-ai/core` focused on memory storage, retrieval, feedback, forgetting, consolidation, contradiction tensions, sync, packs, and the guarded extension runtime. Specialized workflows ship as first-party extensions (`@plur-ai/ext-*`) using the `apiVersion: 1` extension interface.
 
 ## First-Party Extensions
 
 | Package | Extension Name | Purpose | Permissions | Bundled In |
 |---------|---------------|---------|-------------|------------|
 | `@plur-ai/ext-importers` | `plur-importers` | Import memories from Mem0, generic JSON/YAML, and GP-Engram exports | `memory-text`, `write-memories`, `operations` | `@plur-ai/cli` (`plur import`) |
-| `@plur-ai/ext-meta` | `plur-meta` | 6-stage meta-engram synthesis, validation, and inventory checks | `memory-text`, `write-memories`, `model-calls`, `operations` | `@plur-ai/mcp` (`plur_validate_meta`) |
-| `@plur-ai/ext-consolidate` | `plur-consolidate` | Near-duplicate clustering, LLM merge planning, trial/apply, and nightly hygiene | `memory-text`, `write-memories`, `model-calls`, `operations` | `@plur-ai/cli` (`plur consolidate`) |
-| `@plur-ai/ext-tensions` | `plur-tensions` | Contradiction scanning and multi-harness memory audit/reconciliation (Claude Code, Hermes, Cursor) | `memory-text`, `write-memories`, `model-calls`, `operations` | `@plur-ai/cli` (`plur audit`) |
+| `@plur-ai/ext-meta` | `plur-meta` | 6-stage meta-engram synthesis, validation, and inventory checks | `memory-text`, `write-memories`, `model-calls`, `operations` | `@plur-ai/mcp` (`plur_meta_validate`) |
+| `@plur-ai/ext-harness-audit` | `plur-harness-audit` | Multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor) | `memory-text`, `write-memories`, `operations`, `local-records` | `@plur-ai/cli` (`plur audit`) |
 | `@plur-ai/ext-graph` | `plur-graph` | Self-contained offline animated knowledge-graph HTML viewer with `--anonymise` export | `memory-text`, `operations` | `@plur-ai/cli` (`plur graph`) |
 
 ## Installing and Approving Extensions

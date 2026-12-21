@@ -4,7 +4,7 @@
 
 Lean core, extensions & Engram Format v2.1.
 
-- 5 first-party extensions
+- 4 first-party extensions
 - Multi-harness `plur audit`
 - Isolated pack projections
 - Engram v2.1 (verticals & epistemic)
@@ -30,11 +30,10 @@ Lean core, extensions & Engram Format v2.1.
 
 ### New
 
-- **Five first-party extensions and two reference examples:**
+- **Four first-party extensions and two reference examples** (store consolidation and contradiction tensions remain core):
   - `@plur-ai/ext-importers` — Mem0, generic JSON/YAML, and GP-Engram import with dry-run previews.
   - `@plur-ai/ext-meta` — 6-stage meta-engram extraction, validation, and synthesis inventory checks.
-  - `@plur-ai/ext-consolidate` — near-duplicate cluster planning, owner-approved merges, and nightly hygiene.
-  - `@plur-ai/ext-tensions` — contradiction scanning and multi-harness audit/reconciliation.
+  - `@plur-ai/ext-harness-audit` — multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).
   - `@plur-ai/ext-graph` — self-contained offline HTML knowledge-graph viewer with anonymised export.
   - Reference examples in `examples/provenance-hooks` (`afterWrite`) and `examples/model-router` (`beforeServe` / `afterServe`), indexed in `docs/extensions-catalog.json`.
 - **Multi-harness working-memory audit and reconciliation (`plur audit`)**: audit and
