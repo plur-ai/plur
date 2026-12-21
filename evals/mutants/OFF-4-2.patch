@@ -1,13 +1,14 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -173,9 +173,7 @@
+@@ -183,10 +183,7 @@
          const line = await options.toolGate()
          if (line !== null) return { content: [{ type: 'text', text: line }], isError: true }
        }
--      const gated = tool.name === 'plur_admin'
+-      const rawGated = tool.name === 'plur_admin'
 -        ? (request.params.arguments as Record<string, unknown> | undefined)?.action
 -        : tool.name
+-      const gated = typeof rawGated === 'string' ? resolveToolAlias(rawGated).canonical : rawGated
 +      const gated = tool.name
        let admittedWs: Awaited<ReturnType<typeof workspace.workspace>> = null
        let memoryOff: MemoryOff | null = null

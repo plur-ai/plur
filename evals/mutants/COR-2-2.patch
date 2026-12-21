@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unified.ts
 --- a/packages/core/src/inject-unified.ts
 +++ b/packages/core/src/inject-unified.ts
-@@ -133,8 +133,8 @@
+@@ -134,8 +134,8 @@
    const admit = (engram: Engram, packName?: string) => {
      if (engram.status !== 'active') return
      if (!isInjectVisible(engram.scope, ctx.scope, ctx.grantedScopes)) return
@@ -10,11 +10,11 @@ diff --git a/packages/core/src/inject-unified.ts b/packages/core/src/inject-unif
 -    deliverable.set(engram.id, engram)
      visible.push(packName ? ({ ...engram, _pack: packName } as Engram) : engram)
    }
-   for (const e of personalEngrams) admit(e)
+   const onRequestPacks = new Set(
 diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
 --- a/packages/core/src/serve-rule.ts
 +++ b/packages/core/src/serve-rule.ts
-@@ -296,7 +296,10 @@
+@@ -295,7 +295,10 @@
      for (const id of ids) {
        if (id === e.id || into.includes(id)) continue
        const replacement = resolve?.(id)

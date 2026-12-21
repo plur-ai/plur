@@ -1,23 +1,23 @@
 diff --git a/packages/core/src/hybrid-search.ts b/packages/core/src/hybrid-search.ts
 --- a/packages/core/src/hybrid-search.ts
 +++ b/packages/core/src/hybrid-search.ts
-@@ -239,10 +239,6 @@
-     now?: Date
+@@ -267,10 +267,6 @@
    },
  ): Promise<HybridSearchResult> {
+   const totalStart = performance.now()
 -  if (engrams.length === 0) {
--    return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
+-    return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0, timings: { total_ms: elapsedMs(totalStart) } }
 -  }
 -
    const exhaustive = isAggregationQuery(query)
    const effectiveLimit = exhaustive ? Math.max(limit, 50) : limit
    const bm25Limit = Math.min(engrams.length, exhaustive ? effectiveLimit * 5 : effectiveLimit * 3)
-@@ -275,7 +271,7 @@
+@@ -309,7 +305,7 @@
    const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now, new Map(meaningHits.map(h => [h.engram.id, h.score])))
    opts?.onRanking?.(merged)
    const ranked = merged.slice(0, effectiveLimit)
 -  const topScore = ranked.length > 0 ? rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults]) : null
 +  const topScore = rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults])
+   const fusion_ms = elapsedMs(fusionStart)
    opts?.onFused?.({ engrams: ranked.slice(0, limit).map(s => s.engram), mode, embedderError, topScore, reranked: 0 })
-   // Optional cross-encoder rerank; falls back to RRF order on error so recall always returns results.
-   const reranked = await applyReranker(ranked.map(s => s.engram), query, rerank)
+   const rerankStart = performance.now()

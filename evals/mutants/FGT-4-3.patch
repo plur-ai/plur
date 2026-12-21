@@ -1,13 +1,12 @@
 diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
-index 9b424082..721e5a6d 100644
 --- a/packages/core/src/serve-rule.ts
 +++ b/packages/core/src/serve-rule.ts
-@@ -344,7 +344,7 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
-     // 3. Suppressed content.
+@@ -320,7 +320,7 @@
+   const checkSuppressed = (e: ServableEngram, scope: string): ServeDecision | null => {
      const hash: unknown = e.content_hash
      if (!absent(hash) && !isString(hash)) return UNREADABLE
--    if (act.suppressed !== 'allow') {
-+    if (false as boolean && act.suppressed !== 'allow') { // MUTANT: a copy of a forgotten value is served
-       const h = isString(hash) ? hash : undefined
-       if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
-       if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed
+-    if (act.suppressed === 'allow') return null
++    if (true as boolean || act.suppressed === 'allow') return null // MUTANT: a copy of a forgotten value is served
+     const h = isString(hash) ? hash : undefined
+     if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
+     if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed

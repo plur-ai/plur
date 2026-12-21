@@ -1,9 +1,9 @@
 diff --git a/packages/core/src/plur/recall.ts b/packages/core/src/plur/recall.ts
 --- a/packages/core/src/plur/recall.ts
 +++ b/packages/core/src/plur/recall.ts
-@@ -338,7 +338,7 @@
+@@ -374,7 +374,7 @@
    if (state.fused) {
-     return { ...state.fused, embedderError: state.fused.embedderError ?? Plur.DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
+     return { ...state.fused, embedderError: state.fused.embedderError ?? DEGRADED_MESSAGES.reranker_deadline, degraded_reason: 'reranker_deadline' }
    }
 -  if (state.candidates) return buildKeywordOnlyFallback(query, limit, state.candidates, 'semantic_deadline')
 +  if (state.candidates) return { ...buildKeywordOnlyFallback(query, limit, state.candidates, 'semantic_deadline'), engrams: [] }

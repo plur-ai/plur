@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
 --- a/packages/core/src/inject.ts
 +++ b/packages/core/src/inject.ts
-@@ -237,9 +237,7 @@
+@@ -205,9 +205,7 @@
   * and without a session scope.
   */
  export function pinAlwaysLoads(pinScope: string, sessionScope?: string, ownScopes: readonly string[] = []): boolean {
@@ -11,4 +11,4 @@ diff --git a/packages/core/src/inject.ts b/packages/core/src/inject.ts
 +  return pinScope === 'global' && sessionScope !== undefined // MUTANT: || became &&, so a scoped pin never gets the always-on slot
  }
  
- /** The same memory, pinned only where its pin loads: a pin from elsewhere is selected as an unpinned memory. */
+ /** Who an injection is for and which contradictions are decided: the part of the serving rule only the engine knows. */

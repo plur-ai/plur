@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/packs/load-guard.ts b/packages/core/src/packs/load-guard.ts
 --- a/packages/core/src/packs/load-guard.ts
 +++ b/packages/core/src/packs/load-guard.ts
-@@ -93,7 +93,7 @@
+@@ -169,7 +169,7 @@
          if (Array.isArray(value)) out[key] = []
          continue
        }
 -      out[key] = mapText(value, t => defuse(t, MULTILINE_FIELDS.has(key)))
 +      out[key] = value
      }
-     if (out.relations && Array.isArray(out.relations.supersedes)) {
-       out.relations = { ...out.relations, supersedes: out.relations.supersedes.filter((id: unknown) => shipped.has(id as string)) }
+     if (out.relations && typeof out.relations === 'object') {
+       out.relations = sanitizePackRelations(out.relations, shipped)
