@@ -355,7 +355,9 @@ function legacyEstimateChars(engram: ScoredEngram): number {
   let chars = e.id.length + 4 + (e.statement?.length ?? 0)
   if (Array.isArray(e.contraindications) && e.contraindications.length) chars += 24 + e.contraindications.join('; ').length
   if (Array.isArray(e.reconsider_when) && e.reconsider_when.length) chars += 20 + e.reconsider_when.join('; ').length
-  if (e.epistemic?.status && e.epistemic.status !== 'confirmed') chars += 36
+  if (e.epistemic && typeof e.epistemic.status === 'string' && e.epistemic.status !== 'confirmed') {
+    chars += 24 + e.epistemic.status.length + (typeof e.epistemic.failure_cause === 'string' ? e.epistemic.failure_cause.length : 0)
+  }
   if (e.rationale) chars += 15 + e.rationale.length
   return chars + legacyMetaChars(e)
 }
@@ -655,11 +657,12 @@ function inferredMark(engram: WireEngram): string {
  */
 function epistemicMarker(engram: WireEngram): string {
   const ep = engram.epistemic
-  if (!ep || ep.status === 'confirmed') return ''
+  if (!ep || typeof ep !== 'object' || typeof ep.status !== 'string' || ep.status === 'confirmed') return ''
   if (ep.status === 'falsified') {
-    return ep.failure_cause ? `[FALSIFIED: ${entrySafe(ep.failure_cause)}] ` : '[FALSIFIED] '
+    const cause = typeof ep.failure_cause === 'string' && ep.failure_cause.trim() ? entrySafe(ep.failure_cause) : ''
+    return cause ? `[FALSIFIED: ${cause}] ` : '[FALSIFIED] '
   }
-  return `[${ep.status.toUpperCase()}] `
+  return `[${entrySafe(ep.status).toUpperCase()}] `
 }
 
 function reconsiderLines(engram: WireEngram, indent: string): string[] {

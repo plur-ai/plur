@@ -91,7 +91,9 @@ function hasIncomingMetadataChange(hit: Engram, context: LearnContext | undefine
   const epistemic = tryValidate(() => validateEpistemic(context?.epistemic))
   if (epistemic && !deepJsonEqual(epistemic, hit.epistemic)) return true
   const reconsider = tryValidate(() => validateReconsiderWhen(context?.reconsider_when))
-  return Boolean(reconsider && !deepJsonEqual(reconsider, hit.reconsider_when))
+  if (reconsider && !deepJsonEqual(reconsider, hit.reconsider_when)) return true
+  if (context?.measured_under !== undefined && !deepJsonEqual(context.measured_under, hit.measured_under)) return true
+  return false
 }
 
 // The recurrence ladder never widens a memory bound for a team store to global.
@@ -328,6 +330,11 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
       : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
+    const nonInternalSd = hit.structured_data && typeof hit.structured_data === 'object'
+      ? Object.fromEntries(
+        Object.entries(hit.structured_data as Record<string, unknown>).filter(([k]) => !k.startsWith('_')),
+      )
+      : undefined
     const copy: Engram = {
       ...this._buildEngramShape(hit.statement, 'global', {
         scope: 'global',
@@ -339,11 +346,18 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         dual_coding: hit.dual_coding,
         derived_from: hit.id,
         commitment: hit.commitment,
+        claim_class: hit.claim_class,
+        verticals: hit.verticals,
+        epistemic: hit.epistemic,
+        reconsider_when: hit.reconsider_when,
+        measured_under: hit.measured_under,
+        structured_data: nonInternalSd && Object.keys(nonInternalSd).length > 0 ? nonInternalSd : undefined,
       } as LearnContext, now, {
         ...(hit.temporal?.valid_from ? { valid_from: hit.temporal.valid_from } : {}),
         ...(hit.temporal?.valid_until ? { valid_until: hit.temporal.valid_until } : {}),
       }, eid => this._ancestorsOf(engrams, eid), 'default'),
       id,
+      ...(hit.contraindications?.length ? { contraindications: [...hit.contraindications] } : {}),
     }
     copy.recurrence_count = hitCount + 1
     copy.write_count = (hit.write_count ?? 1) + 1

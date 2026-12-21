@@ -671,6 +671,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       hashDedup: async (statement: string, scope?: string, context?: LearnContext) => (await this._firstPersistableHit(
         await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope, this._readersKeyOf(context)), scope,
       )).hit,
+      hasNewContent: (hit: Engram, context?: LearnContext) => this._incomingCarriesNewContent(hit, context),
       recallHybrid: async (query: string, options?: { limit?: number }) =>
         this._persistableCandidates(await this.withoutWithheld(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       recall: async (query: string, options?: { limit?: number }) =>

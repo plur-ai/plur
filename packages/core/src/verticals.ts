@@ -15,6 +15,12 @@ import {
 /** Maximum UTF-8 byte size of a single JSON-serialized vertical namespace object. */
 export const MAX_VERTICAL_NAMESPACE_BYTES = 8 * 1024
 
+/** Maximum number of vertical namespaces on one engram. */
+export const MAX_VERTICAL_NAMESPACES = 16
+
+/** Maximum aggregate UTF-8 byte size of a top-level `verticals` bag. */
+export const MAX_VERTICALS_TOTAL_BYTES = 32 * 1024
+
 /** Maximum nesting depth of a vertical namespace or custom `structured_data` value. */
 export const MAX_JSON_EXTENSION_DEPTH = 16
 
@@ -96,11 +102,20 @@ function validateVerticalNamespace(ns: string, payload: unknown): Record<string,
 export function validateVerticals(raw: unknown): Verticals | undefined {
   if (raw === undefined || raw === null) return undefined
   if (!isPlainRecord(raw)) throw new TypeError('verticals: must be a plain object mapping namespace -> object')
-  const out: Verticals = {}
-  for (const [ns, payload] of Object.entries(raw)) {
-    if (payload !== undefined) out[ns] = validateVerticalNamespace(ns, payload)
+  const entries = Object.entries(raw).filter(([, payload]) => payload !== undefined)
+  if (entries.length > MAX_VERTICAL_NAMESPACES) {
+    throw new TypeError(`verticals: at most ${MAX_VERTICAL_NAMESPACES} namespaces allowed (got ${entries.length})`)
   }
-  return Object.keys(out).length > 0 ? out : undefined
+  const out: Verticals = {}
+  for (const [ns, payload] of entries) {
+    out[ns] = validateVerticalNamespace(ns, payload)
+  }
+  if (Object.keys(out).length === 0) return undefined
+  const totalBytes = Buffer.byteLength(JSON.stringify(out), 'utf8')
+  if (totalBytes > MAX_VERTICALS_TOTAL_BYTES) {
+    throw new TypeError(`verticals: total serialized size is ${totalBytes} bytes; limit is ${MAX_VERTICALS_TOTAL_BYTES} bytes`)
+  }
+  return out
 }
 
 const trimStringList = (xs: string[] | undefined): string[] | undefined => {

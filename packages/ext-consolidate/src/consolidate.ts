@@ -159,6 +159,11 @@ export function nonBaseMembersCarryContent(members: readonly Engram[]): boolean 
     (structuredBodyOf(e) !== undefined && !same(structuredBodyOf(e), structuredBodyOf(base)))
     || (typeof e.rationale === 'string' && e.rationale.trim() !== '' && !same(e.rationale, base.rationale))
     || (e.dual_coding != null && !same(e.dual_coding, base.dual_coding))
+    || (e.verticals != null && !same(e.verticals, base.verticals))
+    || (e.epistemic != null && !same(e.epistemic, base.epistemic))
+    || (Array.isArray(e.reconsider_when) && e.reconsider_when.length > 0 && !same(e.reconsider_when, base.reconsider_when))
+    || (e.measured_under != null && !same(e.measured_under, base.measured_under))
+    || (Array.isArray(e.contraindications) && e.contraindications.length > 0 && !same(e.contraindications, base.contraindications))
   ))
 }
 
@@ -734,6 +739,23 @@ export function mergeEngrams(
   out.associations = mergeAssociations(members.flatMap(e => e.associations ?? []), map, m.id)
 
   out.tags = uniq(members.flatMap(e => e.tags ?? []))
+  const mergedContra = uniq(members.flatMap(e => e.contraindications ?? []))
+  if (mergedContra.length > 0) out.contraindications = mergedContra
+  const mergedReconsider = uniq(members.flatMap(e => e.reconsider_when ?? []))
+  if (mergedReconsider.length > 0) out.reconsider_when = mergedReconsider
+  const mergedVerticals: Record<string, Record<string, unknown>> = {}
+  for (const e of members) {
+    if (!e.verticals) continue
+    for (const [ns, val] of Object.entries(e.verticals)) {
+      if (!(ns in mergedVerticals) || e === base) mergedVerticals[ns] = structuredClone(val)
+    }
+  }
+  if (Object.keys(mergedVerticals).length > 0) out.verticals = mergedVerticals
+  const falsifiedMember = members.find(e => e.epistemic?.status === 'falsified')
+  const epistemicChoice = falsifiedMember?.epistemic ?? base.epistemic ?? members.find(e => e.epistemic)?.epistemic
+  if (epistemicChoice) out.epistemic = structuredClone(epistemicChoice)
+  const measuredChoice = base.measured_under ?? members.find(e => e.measured_under)?.measured_under
+  if (measuredChoice) out.measured_under = structuredClone(measuredChoice)
   const anchors = new Map<string, Engram['knowledge_anchors'][number]>()
   for (const e of members) for (const a of e.knowledge_anchors ?? []) if (!anchors.has(a.path)) anchors.set(a.path, a)
   out.knowledge_anchors = [...anchors.values()]

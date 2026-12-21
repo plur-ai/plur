@@ -254,7 +254,13 @@ async function patchRemoteEngram(
       const patched = await driver.patch(serverId, {
         pinned: updated.pinned,
         status: updated.status,
-        ...(sendsText ? { statement: updated.statement } : {}),
+        ...(sendsText ? {
+          statement: updated.statement,
+          ...(updated.verticals !== undefined ? { verticals: updated.verticals } : {}),
+          ...(updated.epistemic !== undefined ? { epistemic: updated.epistemic } : {}),
+          ...(updated.reconsider_when !== undefined ? { reconsider_when: updated.reconsider_when } : {}),
+          ...(updated.measured_under !== undefined ? { measured_under: updated.measured_under } : {}),
+        } : {}),
       }, updated)
       if (patched) {
         if (updated.status === 'retired' && previous?.status !== 'retired') {

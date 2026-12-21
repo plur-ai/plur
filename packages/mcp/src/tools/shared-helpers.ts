@@ -1,6 +1,6 @@
 import { join } from 'path'
 import {
-  formatLayer3, folderMapProblem, isSharedScope, loadConfig, mcpRemoteWarningLine,
+  collapseLineTerminators, formatLayer3, folderMapProblem, isSharedScope, loadConfig, mcpRemoteWarningLine,
   normalizeEndpointUrl, PinDeniedError, pinRequestOf, RemoteOnlyWriteError,
   serveMarkFields, serveMarkText, heldBy,
   type Engram, type FolderMapProblem, type InjectionResult, type LlmFunction,
@@ -407,15 +407,19 @@ export async function flushOutboxWithReport(
 }
 
 function formatEpistemicPrefix(epistemic: Engram['epistemic']): string {
-  if (!epistemic || epistemic.status === 'confirmed') return ''
-  const cause = epistemic.status === 'falsified' && epistemic.failure_cause ? `: ${epistemic.failure_cause}` : ''
-  return `[${epistemic.status.toUpperCase()}${cause}] `
+  if (!epistemic || typeof epistemic !== 'object' || typeof epistemic.status !== 'string' || epistemic.status === 'confirmed') return ''
+  const cause = epistemic.status === 'falsified' && typeof epistemic.failure_cause === 'string' && epistemic.failure_cause.trim()
+    ? `: ${collapseLineTerminators(epistemic.failure_cause)}`
+    : ''
+  return `[${collapseLineTerminators(epistemic.status).toUpperCase()}${cause}] `
 }
 
 function formatMeasuredAnnotation(measuredUnder: Engram['measured_under']): string {
-  if (!measuredUnder) return ''
-  const pairs = Object.entries(measuredUnder).filter(([, v]) => v != null).map(([k, v]) => `${k}=${v}`)
-  return ` [measured under: ${pairs.join(', ')}]`
+  if (!measuredUnder || typeof measuredUnder !== 'object' || Array.isArray(measuredUnder)) return ''
+  const pairs = Object.entries(measuredUnder)
+    .filter(([, v]) => v != null)
+    .map(([k, v]) => `${collapseLineTerminators(k)}=${collapseLineTerminators(typeof v === 'object' ? JSON.stringify(v) : String(v))}`)
+  return pairs.length > 0 ? ` [measured under: ${pairs.join(', ')}]` : ''
 }
 
 /** Format one recalled engram for both keyword and hybrid recall replies. */

@@ -157,13 +157,21 @@ export function loadCache(cachePath: string, active: EmbedderMeta): EmbeddingCac
   diskCacheLoads++
   const cache = loadMainCache(cachePath, active)
   applyDelta(cache, cachePath, active)
-  setInMemoryCache(cachePath, {
-    mainStamp: fileStampOf(cachePath),
-    deltaStamp: fileStampOf(deltaPath(cachePath)),
-    embedderName: active.name,
-    embedderDim: active.dim,
-    cache,
-  })
+  const postMainStamp = fileStampOf(cachePath)
+  const postDeltaStamp = fileStampOf(deltaPath(cachePath))
+  // Only cache in memory if neither file changed mid-read; otherwise a concurrent
+  // writer's newer stamp would be pinned to stale pre-write bytes (A-14).
+  if (sameNullableStamp(mainStamp, postMainStamp) && sameNullableStamp(deltaStamp, postDeltaStamp)) {
+    setInMemoryCache(cachePath, {
+      mainStamp,
+      deltaStamp,
+      embedderName: active.name,
+      embedderDim: active.dim,
+      cache,
+    })
+  } else {
+    invalidateInMemoryCache(cachePath)
+  }
   return cloneCacheShallow(cache)
 }
 

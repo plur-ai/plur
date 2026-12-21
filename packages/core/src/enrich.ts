@@ -62,6 +62,10 @@ export const MAX_STRUCTURED_BODY_CHARS = 2000
 export const MAX_OUTCOME_CHARS = 200
 /** Maximum UTF-8 byte size of a single custom key in `structured_data`. */
 export const MAX_CUSTOM_STRUCTURED_KEY_BYTES = 8 * 1024
+/** Maximum total keys allowed in caller-supplied `structured_data`. */
+export const MAX_STRUCTURED_DATA_KEYS = 32
+/** Maximum aggregate UTF-8 byte size of caller-supplied `structured_data`. */
+export const MAX_STRUCTURED_DATA_TOTAL_BYTES = 32 * 1024
 /** Maximum nesting depth of a custom value in `structured_data`. */
 export const MAX_CUSTOM_STRUCTURED_DEPTH = MAX_JSON_EXTENSION_DEPTH
 
@@ -69,6 +73,11 @@ export const MAX_CUSTOM_STRUCTURED_DEPTH = MAX_JSON_EXTENSION_DEPTH
 export const RESERVED_STRUCTURED_DATA_KEYS: ReadonlySet<string> = new Set([
   'pin_request',
   'enrichment',
+  'pack_tombstone',
+  'meta',
+  'extraction',
+  'consolidation',
+  'original_statement',
   'constructor',
   'prototype',
 ])
@@ -90,12 +99,19 @@ export class StructuredDataError extends TypeError {
   }
 }
 
-function validateCustomStructuredValue(key: string, value: unknown): unknown {
+function validateCustomStructuredValue(
+  key: string,
+  value: unknown,
+  extraReservedKeys?: ReadonlySet<string>,
+): unknown {
   if (key.startsWith('_')) {
     throw new StructuredDataError(`"${key}" is reserved for PLUR's own bookkeeping`)
   }
   if (RESERVED_STRUCTURED_DATA_KEYS.has(key)) {
     throw new StructuredDataError(`"${key}" is reserved by PLUR`)
+  }
+  if (extraReservedKeys?.has(key)) {
+    throw new StructuredDataError(`"${key}" is reserved for extension "${key}"`)
   }
   const clean = sanitizeBoundedJsonValue(
     value,
@@ -115,15 +131,22 @@ function validateCustomStructuredValue(key: string, value: unknown): unknown {
 /**
  * Validate a write's `structured_data`; returns a clean copy (only the keys
  * present) or undefined. Core keys (`body`, `kind`, `outcome`) are strictly
- * validated; custom JSON keys are preserved within depth and byte limits;
- * `_`-prefixed and reserved PLUR keys are rejected. Throws {@link StructuredDataError}.
+ * validated; custom JSON keys are preserved within depth, count, and byte limits;
+ * `_`-prefixed, reserved PLUR, and known extension slot keys are rejected.
+ * Throws {@link StructuredDataError}.
  */
-export function validateLearnStructuredData(sd: unknown): LearnStructuredData | undefined {
+export function validateLearnStructuredData(
+  sd: unknown,
+  opts?: { extraReservedKeys?: ReadonlySet<string> },
+): LearnStructuredData | undefined {
   if (sd === undefined || sd === null) return undefined
   if (typeof sd !== 'object' || Array.isArray(sd)) throw new StructuredDataError('must be an object')
+  const entries = Object.entries(sd as Record<string, unknown>).filter(([, v]) => v !== undefined)
+  if (entries.length > MAX_STRUCTURED_DATA_KEYS) {
+    throw new StructuredDataError(`at most ${MAX_STRUCTURED_DATA_KEYS} keys allowed (got ${entries.length})`)
+  }
   const out: LearnStructuredData = {}
-  for (const [key, value] of Object.entries(sd as Record<string, unknown>)) {
-    if (value === undefined) continue
+  for (const [key, value] of entries) {
     switch (key) {
       case 'body': {
         if (typeof value !== 'string') throw new StructuredDataError('body must be a string')
@@ -153,10 +176,17 @@ export function validateLearnStructuredData(sd: unknown): LearnStructuredData | 
         break
       }
       default:
-        out[key] = validateCustomStructuredValue(key, value)
+        out[key] = validateCustomStructuredValue(key, value, opts?.extraReservedKeys)
     }
   }
-  return Object.keys(out).length > 0 ? out : undefined
+  if (Object.keys(out).length === 0) return undefined
+  const totalBytes = Buffer.byteLength(JSON.stringify(out), 'utf8')
+  if (totalBytes > MAX_STRUCTURED_DATA_TOTAL_BYTES) {
+    throw new StructuredDataError(
+      `total size is ${totalBytes} bytes; keep structured_data under ${MAX_STRUCTURED_DATA_TOTAL_BYTES} bytes`,
+    )
+  }
+  return out
 }
 
 // --- enrichment ---------------------------------------------------------

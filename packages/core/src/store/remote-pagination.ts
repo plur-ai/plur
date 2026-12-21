@@ -4,7 +4,7 @@
  */
 import { isPlainObject } from '../canonical-json.js'
 import { z } from 'zod'
-import { ActivationSchema, type Engram } from '../schemas/engram.js'
+import { ActivationSchema, EpistemicSchema, VERTICAL_NAMESPACE_RE, type Engram } from '../schemas/engram.js'
 import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
 import { isScopeWithin } from '../scope-util.js'
@@ -34,6 +34,10 @@ export const RemoteRowSchema = z.object({
   summary: z.string().nullish(),
   domain: z.string().nullish(),
   contraindications: z.array(z.string()).nullish(),
+  epistemic: EpistemicSchema.nullish(),
+  verticals: z.record(z.string().regex(VERTICAL_NAMESPACE_RE), z.record(z.string(), z.unknown())).nullish(),
+  reconsider_when: z.array(z.string()).nullish(),
+  measured_under: z.record(z.string(), z.unknown()).nullish(),
 }).passthrough()
 
 /** Timeout for each page fetch inside load() when a degraded network never delivers headers. */
