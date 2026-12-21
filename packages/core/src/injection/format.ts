@@ -136,12 +136,12 @@ function filterPermittedCorpus(
   // Compute projected-pack membership BEFORE scope filtering so a pack projected
   // into a narrower `--scope` can never fall back to its raw `global` disk artifact.
   const projected = projectedPackMembership(allEngrams)
-  // Raw unprojected disk pack rows carry `_pack` without `_projected_pack`; drop them
-  // here so they are scored once via `packs`, while keeping projected rows as the runtime source of truth.
-  const withoutRawPacks = allEngrams.filter(
+  // Raw unprojected disk pack rows carry `_pack` without `_projected_pack`; never
+  // score them a second time under personal rules — keep projected rows as the runtime source of truth.
+  const withoutPacks = allEngrams.filter(
     e => packNameOf(e) === undefined || Boolean((e as { _projected_pack?: boolean })._projected_pack),
   )
-  const engrams = permitted === undefined ? withoutRawPacks : withoutRawPacks.filter(inScope)
+  const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)
   const packs = allPacks.map(p => {
     const unprojected = isPackProjected(projected, p.manifest.name, p.dir)
       ? []

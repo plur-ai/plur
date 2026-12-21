@@ -155,6 +155,22 @@ export async function recordRescopeMoves(
   return sends
 }
 
+async function applyOneProjectionStep(
+  fresh: Engram[],
+  step: RescopeStep,
+  changed: Set<RescopeStep>,
+  touched: Set<string>,
+): Promise<void> {
+  const at = fresh.findIndex(e => e.id === step.id)
+  if (at === -1) return
+  if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) return
+  const row = structuredClone(fresh[at])
+  if (!(await step.change(row))) return
+  fresh[at] = row
+  changed.add(step)
+  touched.add(step.id)
+}
+
 async function applyStepsToProjectionStore(
   plur: Plur,
   steps: RescopeStep[],
@@ -167,16 +183,7 @@ async function applyStepsToProjectionStore(
   await plur._withStoreLock(projPath, async () => {
     const fresh = await plur._storeAt(projPath).load()
     const touched = new Set<string>()
-    for (const step of remaining) {
-      const at = fresh.findIndex(e => e.id === step.id)
-      if (at === -1) continue
-      if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) continue
-      const row = structuredClone(fresh[at])
-      if (!(await step.change(row))) continue
-      fresh[at] = row
-      changed.add(step)
-      touched.add(step.id)
-    }
+    for (const step of remaining) await applyOneProjectionStep(fresh, step, changed, touched)
     if (touched.size === 0) return
     await plur._writeEngrams(projPath, fresh)
     retired = fresh.filter(e => e.status === 'retired' && touched.has(e.id)).map(e => e.id)

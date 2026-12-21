@@ -86,14 +86,13 @@ function hasIncomingMetadataChange(hit: Engram, context: LearnContext | undefine
   const incoming = tryValidate(() => validateLearnStructuredData(context?.structured_data))
   const sd = (hit.structured_data ?? {}) as Record<string, unknown>
   if (incoming && Object.entries(incoming).some(([k, v]) => v !== undefined && !deepJsonEqual(v, sd[k]))) return true
-  const verticals = tryValidate(() => validateVerticals(context?.verticals))
-  if (verticals && !deepJsonEqual(verticals, hit.verticals)) return true
-  const epistemic = tryValidate(() => validateEpistemic(context?.epistemic))
-  if (epistemic && !deepJsonEqual(epistemic, hit.epistemic)) return true
-  const reconsider = tryValidate(() => validateReconsiderWhen(context?.reconsider_when))
-  if (reconsider && !deepJsonEqual(reconsider, hit.reconsider_when)) return true
-  if (context?.measured_under !== undefined && !deepJsonEqual(context.measured_under, hit.measured_under)) return true
-  return false
+  const checks: Array<[unknown, unknown]> = [
+    [tryValidate(() => validateVerticals(context?.verticals)), hit.verticals],
+    [tryValidate(() => validateEpistemic(context?.epistemic)), hit.epistemic],
+    [tryValidate(() => validateReconsiderWhen(context?.reconsider_when)), hit.reconsider_when],
+    [context?.measured_under, hit.measured_under],
+  ]
+  return checks.some(([val, existing]) => val !== undefined && !deepJsonEqual(val, existing))
 }
 
 // The recurrence ladder never widens a memory bound for a team store to global.

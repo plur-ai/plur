@@ -344,6 +344,11 @@ function legacyMetaChars(e: ScoredEngram & { commitment?: string; claim_class?: 
   return meta > 20 ? meta + 3 : 0
 }
 
+function epistemicEstimateChars(ep: ScoredEngram['epistemic']): number {
+  if (!ep || typeof ep.status !== 'string' || ep.status === 'confirmed') return 0
+  return 24 + ep.status.length + (typeof ep.failure_cause === 'string' ? ep.failure_cause.length : 0)
+}
+
 /** The field-sum estimate, in characters. Floor only; see above. */
 function legacyEstimateChars(engram: ScoredEngram): number {
   const e = engram as ScoredEngram & {
@@ -352,12 +357,9 @@ function legacyEstimateChars(engram: ScoredEngram): number {
     commitment?: string
     claim_class?: unknown
   }
-  let chars = e.id.length + 4 + (e.statement?.length ?? 0)
+  let chars = e.id.length + 4 + (e.statement?.length ?? 0) + epistemicEstimateChars(e.epistemic)
   if (Array.isArray(e.contraindications) && e.contraindications.length) chars += 24 + e.contraindications.join('; ').length
   if (Array.isArray(e.reconsider_when) && e.reconsider_when.length) chars += 20 + e.reconsider_when.join('; ').length
-  if (e.epistemic && typeof e.epistemic.status === 'string' && e.epistemic.status !== 'confirmed') {
-    chars += 24 + e.epistemic.status.length + (typeof e.epistemic.failure_cause === 'string' ? e.epistemic.failure_cause.length : 0)
-  }
   if (e.rationale) chars += 15 + e.rationale.length
   return chars + legacyMetaChars(e)
 }

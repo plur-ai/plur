@@ -796,6 +796,27 @@ anchors:
     rule: A pack memory is scored once in injection, by the pack rules, never a second time under the personal rules.
     tests:
       - packages/core/test/pack-double-injection.test.ts::one pack engram, no personal engrams → exactly one injection
+  packages/core/src/injection/format.ts#projected:
+    kind: guarantee
+    rule: Projected pack membership is computed before scope filtering so a pack projected into a narrower scope never falls back to its raw global disk artifact.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::uses projected rows during inject() — never
+        resurrects forgotten rows or leaks --scope (#1023, #1024, A-01)
+  packages/core/src/packs/projection.ts#projectedPackMembership:
+    kind: guarantee
+    rule: Projected pack membership tracks install directory when recorded so parallel same-named packs never collide, and retains retired rows so forgotten pack memories stay retired.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::uses projected rows during inject() — never
+        resurrects forgotten rows or leaks --scope (#1023, #1024, A-01)
+  packages/core/src/plur/pack-projection.ts#feedbackPackWithoutMutatingArtifact:
+    kind: guarantee
+    rule: Rating an unprojected legacy pack projects the full pack into projected-engrams.yaml without mutating the disk artifact, so sibling engrams never vanish.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::rating 1 engram of an unprojected legacy pack projects
+        all sibling rows without vanishing them (A-02)
   packages/core/src/plur/learn-dedup.ts#applyRecurrenceMutation:
     kind: guarantee
     rule: The recurrence ladder never widens a memory bound for a team store (including one still queued) to global.

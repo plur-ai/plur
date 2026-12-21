@@ -151,20 +151,32 @@ export function structuredBodyOf(e: Engram): string | undefined {
  * does not hold identically. The merged engram is built on the base, so such
  * a cluster is merged only with the owner's approval.
  */
+function nonEmptyString(s: unknown): string | undefined {
+  return typeof s === 'string' && s.trim() !== '' ? s : undefined
+}
+
+function nonEmptyArray<T>(xs: readonly T[] | undefined): readonly T[] | undefined {
+  return Array.isArray(xs) && xs.length > 0 ? xs : undefined
+}
+
+function memberDiffersFromBase(e: Engram, base: Engram): boolean {
+  const pairs: Array<[unknown, unknown]> = [
+    [structuredBodyOf(e), structuredBodyOf(base)],
+    [nonEmptyString(e.rationale), base.rationale],
+    [e.dual_coding, base.dual_coding],
+    [e.verticals, base.verticals],
+    [e.epistemic, base.epistemic],
+    [nonEmptyArray(e.reconsider_when), base.reconsider_when],
+    [e.measured_under, base.measured_under],
+    [nonEmptyArray(e.contraindications), base.contraindications],
+  ]
+  return pairs.some(([val, baseVal]) => val != null && JSON.stringify(val) !== JSON.stringify(baseVal ?? null))
+}
+
 export function nonBaseMembersCarryContent(members: readonly Engram[]): boolean {
   if (members.length < 2) return false
   const base = mergeBase(members)
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-  return members.some(e => e !== base && (
-    (structuredBodyOf(e) !== undefined && !same(structuredBodyOf(e), structuredBodyOf(base)))
-    || (typeof e.rationale === 'string' && e.rationale.trim() !== '' && !same(e.rationale, base.rationale))
-    || (e.dual_coding != null && !same(e.dual_coding, base.dual_coding))
-    || (e.verticals != null && !same(e.verticals, base.verticals))
-    || (e.epistemic != null && !same(e.epistemic, base.epistemic))
-    || (Array.isArray(e.reconsider_when) && e.reconsider_when.length > 0 && !same(e.reconsider_when, base.reconsider_when))
-    || (e.measured_under != null && !same(e.measured_under, base.measured_under))
-    || (Array.isArray(e.contraindications) && e.contraindications.length > 0 && !same(e.contraindications, base.contraindications))
-  ))
+  return members.some(e => e !== base && memberDiffersFromBase(e, base))
 }
 
 /** Every reason a cluster needs the owner's approval: its members' {@link protectedReasons}, and content only non-base members hold. */

@@ -128,6 +128,52 @@ function validateCustomStructuredValue(
   return clean
 }
 
+function validateBodyField(value: unknown): string | undefined {
+  if (typeof value !== 'string') throw new StructuredDataError('body must be a string')
+  const body = value.trim()
+  if (body.length > MAX_STRUCTURED_BODY_CHARS) {
+    throw new StructuredDataError(`body is ${body.length} characters; keep it under ${MAX_STRUCTURED_BODY_CHARS} (about 300 tokens) — split the memory or link the source instead`)
+  }
+  return body || undefined
+}
+
+function validateOutcomeField(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new StructuredDataError('outcome must be a non-empty string')
+  const outcome = value.trim()
+  if (outcome.length > MAX_OUTCOME_CHARS) throw new StructuredDataError(`outcome must be under ${MAX_OUTCOME_CHARS} characters`)
+  // A one-word outcome must be one of the two the router understands;
+  // anything longer is a stated result ("p95 fell to 2 s") kept verbatim.
+  if (!/\s/.test(outcome) && !(OUTCOMES as readonly string[]).includes(outcome.toLowerCase())) {
+    throw new StructuredDataError(`a one-word outcome must be ${OUTCOMES.join(' or ')}`)
+  }
+  return !/\s/.test(outcome) ? outcome.toLowerCase() : outcome
+}
+
+function assignStructuredField(
+  out: LearnStructuredData,
+  key: string,
+  value: unknown,
+  extraReservedKeys?: ReadonlySet<string>,
+): void {
+  if (key === 'body') {
+    const body = validateBodyField(value)
+    if (body) out.body = body
+    return
+  }
+  if (key === 'kind') {
+    if (typeof value !== 'string' || !(ENRICH_KINDS as readonly string[]).includes(value)) {
+      throw new StructuredDataError(`kind must be one of ${ENRICH_KINDS.join(', ')}`)
+    }
+    out.kind = value as EngramKind
+    return
+  }
+  if (key === 'outcome') {
+    out.outcome = validateOutcomeField(value)
+    return
+  }
+  out[key] = validateCustomStructuredValue(key, value, extraReservedKeys)
+}
+
 /**
  * Validate a write's `structured_data`; returns a clean copy (only the keys
  * present) or undefined. Core keys (`body`, `kind`, `outcome`) are strictly
@@ -146,39 +192,7 @@ export function validateLearnStructuredData(
     throw new StructuredDataError(`at most ${MAX_STRUCTURED_DATA_KEYS} keys allowed (got ${entries.length})`)
   }
   const out: LearnStructuredData = {}
-  for (const [key, value] of entries) {
-    switch (key) {
-      case 'body': {
-        if (typeof value !== 'string') throw new StructuredDataError('body must be a string')
-        const body = value.trim()
-        if (body.length > MAX_STRUCTURED_BODY_CHARS) {
-          throw new StructuredDataError(`body is ${body.length} characters; keep it under ${MAX_STRUCTURED_BODY_CHARS} (about 300 tokens) — split the memory or link the source instead`)
-        }
-        if (body) out.body = body
-        break
-      }
-      case 'kind':
-        if (typeof value !== 'string' || !(ENRICH_KINDS as readonly string[]).includes(value)) {
-          throw new StructuredDataError(`kind must be one of ${ENRICH_KINDS.join(', ')}`)
-        }
-        out.kind = value as EngramKind
-        break
-      case 'outcome': {
-        if (typeof value !== 'string' || !value.trim()) throw new StructuredDataError('outcome must be a non-empty string')
-        const outcome = value.trim()
-        if (outcome.length > MAX_OUTCOME_CHARS) throw new StructuredDataError(`outcome must be under ${MAX_OUTCOME_CHARS} characters`)
-        // A one-word outcome must be one of the two the router understands;
-        // anything longer is a stated result ("p95 fell to 2 s") kept verbatim.
-        if (!/\s/.test(outcome) && !(OUTCOMES as readonly string[]).includes(outcome.toLowerCase())) {
-          throw new StructuredDataError(`a one-word outcome must be ${OUTCOMES.join(' or ')}`)
-        }
-        out.outcome = !/\s/.test(outcome) ? outcome.toLowerCase() : outcome
-        break
-      }
-      default:
-        out[key] = validateCustomStructuredValue(key, value, opts?.extraReservedKeys)
-    }
-  }
+  for (const [key, value] of entries) assignStructuredField(out, key, value, opts?.extraReservedKeys)
   if (Object.keys(out).length === 0) return undefined
   const totalBytes = Buffer.byteLength(JSON.stringify(out), 'utf8')
   if (totalBytes > MAX_STRUCTURED_DATA_TOTAL_BYTES) {

@@ -132,25 +132,15 @@ function stripTransientKeys(row: Engram): Engram {
   return out as unknown as Engram
 }
 
+const SIGNATURE_FIELDS = [
+  'statement', 'type', 'scope', 'domain', 'rationale', 'tags', 'contraindications',
+  'commitment', 'claim_class', 'structured_data', 'visibility', 'verticals',
+  'epistemic', 'reconsider_when', 'measured_under', 'pack',
+] as const
+
 function contentSignature(e: Engram): string {
-  return JSON.stringify({
-    statement: e.statement,
-    type: e.type,
-    scope: e.scope,
-    domain: e.domain ?? null,
-    rationale: e.rationale ?? null,
-    tags: e.tags ?? [],
-    contraindications: e.contraindications ?? [],
-    commitment: e.commitment ?? null,
-    claim_class: e.claim_class ?? null,
-    structured_data: e.structured_data ?? null,
-    visibility: e.visibility ?? null,
-    verticals: e.verticals ?? null,
-    epistemic: e.epistemic ?? null,
-    reconsider_when: e.reconsider_when ?? null,
-    measured_under: e.measured_under ?? null,
-    pack: e.pack ?? null,
-  })
+  const row = e as unknown as Record<string, unknown>
+  return JSON.stringify(SIGNATURE_FIELDS.map(k => (k === 'tags' || k === 'contraindications') ? (row[k] ?? []) : (row[k] ?? null)))
 }
 
 const COMMITMENT_RANK: Record<string, number> = {

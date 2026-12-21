@@ -234,6 +234,36 @@ export async function updateInstalledPack(
   return buildUpdateResult(target, install)
 }
 
+function projectUnprojectedIntoRows(
+  rows: Engram[],
+  installed: ReturnType<Plur['_loadInstalledPacks']>,
+  registry: RegistryEntry[],
+  nowIso: string,
+): { rows: Engram[]; migratedPacks: string[]; skippedPacks: string[]; projectedCount: number } {
+  const membership = projectedPackMembership(rows)
+  const migratedPacks: string[] = []
+  const skippedPacks: string[] = []
+  let projectedCount = 0
+  for (const pack of installed) {
+    const packName = pack.manifest.name
+    if (isPackProjected(membership, packName, pack.dir)) {
+      skippedPacks.push(packName)
+      continue
+    }
+    const idx = findRegistryRowIndex(registry, pack.dir ?? packName, packName)
+    const targetScope = idx >= 0 ? registry[idx].target_scope : undefined
+    const projected = projectPackEngramsIntoRows(rows, packName, pack.engrams, {
+      targetScope,
+      nowIso,
+      packDir: pack.dir,
+    })
+    rows = projected.rows
+    migratedPacks.push(packName)
+    projectedCount += projected.diff.added.length
+  }
+  return { rows, migratedPacks, skippedPacks, projectedCount }
+}
+
 export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectionMigrationReport> {
   plur._assertWritable()
   plur._remoteOnlyRefuseLocalStore('Migrating pack projections')
@@ -247,34 +277,12 @@ export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectio
 
   const projPath = packProjectionsPath(plur)
   const report = await plur._withStoreLock(projPath, async () => {
-    let rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
-    const membership = projectedPackMembership(rows)
-    const migratedPacks: string[] = []
-    const skippedPacks: string[] = []
-    let projectedCount = 0
-
-    for (const pack of installed) {
-      const packName = pack.manifest.name
-      if (isPackProjected(membership, packName, pack.dir)) {
-        skippedPacks.push(packName)
-        continue
-      }
-      const idx = findRegistryRowIndex(registry, pack.dir ?? packName, packName)
-      const targetScope = idx >= 0 ? registry[idx].target_scope : undefined
-      const projected = projectPackEngramsIntoRows(rows, packName, pack.engrams, {
-        targetScope,
-        nowIso,
-        packDir: pack.dir,
-      })
-      rows = projected.rows
-      migratedPacks.push(packName)
-      projectedCount += projected.diff.added.length
+    const initial = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
+    const res = projectUnprojectedIntoRows(initial, installed, registry, nowIso)
+    if (res.migratedPacks.length > 0 && res.rows.length > 0) {
+      await plur._writeEngrams(projPath, res.rows, { allowShrink: false })
     }
-
-    if (migratedPacks.length > 0 && rows.length > 0) {
-      await plur._writeEngrams(projPath, rows, { allowShrink: false })
-    }
-    return { migrated_packs: migratedPacks, projected_engrams: projectedCount, skipped_packs: skippedPacks }
+    return { migrated_packs: res.migratedPacks, projected_engrams: res.projectedCount, skipped_packs: res.skippedPacks }
   })
 
   if (report.migrated_packs.length > 0) await plur._syncIndex()
@@ -323,33 +331,64 @@ function findPackMatchById(
   }
 }
 
-async function findRawPackDirMatch(
-  plur: Plur,
-  id: string,
-): Promise<ResolvedPackMatch | null> {
+async function readRawPackDir(plur: Plur, entry: string, id: string): Promise<ResolvedPackMatch | null> {
+  if (entry.startsWith('.') || RESERVED_PACK_ENTRY.test(entry) || isTransientPackDir(entry)) return null
+  const dirPath = path.join(plur.paths.packs, entry)
+  try {
+    if (!fs.lstatSync(dirPath).isDirectory()) return null
+  } catch { return null }
+  const engramsPath = path.join(dirPath, 'engrams.yaml')
+  if (!fs.existsSync(engramsPath)) return null
+  const rawRows = await plur._storeAt(engramsPath).load()
+  const namespaced = namespacePackEngrams(guardPackRows(rawRows, engramsPath, { allowInjection: false }), entry)
+  const hit = namespaced.find(e => e.id === id || e.id === packEngramId(id, entry))
+  return hit ? { packName: entry, packDir: entry, engram: hit, packEngrams: namespaced } : null
+}
+
+async function findRawPackDirMatch(plur: Plur, id: string): Promise<ResolvedPackMatch | null> {
   if (!fs.existsSync(plur.paths.packs)) return null
   for (const entry of fs.readdirSync(plur.paths.packs)) {
-    if (entry.startsWith('.') || RESERVED_PACK_ENTRY.test(entry) || isTransientPackDir(entry)) continue
-    const dirPath = path.join(plur.paths.packs, entry)
-    try {
-      if (!fs.lstatSync(dirPath).isDirectory()) continue
-    } catch { continue }
-    const engramsPath = path.join(dirPath, 'engrams.yaml')
-    if (!fs.existsSync(engramsPath)) continue
-    const rawRows = await plur._storeAt(engramsPath).load()
-    const guarded = guardPackRows(rawRows, engramsPath, { allowInjection: false })
-    const namespaced = namespacePackEngrams(guarded, entry)
-    const hit = namespaced.find(e => e.id === id || e.id === packEngramId(id, entry))
-    if (hit) {
-      return {
-        packName: entry,
-        packDir: entry,
-        engram: hit,
-        packEngrams: namespaced,
-      }
-    }
+    const match = await readRawPackDir(plur, entry, id)
+    if (match) return match
   }
   return null
+}
+
+function findProjectedRowIndex(rows: Engram[], id: string, resolved: ResolvedPackMatch | null): number {
+  const targetId = resolved?.engram.id ?? id
+  return rows.findIndex(e =>
+    e.id === targetId || (typeof e.pack === 'string' && e.pack.length > 0 && packEngramId(id, e.pack) === e.id),
+  )
+}
+
+async function applyFeedbackInProjectedRows(
+  plur: Plur,
+  projPath: string,
+  id: string,
+  resolved: ResolvedPackMatch | null,
+  signal: 'positive' | 'negative' | 'neutral',
+  nowIso: string,
+  applyOpts: { source?: FeedbackSource },
+): Promise<boolean> {
+  const day = nowIso.slice(0, 10)
+  const rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
+  const existingIdx = findProjectedRowIndex(rows, id, resolved)
+  if (existingIdx >= 0) {
+    applyFeedbackSignal(rows[existingIdx], signal, day, applyOpts)
+    await plur._writeEngrams(projPath, rows)
+    return true
+  }
+  if (!resolved) return false
+  const projected = projectPackEngramsIntoRows(rows, resolved.packName, resolved.packEngrams, {
+    targetScope: resolved.targetScope,
+    nowIso,
+    packDir: resolved.packDir,
+  })
+  const idx = projected.rows.findIndex(e => e.id === resolved.engram.id)
+  if (idx < 0) return false
+  applyFeedbackSignal(projected.rows[idx], signal, day, applyOpts)
+  await plur._writeEngrams(projPath, projected.rows, { allowShrink: false })
+  return true
 }
 
 /**
@@ -366,42 +405,19 @@ export async function feedbackPackWithoutMutatingArtifact(
   applyOpts: { source?: FeedbackSource },
 ): Promise<void> {
   const nowIso = plur._now().toISOString()
-  const day = nowIso.slice(0, 10)
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
   let registry: RegistryEntry[] = []
   try { registry = loadRegistry(plur.paths.packs) } catch { /* ignore */ }
   const resolved = findPackMatchById(packs, registry, id) ?? await findRawPackDirMatch(plur, id)
-
   const projPath = packProjectionsPath(plur)
-  const handled = await plur._withStoreLock(projPath, async () => {
-    const rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
-    const targetId = resolved?.engram.id ?? id
-    const existingIdx = rows.findIndex(e =>
-      e.id === targetId || (typeof e.pack === 'string' && e.pack.length > 0 && packEngramId(id, e.pack) === e.id),
-    )
-    if (existingIdx >= 0) {
-      applyFeedbackSignal(rows[existingIdx], signal, day, applyOpts)
-      await plur._writeEngrams(projPath, rows)
-      return true
-    }
-    if (!resolved) return false
-    const projected = projectPackEngramsIntoRows(rows, resolved.packName, resolved.packEngrams, {
-      targetScope: resolved.targetScope,
-      nowIso,
-      packDir: resolved.packDir,
-    })
-    const idx = projected.rows.findIndex(e => e.id === resolved.engram.id)
-    if (idx < 0) return false
-    applyFeedbackSignal(projected.rows[idx], signal, day, applyOpts)
-    await plur._writeEngrams(projPath, projected.rows, { allowShrink: false })
-    return true
-  })
-
+  const handled = await plur._withStoreLock(
+    projPath,
+    () => applyFeedbackInProjectedRows(plur, projPath, id, resolved, signal, nowIso, applyOpts),
+  )
   if (handled) {
     await plur._syncIndex()
     return
   }
-
   throw new Error(
     unreachedStores.length > 0
       ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `

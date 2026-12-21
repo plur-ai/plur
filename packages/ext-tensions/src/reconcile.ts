@@ -135,6 +135,66 @@ export function planReconciliation(
   }
 }
 
+async function linkReconciledTension(
+  target: ReconcileApplyTarget,
+  savedId: string,
+  action: ReconciliationAction,
+): Promise<string | undefined> {
+  if (action.kind !== 'record_tension' || !action.matched_engram_id) return undefined
+  if (savedId === action.matched_engram_id) {
+    return `deduplicated onto matched engram ${savedId}; skipped self-contradiction`
+  }
+  try {
+    await target.noteContradiction(savedId, action.matched_engram_id, action.reason)
+    return undefined
+  } catch (err) {
+    return `draft ${savedId} saved, but tension could not be recorded: ${(err as Error).message}`
+  }
+}
+
+async function preflightTensionLink(target: ReconcileApplyTarget, action: ReconciliationAction): Promise<string | null> {
+  if (action.kind !== 'record_tension' || !action.matched_engram_id || !target.canNoteContradiction) return null
+  try {
+    const ok = await target.canNoteContradiction(action.matched_engram_id)
+    return ok ? null : `matched engram ${action.matched_engram_id} cannot be linked in a local tension (pack or non-local memory)`
+  } catch (err) {
+    return (err as Error).message
+  }
+}
+
+async function applyOneAction(
+  target: ReconcileApplyTarget,
+  action: ReconciliationAction,
+  plan: ReconciliationPlan,
+  domain: string | undefined,
+): Promise<{ applied?: ReconciliationApplyResult['applied'][number]; skipReason?: string }> {
+  const statement = action.statement?.trim()
+  if (!statement) return { skipReason: 'empty candidate statement' }
+  const preflightErr = await preflightTensionLink(target, action)
+  if (preflightErr) return { skipReason: preflightErr }
+  try {
+    const saved = await target.learnDraft(statement, {
+      scope: plan.scope,
+      domain,
+      source: `audit:${action.source}`,
+      rationale: `Reconciled from harness memory (${action.filepath}): ${action.reason}`,
+    })
+    const warning = await linkReconciledTension(target, saved.id, action)
+    return {
+      applied: {
+        kind: action.kind as 'promote_draft' | 'record_tension',
+        engram_id: saved.id,
+        matched_engram_id: action.matched_engram_id,
+        source: action.source,
+        filepath: action.filepath,
+        ...(warning ? { warning } : {}),
+      },
+    }
+  } catch (err) {
+    return { skipReason: (err as Error).message }
+  }
+}
+
 export async function applyReconciliation(
   target: ReconcileApplyTarget,
   plan: ReconciliationPlan,
@@ -149,53 +209,9 @@ export async function applyReconciliation(
       advisory.push(action)
       continue
     }
-    const statement = action.statement?.trim()
-    if (!statement) {
-      skipped.push({ action, reason: 'empty candidate statement' })
-      continue
-    }
-    if (action.kind === 'record_tension' && action.matched_engram_id && target.canNoteContradiction) {
-      try {
-        const linkable = await target.canNoteContradiction(action.matched_engram_id)
-        if (!linkable) {
-          skipped.push({ action, reason: `matched engram ${action.matched_engram_id} cannot be linked in a local tension (pack or non-local memory)` })
-          continue
-        }
-      } catch (err) {
-        skipped.push({ action, reason: (err as Error).message })
-        continue
-      }
-    }
-    try {
-      const saved = await target.learnDraft(statement, {
-        scope: plan.scope,
-        domain: options.domain,
-        source: `audit:${action.source}`,
-        rationale: `Reconciled from harness memory (${action.filepath}): ${action.reason}`,
-      })
-      let warning: string | undefined
-      if (action.kind === 'record_tension' && action.matched_engram_id) {
-        if (saved.id === action.matched_engram_id) {
-          warning = `deduplicated onto matched engram ${saved.id}; skipped self-contradiction`
-        } else {
-          try {
-            await target.noteContradiction(saved.id, action.matched_engram_id, action.reason)
-          } catch (err) {
-            warning = `draft ${saved.id} saved, but tension could not be recorded: ${(err as Error).message}`
-          }
-        }
-      }
-      applied.push({
-        kind: action.kind,
-        engram_id: saved.id,
-        matched_engram_id: action.matched_engram_id,
-        source: action.source,
-        filepath: action.filepath,
-        ...(warning ? { warning } : {}),
-      })
-    } catch (err) {
-      skipped.push({ action, reason: (err as Error).message })
-    }
+    const outcome = await applyOneAction(target, action, plan, options.domain)
+    if (outcome.applied) applied.push(outcome.applied)
+    else skipped.push({ action, reason: outcome.skipReason ?? 'skipped' })
   }
   return { applied, advisory, skipped }
 }
