@@ -1,8 +1,8 @@
 diff --git a/packages/mcp/src/tools/admin.ts b/packages/mcp/src/tools/admin.ts
 --- a/packages/mcp/src/tools/admin.ts
 +++ b/packages/mcp/src/tools/admin.ts
-@@ -156,7 +156,7 @@
-         return { error: `Unknown action "${action}". Valid actions: help, ${adminActions.join(', ')}`, success: false, _isError: true }
+@@ -208,7 +208,7 @@
+         logger.warning(`[plur:deprecated] MCP tool "${action}" was renamed to "${alias.canonical}" in 0.26 and will be removed in 0.27.`)
        }
        // Destructive tools are never dispatched through plur_admin; call them directly with their own annotations.
 -      if (target.annotations?.destructiveHint === true) {

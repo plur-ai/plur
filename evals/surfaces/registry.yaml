@@ -243,11 +243,16 @@ items:
     what: "Erase the copies of given memories that the undo journal keeps."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.consolidateApply:
+  plur.updatePack:
     kind: write
-    what: "Apply a reviewed plan that merges near-copies and retires the rest."
+    what: "Update an installed pack and re-project its memories."
     adapter: todo
-    promises: {PRV-1: not-covered, FGT-1/REC-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.migratePackProjections:
+    kind: write
+    what: "One-time migration projecting already-installed packs into projected-engrams.yaml."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
   plur.approvePinRequest:
     kind: write
     what: "Approve a pin an agent asked for."
@@ -452,11 +457,14 @@ items:
     what: "One journalled bulk change with its row copies."
     adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
-  plur.consolidatePlan:
+  plur.associationHistory:
     kind: read
-    what: "Find clusters of near-copies and propose merges (changes nothing)."
+    what: "Read association-strength delta history events."
     adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: *engine_off, TEAM-5: not-covered}
+  plur.consolidateHost:
+    kind: other
+    what: "Narrow host capability bridge handed to @plur-ai/ext-consolidate."
   plur.pendingPinRequests:
     kind: read
     what: "Memories waiting for the owner to approve a pin."
@@ -796,14 +804,24 @@ items:
     what: "Remove an installed pack and its memories."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  mcp.plur_extract_meta:
+  mcp.plur_packs_update:
+    kind: write
+    what: "Update an installed pack and re-project its memories."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_meta_extract:
     kind: write
     what: "Find patterns across memories with a model and save them as meta-memories."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  mcp.plur_validate_meta:
+  mcp.plur_meta_validate:
     kind: write
     what: "Test a meta-memory against another domain with a model and update it."
+    adapter: todo
+    promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  mcp.plur_validate_meta:
+    kind: write
+    what: "Deprecated alias for plur_meta_validate: test a meta-memory against another domain with a model and update it."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
   mcp.plur_session_end:
@@ -831,7 +849,7 @@ items:
     what: "Strip old conflict markers from every local memory."
     adapter: todo
     promises: {PRV-1: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
-  mcp.plur_episode_to_engram:
+  mcp.plur_episodes_promote:
     kind: write
     what: "Turn an episode into a lasting memory."
     adapter: todo
@@ -886,7 +904,7 @@ items:
     what: "Read captured episodes."
     adapter: todo
     promises: {FGT-1/REC-4: *episodes, INJ-4: *episodes, OFF-1: not-covered, TEAM-5: not-covered}
-  mcp.plur_meta_engrams:
+  mcp.plur_meta_list:
     kind: read
     what: "List meta-memories."
     adapter: todo
@@ -980,7 +998,7 @@ items:
   mcp.plur_sync_status: {kind: other, what: "Git status of the store folder."}
   mcp.plur_session_scope: {kind: other, what: "Read or change the session default scope."}
   mcp.plur_stores_list: {kind: other, what: "List configured stores."}
-  mcp.plur_suggest_scope: {kind: other, what: "Rank scopes for a statement (no network)."}
+  mcp.plur_scopes_suggest: {kind: other, what: "Rank scopes for a statement (no network)."}
 
   # ---- CLI commands (packages/cli/src/index.ts): write ----
   cli.learn:
@@ -1140,6 +1158,11 @@ items:
   cli.dashboard:
     kind: read
     what: "plur dashboard: the same viewer as plur ui."
+    adapter: todo
+    promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
+  cli.graph:
+    kind: read
+    what: "plur graph: render a self-contained offline HTML knowledge-graph viewer."
     adapter: todo
     promises: {FGT-1/REC-4: not-covered, INJ-4: not-covered, OFF-1: not-covered, TEAM-5: not-covered}
   cli.provenance:
@@ -1409,9 +1432,9 @@ items:
       PRV-1: "out-of-scope: sign-in and identity requests; no memory is in the request"
       OFF-1: not-covered
       TEAM-5: not-covered
-  "egress.cli/src/commands/ui.ts#openBrowser:spawn(?)":
+  "egress.cli/src/lib/open-browser.ts#openBrowser:spawn(?)":
     kind: egress
-    what: "plur ui: opens the browser on the local viewer."
+    what: "plur ui / plur graph: opens the browser on the local viewer."
     promises:
       PRV-1: "out-of-scope: opens a local address; no memory is in the request"
       OFF-1: not-covered

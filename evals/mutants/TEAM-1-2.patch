@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/plur/remote-results.ts b/packages/core/src/plur/remote-results.ts
 --- a/packages/core/src/plur/remote-results.ts
 +++ b/packages/core/src/plur/remote-results.ts
-@@ -305,7 +305,6 @@
+@@ -240,7 +240,6 @@
        timeoutMs: resolveRemoteRecallTimeoutMs(options?.remote_timeout_ms),
        limit: options?.limit,
        statePath: this.remoteHealthStatePath(),
@@ -9,12 +9,12 @@ diff --git a/packages/core/src/plur/remote-results.ts b/packages/core/src/plur/r
      }).then(result => {
        const observed_at = Date.now()
        for (const o of result.outcomes) {
-@@ -337,9 +336,7 @@
+@@ -271,9 +270,7 @@
    async _awaitRemote(remotePromise: (Promise<RemoteRecallResult> & { hostUrls?: string[]; skipped?: RecallRemoteSkip }) | null, deadlineAt: number): Promise<{ result?: RemoteRecallResult; report: RecallRemoteReport }> {
      if (!remotePromise) return { report: { state: 'not_dialed', hosts: [] } }
      if (remotePromise.skipped) return { report: { state: 'not_dialed', hosts: [], skipped: remotePromise.skipped } }
 -    const waited = Number.isFinite(deadlineAt)
--      ? await settleBy(remotePromise, deadlineAt + Plur.REMOTE_SETTLE_GRACE_MS)
+-      ? await settleBy(remotePromise, deadlineAt + REMOTE_SETTLE_GRACE_MS)
 -      : { done: true as const, value: await remotePromise }
 +    const waited = { done: true as const, value: await remotePromise }
      if (!waited.done || !waited.value) {

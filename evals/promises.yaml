@@ -64,6 +64,12 @@ capabilities:
     kind: deterministic
     today: holds
     evidence: 'evals/recall REC-7: with PLUR_RECALL_DEADLINE_MS unset and a stub model that answers correctly after 25 s, hybrid search returns the keyword match within 10 s + 5 s margin, with mode not ''hybrid'', degraded_reason ''semantic_deadline'', a plain embedderError and results_complete false. Control: the same store with a fast model gives mode ''hybrid'', complete results. 3 planted bugs killed (REC-7-1..3).'
+  - id: REC-8
+    promise: When the memory store can search by meaning and by keyword itself, hybrid recall uses those searches and does not load every memory; stores that cannot keep working as before.
+    kind: deterministic
+    today: holds
+    evidence: 'evals/recall REC-8 (test_promise_REC8_store_search_without_full_load.test.ts): a primary store offering searchVector and searchBM25 answers recallHybridWithMeta using both legs directly with zero full-store reads (load/loadCached/loadFiltered) and surfaces the store meaning hit in the top two alongside the keyword hit; control store without its own searches still returns complete hybrid results.'
+    decide: 'Decided 2026-10-28 (owner): a read limited to one scope (loadFiltered without an id list) still counts as loading every memory; that read is the cost #1787 removes.'
 
 
 - key: learn

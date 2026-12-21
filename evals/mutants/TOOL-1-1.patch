@@ -1,11 +1,11 @@
 diff --git a/packages/mcp/src/server.ts b/packages/mcp/src/server.ts
 --- a/packages/mcp/src/server.ts
 +++ b/packages/mcp/src/server.ts
-@@ -60,7 +60,7 @@
- }
+@@ -74,7 +74,7 @@
  
  function unknownToolResponse(name: string) {
--  const hidden = getToolDefinitions('full').find(t => t.name === name)
+   const alias = resolveToolAlias(name)
+-  const hidden = getToolDefinitions('full').find(t => t.name === alias.canonical)
 +  const hidden = undefined // MUTANT: a hidden or old name is just an unknown tool
    if (hidden) {
      return {

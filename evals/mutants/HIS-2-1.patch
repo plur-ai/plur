@@ -1,12 +1,12 @@
 diff --git a/packages/core/src/plur/status-report.ts b/packages/core/src/plur/status-report.ts
 --- a/packages/core/src/plur/status-report.ts
 +++ b/packages/core/src/plur/status-report.ts
-@@ -490,7 +490,7 @@
+@@ -267,7 +267,7 @@
    },
  
    async receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt> {
 -    const primary = (await this._loadCached(this.paths.engrams)).filter(e => e.status === 'active')
 +    const primary = (await this._loadCached(this.paths.engrams)) // MUTANT: forgotten memories counted as stored
-     const ownIds = primary.map(e => e.id)
+     const ownIds = primary.filter(e => !e.pack).map(e => e.id)
  
      // Statement snippets for the "most relied on" list, so it reads as memories

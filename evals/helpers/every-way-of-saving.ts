@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { Plur } from '../../packages/core/src/index.js'
-import { runImport } from '../../packages/core/src/importers/index.js'
+import { runImport } from '../../packages/ext-importers/src/index.js'
 import { hookHome, runSource, type HookHome } from './agent-tools-hooks-cli.js'
 import { callTool, connectMcp, writeFolderMap } from './privacy-folders-team-mcp.js'
 import { useEmbedder } from './store.js'
