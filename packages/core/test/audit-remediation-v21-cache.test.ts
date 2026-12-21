@@ -10,9 +10,8 @@ import {
   estimateTokens,
   validateLearnStructuredData,
   validateVerticals,
-  type WireEngram,
-  type ScoredEngram,
 } from '../src/index.js'
+import type { WireEngram, ScoredEngram } from '../src/inject.js'
 import { salvageRemoteRow } from '../src/store/remote-pagination.js'
 import {
   loadCache,
