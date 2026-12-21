@@ -17,7 +17,7 @@ import {
     admitServerRow, stampStoreRow, withoutShadowingRows
 } from '../remote-recall.js'
 import { guardPackRows } from '../packs/load-guard.js'
-import { projectedPackMembership } from '../packs/projection.js'
+import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import { loadProjectedPackRows } from './pack-projection.js'
 import type { StoreEntry } from '../schemas/config.js'
@@ -293,7 +293,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     })
   },
 
-  async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null; excludeProjected?: { ids: Set<string>; packs: Set<string> } }): Promise<Engram[]> {
+  async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null; excludeProjected?: ProjectedPackMembership }): Promise<Engram[]> {
     // remote-only: only the url store(s) serving the folder's team scope — no
     // secondary file store, which is this machine's disk like the primary.
     const remoteOnly = opts !== undefined && 'remoteOnlyScope' in opts
@@ -333,7 +333,7 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     const packs = this._loadInstalledPacks()
     const projected = opts?.excludeProjected
     for (const pack of packs) {
-      if (projected?.packs.has(pack.manifest.name)) continue
+      if (isPackProjected(projected, pack.manifest.name, pack.dir)) continue
       for (const e of pack.engrams) {
         if (e.status !== 'active') continue
         if (projected?.ids.has(e.id)) continue

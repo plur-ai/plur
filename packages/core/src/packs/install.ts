@@ -105,6 +105,8 @@ export interface ConflictItem {
 }
 
 export interface InstallOptions {
+  /** Target directory under `packsDir` to replace in place (used by `updatePack`). */
+  targetDir?: string
   /**
    * Override the prompt-injection block. Secrets and private-visibility engrams
    * are ALWAYS blocked regardless; there is no option for those, by design
@@ -567,7 +569,7 @@ export function _installPackDir(
   const rawName = path.basename(source)
   const manifestName = preview.manifest.name?.trim()
   const safeManifestName = manifestName && /^[A-Za-z0-9._-]+$/.test(manifestName) && !/^\.+$/.test(manifestName) ? manifestName : undefined
-  const preferredName = rawName === FLAT_ARCHIVE_DIRNAME && safeManifestName ? safeManifestName : rawName
+  const preferredName = opts.targetDir ?? (rawName === FLAT_ARCHIVE_DIRNAME && safeManifestName ? safeManifestName : rawName)
   const versionGate = checkPackVersionGate(
     preflightRegistry, preferredName, manifestName, preview.manifest.version, opts.allowDowngrade,
   )

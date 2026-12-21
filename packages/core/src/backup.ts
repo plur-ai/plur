@@ -295,8 +295,10 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
       last_good_sha256: sha256(bytes),
     }, fileMode)
     snapshotQueue(root, storePath, stamp)
+    snapshotProjectedPacks(root, storePath, stamp, fileMode)
     rotate(root, now)
     rotateQueue(root)
+    rotateProjectedPacks(root)
     return { taken: true, path: dest, validity }
   } catch (err) {
     logger.warning(`[plur:backup] snapshot failed (the write itself was unaffected): ${err}`)
@@ -306,6 +308,27 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
 
 /** Queue snapshots, kept for as long as the store snapshot of the same day. */
 const QUEUE_SNAPSHOT = /^outbox-(\d{4}-\d{2}-\d{2})\.yaml$/
+/** Projected pack snapshots, kept alongside the store snapshot of the same day. */
+const PROJECTED_PACKS_SNAPSHOT = /^projected-engrams-(\d{4}-\d{2}-\d{2})\.yaml$/
+
+/**
+ * Copy projected pack engrams (`packs/projected-engrams.yaml`) beside the daily
+ * store snapshot so pack feedback, rescopes, and forget tombstones survive restore.
+ */
+function snapshotProjectedPacks(root: string, storePath: string, stamp: string, mode: number | undefined): void {
+  const proj = path.join(path.dirname(storePath), 'packs', 'projected-engrams.yaml')
+  if (!fs.existsSync(proj)) return
+  writeFileDurable(path.join(root, BACKUP_DIR, `projected-engrams-${stamp}.yaml`), fs.readFileSync(proj), mode)
+}
+
+/** Remove projected-pack snapshots whose store snapshot is gone. */
+function rotateProjectedPacks(root: string): void {
+  const kept = new Set(listBackups(root).map(b => b.stamp))
+  for (const name of fs.readdirSync(path.join(root, BACKUP_DIR))) {
+    const m = PROJECTED_PACKS_SNAPSHOT.exec(name)
+    if (m && !kept.has(m[1])) fs.rmSync(path.join(root, BACKUP_DIR, name), { force: true })
+  }
+}
 
 /**
  * Copy this machine's queued team writes beside the store's snapshot. They are

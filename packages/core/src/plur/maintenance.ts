@@ -220,8 +220,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         logger.debug(`[plur] auto-embed skip: active embedder dim differs from indexed column (${indexedDim}). Run 'plur sync --reembed --full' to migrate.`)
         return
       }
-      // A queued remote-only save is never embedded.
-      const active = (await this._loadAllEngrams()).filter(e => e.status === 'active' && !(e as any)._originalId && !(e as any)._pack && !isRemoteOnlyQueued(e))
+      // A queued remote-only save is never embedded; projected pack rows ARE embedded.
+      const active = (await this._loadAllEngrams()).filter(
+        e => e.status === 'active' && !(e as any)._originalId && (!(e as any)._pack || (e as any)._projected_pack === true) && !isRemoteOnlyQueued(e),
+      )
       if (active.length === 0) return
       const { engramSearchText, embeddingContentHash } = await import('../fts.js')
       for (const engram of active) {
@@ -502,7 +504,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     this._assertWritable()
     const existing = await this._loadAllEngrams()
     const result = await installPack(this.paths.packs, source, existing, opts)
-    const projection = await projectInstalledPack(this, result)
+    const projection = await projectInstalledPack(this, result, { explicitScope: opts?.scope !== undefined })
     if (projection) result.projection = projection
     return result
   },
@@ -514,7 +516,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
     this._assertWritable()
     const result = uninstallPack(this.paths.packs, name)
-    const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name)
+    const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name, result.name)
     return { ...result, retired_engrams: retired }
   },
 

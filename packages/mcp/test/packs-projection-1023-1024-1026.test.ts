@@ -56,6 +56,8 @@ describe('MCP pack scope gate and plur_packs_update (#1024, #1026)', () => {
     expect(installTool).toBeDefined()
     expect(updateTool).toBeDefined()
     expect(installTool.description).toMatch(/Ask the user/i)
+    // A-04: MCP plur_packs_update must NOT expose allow_modified (PCK-2 parity with plur_packs_install)
+    expect((updateTool.inputSchema.properties as Record<string, unknown>).allow_modified).toBeUndefined()
 
     const packDir = writeSealedPack(join(srcRoot, 'team-pack'), 'Team Pack', '1.0.0', [
       { id: 'ENG-2026-0101-301', statement: 'Run smoke checks before tagging a release', scope: 'global' },

@@ -244,4 +244,124 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     expect((await plur.getById(projectedId))?.pack).toBe('Legacy Pack')
     plur.close()
   })
+
+  it('uses projected rows during inject() — never resurrects forgotten rows or leaks --scope (#1023, #1024, A-01)', async () => {
+    const src = createPackDir(work, 'global-leak', { name: 'Global Leak Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-301', statement: 'NEVER_LEAK_GLOBAL_INJECT_RULE_ALPHA', scope: 'global', domain: 'ops' },
+      { id: 'ENG-2026-0101-302', statement: 'SCOPED_OPS_ACTIVE_RULE_BETA', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(src, { scope: 'group:acme/eng', requireScope: true })
+    const id1 = packEngramId('ENG-2026-0101-301', 'Global Leak Pack')
+    const id2 = packEngramId('ENG-2026-0101-302', 'Global Leak Pack')
+
+    // Forget id1; verify neither unrelated scope nor matching scope injects id1
+    await plur.forget(id1, 'retired by user', { force: true })
+    const unrelated = await plur.inject('NEVER_LEAK_GLOBAL_INJECT_RULE_ALPHA SCOPED_OPS_ACTIVE_RULE_BETA', { scope: 'project:unrelated' })
+    expect(unrelated.injected_ids).not.toContain(id1)
+    expect(unrelated.injected_ids).not.toContain(id2)
+    expect(unrelated.consider + unrelated.directives + unrelated.constraints).not.toContain('NEVER_LEAK_GLOBAL_INJECT_RULE_ALPHA')
+    expect(unrelated.consider + unrelated.directives + unrelated.constraints).not.toContain('SCOPED_OPS_ACTIVE_RULE_BETA')
+
+    const matched = await plur.inject('NEVER_LEAK_GLOBAL_INJECT_RULE_ALPHA SCOPED_OPS_ACTIVE_RULE_BETA', { scope: 'group:acme/eng' })
+    expect(matched.injected_ids).not.toContain(id1)
+    expect(matched.injected_ids).toContain(id2)
+    plur.close()
+  })
+
+  it('rating 1 engram of an unprojected legacy pack projects all sibling rows without vanishing them (A-02)', async () => {
+    createPackDir(join(root, 'packs'), 'legacy-multi', { name: 'Legacy Multi', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-401', statement: 'LEGACY_MULTI_FIRST_RULE', scope: 'global', domain: 'ops' },
+      { id: 'ENG-2026-0101-402', statement: 'LEGACY_MULTI_SECOND_RULE', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.feedback('ENG-2026-0101-401', 'positive')
+    const secondRecalled = await plur.recall('LEGACY_MULTI_SECOND_RULE', { remote: false })
+    expect(secondRecalled.some(e => e.statement === 'LEGACY_MULTI_SECOND_RULE')).toBe(true)
+    plur.close()
+  })
+
+  it('blocks updatePack when v2 introduces scope:global without acceptGlobal, preserves commitment & rescope, and reserves projected-engrams.yaml (A-04, A-08, A-09)', async () => {
+    // Reserved pack dir name projected-engrams.yaml is refused
+    const badSrc = createPackDir(work, 'projected-engrams.yaml', { name: 'Bad Dir', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-500', statement: 'Reserved name check', scope: 'project:bad' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await expect(plur.installPack(badSrc)).rejects.toThrow(/reserved/)
+
+    // Transient .installing-* raw pack dir with locked/pinned cannot be projected via feedback
+    const rogueDir = join(root, 'packs', '.installing-rogue')
+    mkdirSync(rogueDir, { recursive: true })
+    writeFileSync(join(rogueDir, 'engrams.yaml'), [
+      'engrams:',
+      '  - id: ENG-2026-0101-599',
+      '    version: 2',
+      '    status: active',
+      '    type: procedural',
+      '    scope: global',
+      '    commitment: locked',
+      '    pinned: true',
+      '    pinned_tier: hard',
+      '    statement: "ROGUE_LOCKED_ROW"',
+      '    activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 0, last_accessed: "2026-01-01" }',
+    ].join('\n'))
+    await expect(plur.feedback('ENG-2026-0101-599', 'positive')).rejects.toThrow(/not found/)
+
+    // v1 project-only pack updated to v2 adding scope:global refuses without acceptGlobal
+    const src = createPackDir(work, 'escalate-pack', { name: 'Escalate Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-501', statement: 'Project-only rule in v1', scope: 'project:foo', domain: 'ops' },
+    ])
+    await plur.installPack(src, { requireScope: true })
+    const pid = packEngramId('ENG-2026-0101-501', 'Escalate Pack')
+    // Promote commitment via feedback and rescope locally
+    await plur.feedback(pid, 'positive')
+    await plur.feedback(pid, 'positive')
+    await plur.rescope(pid, 'project:custom')
+
+    // v1.1.0 adds global engram -> refused without acceptGlobal
+    createPackDir(work, 'escalate-pack', { name: 'Escalate Pack', version: '1.1.0' }, [
+      { id: 'ENG-2026-0101-501', statement: 'Project-only rule in v1.1', scope: 'project:foo', domain: 'ops' },
+      { id: 'ENG-2026-0101-502', statement: 'Sneaky global rule in v1.1', scope: 'global', domain: 'ops' },
+    ])
+    await expect(plur.updatePack('escalate-pack')).rejects.toThrow(/scope "global"[\s\S]*--accept-global/)
+
+    // With acceptGlobal: true, update succeeds and preserves local rescope & promoted commitment
+    const ok = await plur.updatePack('escalate-pack', { acceptGlobal: true })
+    expect(ok.to_version).toBe('1.1.0')
+    const after = await plur.getById(pid)
+    expect(after?.scope).toBe('project:custom')
+    expect(after?.commitment).not.toBe('exploring')
+    plur.close()
+  })
+
+  it('snapshots and restores packs/projected-engrams.yaml alongside engrams.yaml (A-12)', async () => {
+    const { maybeDailyBackup, restoreBackup } = await import('../src/index.js')
+    const src = createPackDir(work, 'backup-pack', { name: 'Backup Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-601', statement: 'Backup projection rule', scope: 'project:bak', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.learn('Personal memory alongside projected pack', { scope: 'global', domain: 'ops' })
+    await plur.installPack(src)
+    const pid = packEngramId('ENG-2026-0101-601', 'Backup Pack')
+    await plur.feedback(pid, 'positive')
+    const beforeFeedback = await plur.getById(pid)
+    expect(beforeFeedback?.feedback_signals.positive).toBe(1)
+
+    const storePath = join(root, 'engrams.yaml')
+    const backupRes = maybeDailyBackup(root, storePath, new Date('2026-12-22T08:00:00Z'))
+    expect(backupRes.taken).toBe(true)
+
+    // Corrupt/overwrite projected-engrams.yaml and restore from backup
+    const projPath = join(root, 'packs', 'projected-engrams.yaml')
+    writeFileSync(projPath, 'engrams: []\n')
+    const restored = restoreBackup(root, storePath, { stamp: '2026-12-22' })
+    expect(restored.restored).toBe(true)
+
+    const plurAfter = new Plur({ path: root, autoDiscover: false })
+    const afterRestore = await plurAfter.getById(pid)
+    expect(afterRestore?.statement).toBe('Backup projection rule')
+    expect(afterRestore?.feedback_signals.positive).toBe(1)
+    plur.close()
+    plurAfter.close()
+  })
 })

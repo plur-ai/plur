@@ -148,6 +148,7 @@ const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'out
  * and any deeper nesting.)
  */
 const PACK_ALLOW_NAMES = ['SKILL.md', 'engrams.yaml', 'INTEGRITY', 'metadata.json'] as const
+const PROJECTED_PACK_FILE = 'packs/projected-engrams.yaml'
 
 function hasGitCli(): boolean {
   try {
@@ -268,6 +269,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
 
 export function syncablePath(file: string): boolean {
   if (file.split('/').some(part => part === '..' || part === '.' || part === '')) return false
+  if (file === PROJECTED_PACK_FILE) return true
   return file === 'packs' ? false : (SYNC_PATHS as readonly string[]).includes(file) ||
     (file.startsWith('packs/') && (PACK_ALLOW_NAMES as readonly string[]).includes(basename(file)))
 }
@@ -450,6 +452,19 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     if (!notes || f.t !== null || side.repo.length > 0) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
   planPacks(root, plan, base, theirs, rules.shared)
+  if (!rules.shared) {
+    const pv = versions(PROJECTED_PACK_FILE)
+    if (pv.l !== null || pv.t !== null) {
+      const pStore = mergeStore(
+        { base: pv.base.rows, live: pv.l === null ? pv.base.rows : pv.live.rows, theirs: pv.theirs.rows },
+        rules,
+      )
+      const pTop = mergeValue(pv.base.top, pv.l === null ? pv.base.top : pv.live.top, pv.theirs.top) as Record<string, unknown>
+      const pLive = textFor(pStore.live, pTop, [{ text: pv.l, ...pv.live }, { text: pv.t, ...pv.theirs }])
+      plan.live.set(PROJECTED_PACK_FILE, pLive)
+      plan.repo.set(PROJECTED_PACK_FILE, textFor(pStore.repo, pTop, [{ text: pv.t, ...pv.theirs }, { text: pLive, rows: pStore.live, top: pTop }]))
+    }
+  }
   if (store.conflicts.length > 0) {
     plan.losing.files.set('conflicts.yaml', yaml.dump(store.conflicts, YAML_DUMP_OPTS))
     plan.losing.names.push(`changed on two machines, and one text was taken: ${some([...new Set(store.conflicts.map(c => c.id))])}`)
@@ -529,7 +544,9 @@ function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: b
     if (entry && !blobs.has(entry[1])) blobs.set(entry[1], blobText(root, entry, file)!)
     return entry ? blobs.get(entry[1])! : null
   }
-  const files = [...new Set([...here.keys(), ...theirs.keys(), ...base.keys()])].filter(f => f.startsWith('packs/') && syncablePath(f))
+  const files = [...new Set([...here.keys(), ...theirs.keys(), ...base.keys()])].filter(
+    f => f.startsWith('packs/') && f !== PROJECTED_PACK_FILE && syncablePath(f),
+  )
   for (const pack of new Set(files.map(f => f.split('/').slice(0, 2).join('/')))) {
     const of = files.filter(f => f === pack || f.startsWith(`${pack}/`))
     const changedThere = of.some(f => text(theirs, f) !== text(base, f))

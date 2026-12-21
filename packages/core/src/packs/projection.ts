@@ -145,8 +145,48 @@ function contentSignature(e: Engram): string {
     claim_class: e.claim_class ?? null,
     structured_data: e.structured_data ?? null,
     visibility: e.visibility ?? null,
+    verticals: e.verticals ?? null,
+    epistemic: e.epistemic ?? null,
+    reconsider_when: e.reconsider_when ?? null,
+    measured_under: e.measured_under ?? null,
     pack: e.pack ?? null,
   })
+}
+
+const COMMITMENT_RANK: Record<string, number> = {
+  draft: 0,
+  exploring: 1,
+  leaning: 2,
+  decided: 3,
+}
+
+function clampPackCommitment(c: Engram['commitment']): Engram['commitment'] {
+  return c === 'locked' ? 'decided' : c
+}
+
+function preservePromotedCommitment(
+  baseCommitment: Engram['commitment'],
+  existingCommitment: Engram['commitment'],
+): Engram['commitment'] {
+  const b = clampPackCommitment(baseCommitment)
+  const e = clampPackCommitment(existingCommitment)
+  if (!e) return b
+  if (!b) return e
+  return (COMMITMENT_RANK[e] ?? -1) > (COMMITMENT_RANK[b] ?? -1) ? e : b
+}
+
+export function packDirOfProjectedRow(row: Engram): string | undefined {
+  const sd = row.structured_data
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const dir = (sd as Record<string, unknown>)._pack_dir
+  return typeof dir === 'string' && dir.length > 0 ? dir : undefined
+}
+
+function matchesProjectedPackOwner(row: Engram, packName: string, packDir?: string): boolean {
+  const rowDir = packDirOfProjectedRow(row)
+  if (packDir && rowDir) return rowDir === packDir
+  if (rowDir && !packDir) return false
+  return row.pack === packName
 }
 
 function packTombstoneReason(e: Engram): string | undefined {
@@ -180,23 +220,40 @@ export function buildProjectedEngram(
   packName: string,
   targetScope: string | undefined,
   existing?: Engram,
+  opts?: { packDir?: string; explicitScope?: boolean },
 ): { row: Engram; reactivated: boolean } {
   const clean = stripTransientKeys(incoming)
   const nextScope = targetScope ?? clean.scope
+  const packDir = opts?.packDir ?? (existing ? packDirOfProjectedRow(existing) : undefined)
+  const baseSd = packDir
+    ? { ...(clean.structured_data ?? {}), _pack_dir: packDir }
+    : clean.structured_data
   const base: Engram = {
     ...clean,
     pack: packName,
     scope: nextScope,
+    commitment: clampPackCommitment(clean.commitment),
+    ...(baseSd !== undefined ? { structured_data: baseSd } : {}),
   }
+  delete (base as { pinned?: unknown }).pinned
+  delete (base as { pinned_tier?: unknown }).pinned_tier
   if (!existing) return { row: base, reactivated: false }
 
   const tombstone = packTombstoneReason(existing)
   const wasPackRetired = existing.status === 'retired' && typeof tombstone === 'string' && tombstone.startsWith('pack_')
   const keepManualRetirement = existing.status === 'retired' && !wasPackRetired
-  const cleanedSd = wasPackRetired ? withoutPackTombstone(base.structured_data) : base.structured_data
+  const existingSdClean = wasPackRetired ? withoutPackTombstone(existing.structured_data) : existing.structured_data
+  const mergedSdObj = (existingSdClean || base.structured_data)
+    ? { ...(existingSdClean ?? {}), ...(base.structured_data ?? {}) }
+    : undefined
+  const cleanedSd = wasPackRetired ? withoutPackTombstone(mergedSdObj) : mergedSdObj
+  const wasRescoped = Boolean(existing.structured_data && (existing.structured_data as Record<string, unknown>)._rescoped)
+  const finalScope = wasRescoped && !opts?.explicitScope ? existing.scope : nextScope
 
   const merged: Engram = {
     ...base,
+    scope: finalScope,
+    commitment: preservePromotedCommitment(base.commitment, existing.commitment),
     feedback_signals: existing.feedback_signals,
     activation: existing.activation,
     injection_count: existing.injection_count,
@@ -213,11 +270,12 @@ function retireDepartedPackRows(
   incomingIds: ReadonlySet<string>,
   nowIso: string,
   retireReason: string,
+  packDir?: string,
 ): string[] {
   const removed: string[] = []
   for (let i = 0; i < nextRows.length; i++) {
     const r = nextRows[i]
-    if (r.pack !== packName || r.status === 'retired' || incomingIds.has(r.id)) continue
+    if (!matchesProjectedPackOwner(r, packName, packDir) || r.status === 'retired' || incomingIds.has(r.id)) continue
     nextRows[i] = withPackTombstone(r, nowIso, retireReason)
     removed.push(r.id)
   }
@@ -233,7 +291,7 @@ export function projectPackEngramsIntoRows(
   rows: readonly Engram[],
   packName: string,
   incoming: readonly Engram[],
-  opts: { targetScope?: string; nowIso: string; retireReason?: string },
+  opts: { targetScope?: string; nowIso: string; retireReason?: string; packDir?: string; explicitScope?: boolean },
 ): { rows: Engram[]; diff: ProjectionDiff } {
   const nextRows = rows.map(r => ({ ...r }))
   const indexById = new Map(nextRows.map((r, i) => [r.id, i]))
@@ -249,14 +307,14 @@ export function projectPackEngramsIntoRows(
     incomingIds.add(inc.id)
     const idx = indexById.get(inc.id)
     if (idx === undefined) {
-      const { row } = buildProjectedEngram(inc, packName, opts.targetScope)
+      const { row } = buildProjectedEngram(inc, packName, opts.targetScope, undefined, { packDir: opts.packDir, explicitScope: opts.explicitScope })
       indexById.set(row.id, nextRows.length)
       nextRows.push(row)
       added.push(row.id)
       continue
     }
     const prev = nextRows[idx]
-    const { row, reactivated } = buildProjectedEngram(inc, packName, opts.targetScope, prev)
+    const { row, reactivated } = buildProjectedEngram(inc, packName, opts.targetScope, prev, { packDir: opts.packDir, explicitScope: opts.explicitScope })
     nextRows[idx] = row
     if (reactivated) added.push(row.id)
     else if (contentSignature(prev) !== contentSignature(row)) modified.push(row.id)
@@ -264,7 +322,7 @@ export function projectPackEngramsIntoRows(
   }
 
   const removed = retireDepartedPackRows(
-    nextRows, packName, incomingIds, opts.nowIso, opts.retireReason ?? `pack_updated:${packName}`,
+    nextRows, packName, incomingIds, opts.nowIso, opts.retireReason ?? `pack_updated:${packName}`, opts.packDir,
   )
   const diff: ProjectionDiff = { pack: packName, added, removed, modified, unchanged, flattened_scopes: flattened }
   if (opts.targetScope) diff.target_scope = opts.targetScope
@@ -272,18 +330,19 @@ export function projectPackEngramsIntoRows(
 }
 
 /**
- * Retire all active projected engrams belonging to `packName` via tombstones.
+ * Retire all active projected engrams belonging to `packName` (scoped to `packDir` when provided) via tombstones.
  */
 export function retirePackProjectionsInRows(
   rows: readonly Engram[],
   packName: string,
   nowIso: string,
   reason?: string,
+  packDir?: string,
 ): { rows: Engram[]; retiredIds: string[] } {
   const retiredIds: string[] = []
   const retireReason = reason ?? `pack_uninstalled:${packName}`
   const nextRows = rows.map(r => {
-    if (r.pack !== packName || r.status === 'retired') return r
+    if (!matchesProjectedPackOwner(r, packName, packDir) || r.status === 'retired') return r
     retiredIds.push(r.id)
     return withPackTombstone(r, nowIso, retireReason)
   })
@@ -297,28 +356,50 @@ export function retirePackProjectionsFileSync(
   projPath: string,
   packName: string,
   nowIso: string,
+  packDir?: string,
 ): number {
   return withLock(projPath, () => {
     const rows = loadEngrams(projPath)
-    const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, packName, nowIso)
+    const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, packName, nowIso, undefined, packDir)
     if (retiredIds.length === 0) return 0
     saveEngrams(projPath, nextRows, { allowShrink: true })
     return retiredIds.length
   })
 }
 
+export interface ProjectedPackMembership {
+  ids: Set<string>
+  packs: Set<string>
+  dirs: Set<string>
+}
+
 /**
- * Track every pack and engram ID already projected into the primary store
+ * Track every pack and engram ID already projected into the projection store
  * (including retired rows so forgotten/uninstalled pack rows stay retired).
+ * When `_pack_dir` is recorded on projected rows, ownership tracks by install dir
+ * so parallel same-named packs never collide.
  */
-export function projectedPackMembership(rows: readonly Engram[]): { ids: Set<string>; packs: Set<string> } {
+export function projectedPackMembership(rows: readonly Engram[]): ProjectedPackMembership {
   const ids = new Set<string>()
   const packs = new Set<string>()
+  const dirs = new Set<string>()
   for (const r of rows) {
     if (typeof r.pack === 'string' && r.pack.length > 0) {
       ids.add(r.id)
-      packs.add(r.pack)
+      const dir = packDirOfProjectedRow(r)
+      if (dir) dirs.add(dir)
+      else packs.add(r.pack)
     }
   }
-  return { ids, packs }
+  return { ids, packs, dirs }
+}
+
+export function isPackProjected(
+  membership: ProjectedPackMembership | undefined,
+  packName: string,
+  packDir?: string,
+): boolean {
+  if (!membership) return false
+  if (packDir && membership.dirs.has(packDir)) return true
+  return membership.packs.has(packName)
 }

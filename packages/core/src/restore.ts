@@ -293,6 +293,13 @@ export function restoreBackup(root: string, storePath: string, opts: RestoreOpti
     if (opts.queue) requeued = mergeQueueSnapshot(storePath, snapshot.queue)
     // tmp + fsync + rename, rather than truncating the live file in place.
     atomicWrite(storePath, bytes)
+    // Restore projected pack engrams snapshot from the same day when present.
+    const projSnap = path.join(root, BACKUP_DIR, `projected-engrams-${plan.backup.stamp}.yaml`)
+    if (fs.existsSync(projSnap)) {
+      const projLive = path.join(path.dirname(storePath), 'packs', 'projected-engrams.yaml')
+      fs.mkdirSync(path.dirname(projLive), { recursive: true, mode: 0o700 })
+      atomicWrite(projLive, fs.readFileSync(projSnap), { mode: storeFileMode(storePath) })
+    }
     // A restore is a PLUR write: record its count so the backup gate does not
     // read the (often smaller) restored corpus as a truncation.
     const count = rowsOf(bytes)?.length ?? plan.validity.count

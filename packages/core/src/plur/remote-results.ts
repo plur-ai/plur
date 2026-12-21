@@ -24,6 +24,8 @@ import type { RequestTrigger } from '../request-trigger.js'
 import { personalStoreEntry } from '../scope-target.js'
 import { isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter } from '../scope-util.js'
 import { normalizeEndpointUrl } from '../store/remote-store.js'
+import { projectedPackMembership } from '../packs/projection.js'
+import { loadProjectedPackRows } from './pack-projection.js'
 import type {
     InjectOptions,
     RecallOptions,
@@ -403,10 +405,14 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   async _engramsOutsidePrimaryStore(options?: RecallOptions): Promise<Engram[]> {
-    // Delegates to the SAME loader `_loadAllEngrams` uses, so remote stores,
-    // id namespacing, scope narrowing and the containment guard cannot drift
-    // between the pushdown path and every other read path.
-    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows(await this._loadSecondaryAndPacks()))).filter(e => e.status === 'active')
+    // Delegates to the SAME loader `_loadAllEngrams` uses, including projected
+    // pack rows, so remote stores, pack projections, id namespacing, scope
+    // narrowing and the containment guard cannot drift between the pushdown path
+    // and every other read path.
+    const projected = await loadProjectedPackRows(this)
+    const excludeProjected = projectedPackMembership(projected)
+    const secondary = await this._loadSecondaryAndPacks({ excludeProjected })
+    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows([...projected, ...secondary]))).filter(e => e.status === 'active')
     if (options?.scopes !== undefined) {
       const allowed = scopeAllowFilter(options.scopes)
       filtered = filtered.filter(e => allowed(e.scope))

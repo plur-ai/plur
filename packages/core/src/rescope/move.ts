@@ -191,7 +191,8 @@ export async function finishRescopeBatch(
 ): Promise<{ results: RescopeResult[]; success: boolean }> {
   const steps = pending.filter((r): r is RescopeStep => 'change' in r)
   const changed = new Set<RescopeStep>()
-  let failed: Error | undefined
+  let primaryFailed: Error | undefined
+  let projFailed: Error | undefined
   let retired: string[] = []
   if (steps.length > 0) {
     try {
@@ -211,14 +212,24 @@ export async function finishRescopeBatch(
         retired = fresh.filter(e => e.status === 'retired' && [...changed].some(s => s.id === e.id)).map(e => e.id)
         await plur._syncIndex()
       })
-      const projRetired = await applyStepsToProjectionStore(plur, steps, changed)
-      if (projRetired.length > 0) retired = [...retired, ...projRetired]
     } catch (err) {
-      failed = err as Error
+      primaryFailed = err as Error
       changed.clear()
     }
+    if (!primaryFailed) {
+      const beforeProj = new Set(changed)
+      try {
+        const projRetired = await applyStepsToProjectionStore(plur, steps, changed)
+        if (projRetired.length > 0) retired = [...retired, ...projRetired]
+      } catch (err) {
+        projFailed = err as Error
+        for (const s of [...changed]) {
+          if (!beforeProj.has(s)) changed.delete(s)
+        }
+      }
+    }
   }
-  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
+  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), primaryFailed ?? projFailed) : r)
   if (retired.length > 0) for (const message of plur._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
   return { results, success: results.every(r => r.status !== 'error') }
 }

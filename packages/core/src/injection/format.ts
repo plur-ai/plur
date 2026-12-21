@@ -18,6 +18,7 @@ import {
   automaticGate,
   estimateTokens,
   formatWithLayer,
+  getPackMetadata,
   isInjectVisible,
   pinAlwaysLoads,
   pinnedShareRatio,
@@ -29,6 +30,7 @@ import {
   type WireEngram,
 } from '../inject.js'
 import { packNameOf } from '../internal-meta.js'
+import { isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { logger } from '../logger.js'
 import { BOOKKEEPING_RESERVE_MS } from '../plur/helpers.js'
 import type { ServePass } from '../plur/serve-pass.js'
@@ -131,12 +133,22 @@ function filterPermittedCorpus(
   permitted: readonly string[] | undefined,
 ): { engrams: Engram[]; packs: LoadedPack[] } {
   const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
-  // A pack memory is scored once by the pack rules, never a second time under personal rules.
-  const withoutPacks = allEngrams.filter(e => packNameOf(e) === undefined)
-  const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)
-  const packs = permitted === undefined
-    ? allPacks
-    : allPacks.map(p => ({ ...p, engrams: p.engrams.filter(inScope) })).filter(p => p.engrams.length > 0)
+  // Compute projected-pack membership BEFORE scope filtering so a pack projected
+  // into a narrower `--scope` can never fall back to its raw `global` disk artifact.
+  const projected = projectedPackMembership(allEngrams)
+  // Raw unprojected disk pack rows carry `_pack` without `_projected_pack`; drop them
+  // here so they are scored once via `packs`, while keeping projected rows as the runtime source of truth.
+  const withoutRawPacks = allEngrams.filter(
+    e => packNameOf(e) === undefined || Boolean((e as { _projected_pack?: boolean })._projected_pack),
+  )
+  const engrams = permitted === undefined ? withoutRawPacks : withoutRawPacks.filter(inScope)
+  const packs = allPacks.map(p => {
+    const unprojected = isPackProjected(projected, p.manifest.name, p.dir)
+      ? []
+      : p.engrams.filter(e => !projected.ids.has(e.id))
+    const scoped = permitted === undefined ? unprojected : unprojected.filter(inScope)
+    return { ...p, engrams: scoped }
+  }).filter(p => p.engrams.length > 0 || getPackMetadata(p.manifest).injection_policy === 'on_request')
   return { engrams, packs }
 }
 

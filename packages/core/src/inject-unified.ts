@@ -4,7 +4,7 @@
  * packed within token budget and diversity caps -> section routing (directives/constraints/consider).
  */
 import { applyFeedbackOrder } from './feedback-order.js'
-import { projectedPackMembership } from './packs/projection.js'
+import { isPackProjected, projectedPackMembership } from './packs/projection.js'
 import type { Engram } from './schemas/engram.js'
 import type { LoadedPack } from './engrams.js'
 import { comparePinTiebreak, isProhibition } from './pin-policy.js'
@@ -148,7 +148,7 @@ export function buildUnifiedPool(
   }
   for (const pack of packs) {
     if (onRequestPacks.has(pack.manifest.name)) continue
-    if (projected.packs.has(pack.manifest.name)) continue
+    if (isPackProjected(projected, pack.manifest.name, pack.dir)) continue
     for (const e of pack.engrams) {
       if (projected.ids.has(e.id)) continue
       admit(e, pack.manifest.name)

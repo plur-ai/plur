@@ -10,7 +10,7 @@ import { type RegistryEntry, loadRegistry, onDiskEntryName } from './registry.js
  */
 
 // PLUR's own entries in the packs directory are never a pack, and only a real directory is.
-export const RESERVED_PACK_ENTRY = /^registry\.yaml(\..*)?$/i
+export const RESERVED_PACK_ENTRY = /^(registry|projected-engrams)\.yaml(\..*)?$/i
 
 let transientSeq = 0
 

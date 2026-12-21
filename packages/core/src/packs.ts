@@ -27,10 +27,12 @@ export { type PackProvenanceView, readPackProvenance } from './packs/provenance.
 export { PACK_TRUST_NOTE, type PackInfo, listPacks } from './packs/list.js'
 export {
   type PackScopeGateResult,
+  type ProjectedPackMembership,
   type ProjectionDiff,
   buildProjectedEngram,
   checkPackGlobalScopeGate,
   comparePackVersions,
+  isPackProjected,
   projectPackEngramsIntoRows,
   projectedPackMembership,
   retirePackProjectionsInRows,

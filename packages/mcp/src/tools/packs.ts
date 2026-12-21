@@ -115,7 +115,6 @@ const PACK_TOOLS: RegisteredToolDefinition[] = [
         scope: { type: 'string', description: 'Optional target scope override (defaults to the scope recorded at install time)' },
         accept_global: { type: 'boolean', description: 'Explicitly allow global-scoped engrams when updating without a target scope' },
         allow_downgrade: { type: 'boolean', description: 'Explicitly allow downgrading to an older SemVer version' },
-        allow_modified: { type: 'boolean', description: 'Allow updating from a pack with missing or mismatched integrity hash' },
       },
       required: ['name'],
     },
@@ -124,9 +123,8 @@ const PACK_TOOLS: RegisteredToolDefinition[] = [
         requireIntegrity: true,
         ...(args.source !== undefined ? { source: args.source } : {}),
         ...(args.scope !== undefined ? { scope: args.scope } : {}),
-        ...(args.accept_global === true ? { acceptGlobal: true } : {}),
+        ...(args.accept_global !== undefined ? { acceptGlobal: args.accept_global } : {}),
         ...(args.allow_downgrade === true ? { allowDowngrade: true } : {}),
-        ...(args.allow_modified === true ? { allowModified: true } : {}),
       })
       return {
         name: result.name,
