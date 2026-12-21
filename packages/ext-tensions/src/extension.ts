@@ -58,12 +58,14 @@ async function runTensionScan(args: Record<string, unknown>, ctx: JobContext): P
 }
 
 async function runAuditOperation(args: Record<string, unknown>, ctx: JobContext): Promise<AuditReport> {
+  if (args.cwd !== undefined) {
+    throw new Error('plur-tensions: arbitrary "cwd" path is not allowed via extension operations; omit "cwd" to audit the workspace root or pass explicit "entries"')
+  }
   const rawSource = optString(args, 'source') ?? 'all'
   const source = (['claude-code', 'hermes', 'cursor', 'claw', 'all'].includes(rawSource) ? rawSource : 'all') as AuditSource
   const limit = Math.min(20, Math.max(1, optNumber(args, 'limit', 5)))
-  const cwd = optString(args, 'cwd')
   const provided = Array.isArray(args.entries) ? (args.entries as MemoryEntry[]) : null
-  const loaded = provided ? { entries: provided } : loadEntriesForSource(source, cwd)
+  const loaded = provided ? { entries: provided } : loadEntriesForSource(source)
   return auditEntries(
     { recall: (query, lim) => ctx.memory.recall(query, { limit: lim }) },
     source,
@@ -83,6 +85,12 @@ async function runReconcileOperation(args: Record<string, unknown>, ctx: JobCont
     {
       learnDraft: (statement, opts) => ctx.memory.learn(statement, opts),
       noteContradiction: (a, b, reason) => ctx.memory.noteContradiction(a, b, reason),
+      canNoteContradiction: async (matchedId) => {
+        const row = await ctx.memory.getById(matchedId)
+        if (!row || row.status !== 'active') return false
+        const meta = row as unknown as Record<string, unknown>
+        return !row.pack && !meta._pack && !meta._remote && !meta._store
+      },
     },
     plan,
     { domain },

@@ -33,14 +33,14 @@ describe('plur-graph extension', () => {
     expect(stats.engrams).toBe(1)
     expect(stats.associations).toBe(0)
 
-    const outFile = join(home, 'graph-out.html')
-    const rendered = await plur.callExtension('plur-graph', 'render', { anonymise: true, out: outFile }) as {
+    const rendered = await plur.callExtension('plur-graph', 'render', { anonymise: true }) as {
       file: string
       bytes: number
       engrams: number
       anonymised: boolean
     }
-    expect(rendered.file).toBe(outFile)
+    expect(rendered.file).toContain('plur-graph-')
+    expect(rendered.file.endsWith('plur-graph.html')).toBe(true)
     expect(rendered.bytes).toBeGreaterThan(1000)
     expect(rendered.engrams).toBe(1)
     expect(rendered.anonymised).toBe(true)
@@ -48,6 +48,14 @@ describe('plur-graph extension', () => {
     expect(html).toContain('<!doctype html>')
     expect(html).not.toContain('Apollo')
     expect(html).not.toContain('secret.ops')
+
+    // A-03: arbitrary out path and path-traversal filenames are refused
+    await expect(
+      plur.callExtension('plur-graph', 'render', { out: join(home, 'evil.html') }),
+    ).rejects.toThrow(/arbitrary "out"/)
+    await expect(
+      plur.callExtension('plur-graph', 'render', { filename: '../evil.html' }),
+    ).rejects.toThrow(/invalid filename/)
 
     const checks = await plur.extensionChecks()
     expect(checks.some(c => c.extension === 'plur-graph' && c.check === 'graph-readiness' && c.status === 'ok')).toBe(true)

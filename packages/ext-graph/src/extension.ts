@@ -1,6 +1,6 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import {
   type ExtensionOperationDefinition,
   type JobContext,
@@ -9,6 +9,7 @@ import {
 import { buildGraph, renderGraph, type GraphEngram } from './graph.js'
 
 const VERSION = '0.26.0'
+const SAFE_HTML_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.html$/
 
 function optString(args: Record<string, unknown>, key: string): string | undefined {
   const v = args[key]
@@ -45,13 +46,20 @@ const statsOp: ExtensionOperationDefinition = {
 }
 
 const renderOp: ExtensionOperationDefinition = {
-  description: 'Render the store as a standalone offline HTML graph file',
+  description: 'Render the store as a standalone offline HTML graph file in an isolated temp directory',
   async run(args, ctx) {
+    if (args.out !== undefined) {
+      throw new Error('plur-graph: arbitrary "out" paths are not allowed via extension operations; use "plur graph --out <path>" from the CLI, or omit "out" to write into an isolated temp directory')
+    }
+    const requestedName = optString(args, 'filename') ?? 'plur-graph.html'
+    if (!SAFE_HTML_FILENAME.test(requestedName) || requestedName.includes('..')) {
+      throw new Error(`plur-graph: invalid filename "${requestedName}" (expected a plain *.html basename)`)
+    }
     const data = await buildFromContext(args, ctx)
     const html = renderGraph(data)
-    const out = optString(args, 'out')
-    const file = out ? resolve(out) : join(mkdtempSync(join(tmpdir(), 'plur-graph-')), 'plur-graph.html')
-    writeFileSync(file, html, { encoding: 'utf8', mode: 0o600 })
+    const dir = mkdtempSync(join(tmpdir(), 'plur-graph-'))
+    const file = join(dir, requestedName)
+    writeFileSync(file, html, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
     return {
       file,
       bytes: Buffer.byteLength(html, 'utf8'),

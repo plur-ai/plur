@@ -53,5 +53,13 @@ describe('plur-importers first-party extension', () => {
 
     const stored = await plur.getById(imported.ids[0])
     expect(stored?.statement).toContain('migrations')
+
+    // A-03: arbitrary local file reads via extension operations are refused without inline content
+    await expect(
+      plur.callExtension('plur-importers', 'preview', { from: 'generic', file: '/etc/passwd' }),
+    ).rejects.toThrow(/inline "content"/)
+    await expect(
+      plur.callExtension('plur-importers', 'import', { from: 'generic', file: '/etc/passwd' }),
+    ).rejects.toThrow(/inline "content"/)
   })
 })

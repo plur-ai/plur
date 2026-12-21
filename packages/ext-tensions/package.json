@@ -25,7 +25,7 @@
     }
   },
   "peerDependencies": {
-    "@plur-ai/core": ">=0.25.0"
+    "@plur-ai/core": ">=0.26.0"
   },
   "devDependencies": {
     "@plur-ai/core": "workspace:*",

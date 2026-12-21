@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Plur } from '@plur-ai/core'
 import {
+  applyReconciliation,
   auditEntries,
   classifyAuditEntry,
   extractEntities,
@@ -128,5 +129,72 @@ describe('@plur-ai/ext-tensions', () => {
 
     const checks = await plur.extensionChecks()
     expect(checks.some(c => c.extension === 'plur-tensions' && c.check === 'harness-consistency' && c.status === 'ok')).toBe(true)
+
+    // A-07: arbitrary cwd is refused via extension operations
+    await expect(
+      plur.callExtension('plur-tensions', 'audit', { source: 'cursor', cwd: '/etc' }),
+    ).rejects.toThrow(/arbitrary "cwd"/)
+  })
+
+  it('skips symlinks and oversized files in harness loaders and preserves full rule bodies without orphan drafts (A-07, A-13)', async () => {
+    const outsideSecret = join(home, 'secret.txt')
+    writeFileSync(outsideSecret, 'TOP_SECRET_OUTSIDE_FILE')
+    mkdirSync(join(work, '.cursor', 'rules'), { recursive: true })
+    symlinkSync(outsideSecret, join(work, '.cursor', 'rules', 'escape.mdc'))
+    writeFileSync(join(work, '.cursor', 'rules', 'oversized.mdc'), 'x'.repeat(300 * 1024))
+    writeFileSync(
+      join(work, '.cursor', 'rules', 'full-rule.mdc'),
+      '---\ndescription: Deployment safety checklist for production\n---\nNever skip migration dry-run before promoting production containers.\n',
+    )
+
+    const loaded = loadCursorMemory(work)
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0].source).toBe('cursor:full-rule.mdc')
+
+    // A-13: candidateStatement preserves substantive body alongside description
+    const plan = planReconciliation({
+      source: 'cursor',
+      scanned: 1,
+      counts: { durable: 1 },
+      findings: [{ entry: loaded[0], classification: 'durable', matchedEngrams: [], reason: 'unique' }],
+    })
+    expect(plan.actions[0].statement).toContain('Deployment safety checklist')
+    expect(plan.actions[0].statement).toContain('Never skip migration dry-run')
+
+    // A-13: pre-flight canNoteContradiction prevents orphan drafts, and self-contradiction is guarded
+    let draftCalls = 0
+    let tensionCalls = 0
+    const tensionPlan = planReconciliation({
+      source: 'cursor',
+      scanned: 2,
+      counts: { conflict: 2 },
+      findings: [
+        {
+          entry: loaded[0],
+          classification: 'conflict',
+          matchedEngrams: [{ id: 'ENG-PACK-001', statement: 'Pack rule', strength: 0.9 }],
+          reason: 'conflicts with pack',
+        },
+        {
+          entry: loaded[0],
+          classification: 'conflict',
+          matchedEngrams: [{ id: 'ENG-SELF-001', statement: 'Self rule', strength: 0.9 }],
+          reason: 'conflicts with self',
+        },
+      ],
+    })
+    const res = await applyReconciliation(
+      {
+        canNoteContradiction: async (id) => id !== 'ENG-PACK-001',
+        learnDraft: async () => { draftCalls++; return { id: 'ENG-SELF-001' } },
+        noteContradiction: async () => { tensionCalls++ },
+      },
+      tensionPlan,
+    )
+    expect(draftCalls).toBe(1) // ENG-PACK-001 skipped BEFORE learnDraft
+    expect(tensionCalls).toBe(0) // self-contradiction guarded
+    expect(res.skipped).toHaveLength(1)
+    expect(res.applied).toHaveLength(1)
+    expect(res.applied[0].warning).toContain('self-contradiction')
   })
 })

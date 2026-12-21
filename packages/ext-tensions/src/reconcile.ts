@@ -8,6 +8,7 @@ export interface ReconciliationAction {
   filepath: string
   topic: string
   statement?: string
+  truncated?: boolean
   matched_engram_id?: string
   reason: string
 }
@@ -22,7 +23,14 @@ export interface ReconciliationPlan {
 }
 
 export interface ReconciliationApplyResult {
-  applied: Array<{ kind: 'promote_draft' | 'record_tension'; engram_id?: string; matched_engram_id?: string; source: string; filepath: string }>
+  applied: Array<{
+    kind: 'promote_draft' | 'record_tension'
+    engram_id?: string
+    matched_engram_id?: string
+    source: string
+    filepath: string
+    warning?: string
+  }>
   advisory: ReconciliationAction[]
   skipped: Array<{ action: ReconciliationAction; reason: string }>
 }
@@ -30,13 +38,30 @@ export interface ReconciliationApplyResult {
 export interface ReconcileApplyTarget {
   learnDraft(statement: string, opts: { scope: string; domain?: string; source: string; rationale: string }): Promise<{ id: string }>
   noteContradiction(a: string, b: string, reason: string): Promise<void>
+  /** Optional pre-flight check run before learnDraft so pack/remote targets do not leave orphan drafts. */
+  canNoteContradiction?: (matchedId: string) => Promise<boolean>
 }
 
-function candidateStatement(finding: AuditFinding): string {
+const MAX_CANDIDATE_STATEMENT_CHARS = 1200
+
+function candidateStatement(finding: AuditFinding): { statement: string; truncated: boolean } {
   const desc = finding.entry.description.trim()
   const body = finding.entry.body.replace(/\s+/g, ' ').trim()
-  const raw = desc.length >= 24 ? desc : body || desc || finding.entry.topic
-  return raw.slice(0, 400).trim()
+  let raw: string
+  if (desc && body) {
+    const descNorm = desc.toLowerCase()
+    const bodyNorm = body.toLowerCase()
+    if (bodyNorm.includes(descNorm)) raw = body
+    else if (descNorm.includes(bodyNorm)) raw = desc
+    else raw = `${desc} — ${body}`
+  } else {
+    raw = body || desc || finding.entry.topic
+  }
+  const trimmed = raw.trim()
+  if (trimmed.length > MAX_CANDIDATE_STATEMENT_CHARS) {
+    return { statement: trimmed.slice(0, MAX_CANDIDATE_STATEMENT_CHARS).trim(), truncated: true }
+  }
+  return { statement: trimmed, truncated: false }
 }
 
 function actionForFinding(finding: AuditFinding): ReconciliationAction | null {
@@ -47,10 +72,12 @@ function actionForFinding(finding: AuditFinding): ReconciliationAction | null {
   }
   if (finding.classification === 'conflict') {
     const matched = finding.matchedEngrams[0]
+    const candidate = candidateStatement(finding)
     return {
       ...base,
       kind: 'record_tension',
-      statement: candidateStatement(finding),
+      statement: candidate.statement,
+      ...(candidate.truncated ? { truncated: true } : {}),
       matched_engram_id: matched?.id,
       reason: finding.reason,
     }
@@ -67,10 +94,12 @@ function actionForFinding(finding: AuditFinding): ReconciliationAction | null {
     return { ...base, kind: 'verify_live', reason: finding.reason }
   }
   if (finding.matchedEngrams.length === 0) {
+    const candidate = candidateStatement(finding)
     return {
       ...base,
       kind: 'promote_draft',
-      statement: candidateStatement(finding),
+      statement: candidate.statement,
+      ...(candidate.truncated ? { truncated: true } : {}),
       reason: finding.classification === 'orphan'
         ? 'Unmatched older harness note — stage as PLUR draft for owner review'
         : 'Unique harness rule without PLUR coverage — stage as PLUR draft',
@@ -125,6 +154,18 @@ export async function applyReconciliation(
       skipped.push({ action, reason: 'empty candidate statement' })
       continue
     }
+    if (action.kind === 'record_tension' && action.matched_engram_id && target.canNoteContradiction) {
+      try {
+        const linkable = await target.canNoteContradiction(action.matched_engram_id)
+        if (!linkable) {
+          skipped.push({ action, reason: `matched engram ${action.matched_engram_id} cannot be linked in a local tension (pack or non-local memory)` })
+          continue
+        }
+      } catch (err) {
+        skipped.push({ action, reason: (err as Error).message })
+        continue
+      }
+    }
     try {
       const saved = await target.learnDraft(statement, {
         scope: plan.scope,
@@ -132,8 +173,17 @@ export async function applyReconciliation(
         source: `audit:${action.source}`,
         rationale: `Reconciled from harness memory (${action.filepath}): ${action.reason}`,
       })
+      let warning: string | undefined
       if (action.kind === 'record_tension' && action.matched_engram_id) {
-        await target.noteContradiction(saved.id, action.matched_engram_id, action.reason)
+        if (saved.id === action.matched_engram_id) {
+          warning = `deduplicated onto matched engram ${saved.id}; skipped self-contradiction`
+        } else {
+          try {
+            await target.noteContradiction(saved.id, action.matched_engram_id, action.reason)
+          } catch (err) {
+            warning = `draft ${saved.id} saved, but tension could not be recorded: ${(err as Error).message}`
+          }
+        }
       }
       applied.push({
         kind: action.kind,
@@ -141,6 +191,7 @@ export async function applyReconciliation(
         matched_engram_id: action.matched_engram_id,
         source: action.source,
         filepath: action.filepath,
+        ...(warning ? { warning } : {}),
       })
     } catch (err) {
       skipped.push({ action, reason: (err as Error).message })

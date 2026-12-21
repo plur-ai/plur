@@ -10,7 +10,7 @@ const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
 function parseImportArgs(args: Record<string, unknown>): {
   from: string
   file: string
-  content?: string
+  content: string
   scope?: string
   mapping?: FieldMapping
 } {
@@ -18,11 +18,13 @@ function parseImportArgs(args: Record<string, unknown>): {
   const file = str(args.file)
   const content = typeof args.content === 'string' ? args.content : undefined
   if (!from) throw new Error('importers: "from" is required (generic | mem0 | gp-engram)')
-  if (!file && content === undefined) throw new Error('importers: "file" or "content" is required')
+  if (content === undefined) {
+    throw new Error('importers: extension operations require inline "content" (arbitrary local "file" paths are refused; use "plur import --from <source> --file <path>" from the CLI)')
+  }
   const scope = str(args.scope) || undefined
   const mapping = args.mapping && typeof args.mapping === 'object' ? args.mapping as FieldMapping : undefined
   const defaultFile = from === 'mem0' ? 'inline.json' : 'inline.jsonl'
-  return { from, file: file || defaultFile, content, scope, mapping }
+  return { from, file: file ? basename(file) : defaultFile, content, scope, mapping }
 }
 
 function toExtensionLearnContext(

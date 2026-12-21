@@ -797,10 +797,20 @@ node -e "
 echo "  ✓ packages/langchain-js/package.json"
 set_plugin_core_floor langchain-js
 
-# First-party extensions (@plur-ai/ext-*): always at the release version.
+# First-party extensions (@plur-ai/ext-*): always at the release version and
+# require at least this release's @plur-ai/core peer floor (A-11).
 for ext in ext-consolidate ext-graph ext-importers ext-meta ext-tensions; do
-  bump_json_version "./packages/$ext/package.json" "$VERSION"
-  echo "  ✓ packages/$ext/package.json"
+  node -e '
+    const fs = require("fs");
+    const [p, v] = process.argv.slice(1);
+    const data = JSON.parse(fs.readFileSync(p, "utf8"));
+    data.version = v;
+    if (data.peerDependencies && data.peerDependencies["@plur-ai/core"]) {
+      data.peerDependencies["@plur-ai/core"] = ">=" + v;
+    }
+    fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
+  ' "./packages/$ext/package.json" "$VERSION"
+  echo "  ✓ packages/$ext/package.json (version + @plur-ai/core >=$VERSION)"
 done
 
 # The lockfile now names the new floors; prove it still installs as committed,

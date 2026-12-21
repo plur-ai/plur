@@ -219,6 +219,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
           rationale: opts.rationale,
         }),
         noteContradiction: async (a, b, reason) => {
+          if (a === b) return
           const ea = await plur.getById(a)
           const eb = await plur.getById(b)
           await plur.recordTensions([{

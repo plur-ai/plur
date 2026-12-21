@@ -1,6 +1,24 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
+
+const MAX_HARNESS_FILE_BYTES = 256 * 1024
+const MAX_ENTRY_BODY_CHARS = 2000
+const MAX_ENTRY_DESC_CHARS = 400
+
+function readSafeHarnessFile(filepath: string, allowedRoot: string): { content: string; mtimeMs: number } | null {
+  try {
+    const lst = lstatSync(filepath)
+    if (!lst.isFile() || lst.isSymbolicLink()) return null
+    if (lst.size > MAX_HARNESS_FILE_BYTES) return null
+    const realRoot = realpathSync(allowedRoot)
+    const realFile = realpathSync(filepath)
+    if (realFile !== realRoot && !realFile.startsWith(realRoot + sep)) return null
+    return { content: readFileSync(realFile, 'utf8'), mtimeMs: lst.mtimeMs }
+  } catch {
+    return null
+  }
+}
 
 export type AuditSource = 'claude-code' | 'hermes' | 'cursor' | 'claw' | 'all'
 
@@ -82,13 +100,15 @@ export function loadClaudeCodeMemory(rootDir?: string): MemoryEntry[] {
     try { files = readdirSync(memDir).filter(f => f.endsWith('.md') && f !== 'MEMORY.md') } catch { continue }
     for (const f of files) {
       const fp = join(memDir, f)
-      const { meta, body } = parseFrontmatter(readFileSync(fp, 'utf8'))
-      const ageDays = (Date.now() - statSync(fp).mtimeMs) / 86_400_000
+      const safe = readSafeHarnessFile(fp, root)
+      if (!safe) continue
+      const { meta, body } = parseFrontmatter(safe.content)
+      const ageDays = (Date.now() - safe.mtimeMs) / 86_400_000
       entries.push({
         source: `claude-code:${proj}`,
         topic: meta.name || f.replace(/\.md$/, ''),
         description: meta.description || '',
-        body: body.slice(0, 800),
+        body: body.slice(0, MAX_ENTRY_BODY_CHARS),
         filepath: fp,
         ageDays,
       })
@@ -101,37 +121,39 @@ export function loadHermesMemory(env: NodeJS.ProcessEnv = process.env): MemoryEn
   const base = hermesMemoriesDir(env)
   return ['MEMORY.md', 'USER.md'].flatMap(name => {
     const filepath = join(base, name)
-    if (!existsSync(filepath)) return []
-    const ageDays = (Date.now() - statSync(filepath).mtimeMs) / 86_400_000
-    return readFileSync(filepath, 'utf8')
+    const safe = readSafeHarnessFile(filepath, base)
+    if (!safe) return []
+    const ageDays = (Date.now() - safe.mtimeMs) / 86_400_000
+    return safe.content
       .split(/\r?\n§\r?\n/)
       .map(note => note.trim())
       .filter(Boolean)
       .map(note => ({
         source: `hermes:${name}`,
         topic: '',
-        description: note.split(/\s+/).join(' ').slice(0, 200),
-        body: note.slice(0, 800),
+        description: note.split(/\s+/).join(' ').slice(0, MAX_ENTRY_DESC_CHARS),
+        body: note.slice(0, MAX_ENTRY_BODY_CHARS),
         filepath,
         ageDays,
       }))
   })
 }
 
-function readCursorRuleFile(filepath: string, label: string): MemoryEntry | null {
-  if (!existsSync(filepath)) return null
-  const raw = readFileSync(filepath, 'utf8').trim()
+function readCursorRuleFile(filepath: string, allowedRoot: string, label: string): MemoryEntry | null {
+  const safe = readSafeHarnessFile(filepath, allowedRoot)
+  if (!safe) return null
+  const raw = safe.content.trim()
   if (!raw) return null
   const { meta, body } = parseFrontmatter(raw)
   const text = body.trim() || raw
-  const ageDays = (Date.now() - statSync(filepath).mtimeMs) / 86_400_000
+  const ageDays = (Date.now() - safe.mtimeMs) / 86_400_000
   const topic = meta.name || basename(filepath).replace(/\.(mdc|md)$/, '')
-  const description = meta.description || text.split(/\r?\n/)[0].replace(/^#+\s*/, '').slice(0, 200)
+  const description = meta.description || text.split(/\r?\n/)[0].replace(/^#+\s*/, '').slice(0, MAX_ENTRY_DESC_CHARS)
   return {
     source: `cursor:${label}`,
     topic,
     description,
-    body: text.slice(0, 800),
+    body: text.slice(0, MAX_ENTRY_BODY_CHARS),
     filepath,
     ageDays,
   }
@@ -143,11 +165,11 @@ export function loadCursorMemory(cwd: string = process.cwd(), env: NodeJS.Proces
   try {
     const files = readdirSync(rulesDir).filter(f => f.endsWith('.mdc') || f.endsWith('.md')).sort()
     for (const f of files) {
-      const entry = readCursorRuleFile(join(rulesDir, f), f)
+      const entry = readCursorRuleFile(join(rulesDir, f), rulesDir, f)
       if (entry) entries.push(entry)
     }
   } catch { /* no rules directory */ }
-  const legacy = readCursorRuleFile(join(cwd, '.cursorrules'), '.cursorrules')
+  const legacy = readCursorRuleFile(join(cwd, '.cursorrules'), cwd, '.cursorrules')
   if (legacy) entries.push(legacy)
   return entries
 }
