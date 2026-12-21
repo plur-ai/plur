@@ -147,7 +147,7 @@ describe('every public Plur method in a remote-only folder', () => {
       listPinned: [], hardTierCap: [], pinnedQuota: [], repairContentHashes: [{ apply: true }],
       forget: [pid], rescope: [pid, 'local'], compact: [], reindex: [], reindexAsync: [], lastIndexError: [], waitForIndex: [],
       capture: ['client session'], timeline: [], ingest: ['Always run the team integration checks before merging.'],
-      previewPack: [pack], installPack: [pack], updatePack: ['pack-src'], uninstallPack: ['pack-src'], migratePackProjections: [],
+      previewPack: [pack], installPack: [pack], updatePack: ['pack-src', { scope: TEAM }], uninstallPack: ['pack-src'], migratePackProjections: [],
       exportPack: [[], join(base, 'export-out'), { name: 'x', version: '1.0', license: 'MIT' }], listPacks: [],
       migratePackIntegrity: [{ dryRun: true }], getStorageRoot: [], sync: [], syncStatus: [], outboxCount: [], listOutbox: [],
       outboxSummary: [], flushOutbox: [{ force: true }], episodeToEngram: [episode.id], getEngramHistory: [pid], associationHistory: [],

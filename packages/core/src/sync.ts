@@ -319,7 +319,7 @@ function assertOnlyStoreFiles(theirs: Tree, base: Tree): void {
 function parseFile(root: string, file: string, text: string | null, refuse: () => Error): { top: Record<string, unknown>; rows: unknown[] } {
   if (text === null) return { top: {}, rows: [] }
   try {
-    if (file !== 'engrams.yaml') {
+    if (file !== 'engrams.yaml' && file !== PROJECTED_PACK_FILE) {
       const rows = yaml.load(text)
       // An empty list serialises as `[]`; null means the bytes said nothing.
       if (!Array.isArray(rows)) throw new Error('not a list')

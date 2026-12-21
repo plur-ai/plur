@@ -1872,8 +1872,12 @@ verify_pins() {
   elif [ -n "$next" ]; then echo "  ✓ $pkg next=$want"; fi
 
   # Published dependency on core must be the core we just shipped. The plugins
-  # declare a range instead; the --post check below judges them.
-  case "$pkg" in @plur-ai/core|@plur-ai/claw|@plur-ai/dsh|@plur-ai/opencode|@plur-ai/ext-*) want_core_pin=false ;; *) want_core_pin=true ;; esac
+  # and first-party extensions declare a range instead; the --post check below judges plugins.
+  case "$pkg" in
+    @plur-ai/core|@plur-ai/claw|@plur-ai/dsh|@plur-ai/opencode) want_core_pin=false ;;
+    @plur-ai/ext-*) want_core_pin=false ;;
+    *) want_core_pin=true ;;
+  esac
   if [ "$want_core_pin" = true ]; then
     deps=$(npm view "$pkg@$want" dependencies --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const d=JSON.parse(s)||{};console.log(d["@plur-ai/core"]||"")}catch{console.log("")}})')
     if [ -n "$deps" ]; then
