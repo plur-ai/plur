@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { loadEngrams, matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
+import { matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
 import { knownExtensionNames } from '../extensions/slots.js'
 import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
 import type { Plur } from '../index.js'
@@ -95,9 +95,9 @@ export function packProjectionsPath(plur: Pick<Plur, 'paths'>): string {
   return path.join(plur.paths.packs, 'projected-engrams.yaml')
 }
 
-/** Load projected pack engrams if present (returns `[]` in remote-only mode or when absent). */
-export async function loadProjectedPackRows(plur: Plur): Promise<Engram[]> {
-  if (plur._remoteOnly) return []
+/** Load projected pack engrams if present (skipped in remote-only mode unless `allowRemoteOnly` is set for read-only pack loading). */
+export async function loadProjectedPackRows(plur: Plur, opts?: { allowRemoteOnly?: boolean }): Promise<Engram[]> {
+  if (plur._remoteOnly && !opts?.allowRemoteOnly) return []
   const projPath = packProjectionsPath(plur)
   if (!fs.existsSync(projPath)) return []
   const rows = await plur._loadCached(projPath)
@@ -106,9 +106,7 @@ export async function loadProjectedPackRows(plur: Plur): Promise<Engram[]> {
 
 /** Return projected-pack membership metadata (`ids`, `packs`, `dirs` only) from `packs/projected-engrams.yaml`. */
 export async function loadProjectedPackMembership(plur: Plur): Promise<ProjectedPackMembership> {
-  const projPath = packProjectionsPath(plur)
-  if (!fs.existsSync(projPath)) return projectedPackMembership([])
-  const rows = plur._remoteOnly ? loadEngrams(projPath) : await plur._loadCached(projPath)
+  const rows = await loadProjectedPackRows(plur, { allowRemoteOnly: true })
   return projectedPackMembership(rows)
 }
 

@@ -313,6 +313,27 @@ describe('reads in a remote-only folder', () => {
       expect(text, `${label} read the personal store`).not.toContain('PERSONALZEBRA')
     }
   })
+
+  it('a forgotten projected pack does not resurrect via raw disk fallback in a remote-only folder (ADV-02, GE-06)', async () => {
+    const seed = new Plur({ path: root })
+    await installPack(seed, 'ghostpack', 'deploy checklist codeword GHOSTFERRET should stay forgotten')
+    const ghostRow = (await seed.recall('GHOSTFERRET')).find(e => e.statement.includes('GHOSTFERRET'))
+    expect(ghostRow).toBeDefined()
+    await seed.forget(ghostRow!.id)
+    mapRemoteOnly(work)
+    server.recallRows = [{
+      id: 'ENG-2026-1001-002', scope: TEAM, status: 'active', score: 1,
+      statement: 'deploy checklist codeword TEAMHERON stays visible',
+    }]
+
+    const plur = new Plur({ path: root })
+    plur.bindFolder(work)
+    const recalled = (await plur.recall('GHOSTFERRET')).map(e => e.statement).join('\n')
+    const injected = await plur.inject('GHOSTFERRET')
+    const injText = [injected.directives, injected.constraints, injected.consider].join('\n')
+    expect(recalled).not.toContain('GHOSTFERRET')
+    expect(injText).not.toContain('GHOSTFERRET')
+  })
 })
 
 // ---------------------------------------------------------------------------

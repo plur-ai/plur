@@ -19,7 +19,7 @@ import {
 import { guardPackRows } from '../packs/load-guard.js'
 import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
-import { loadProjectedPackMembership, loadProjectedPackRows } from './pack-projection.js'
+import { loadProjectedPackRows, packProjectionsPath } from './pack-projection.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -278,11 +278,15 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // A scope that is not a deliverable team scope (a hand-written `user:`
     // one) reads packs only.
     const ro = this._remoteOnly.scope
-    const excludeProjected = await loadProjectedPackMembership(this)
-    return await this._loadSecondaryAndPacks({
-      remoteOnlyScope: ro && this._isDeliverableTeamScope(ro) ? ro : null,
-      excludeProjected,
-    })
+    const projected = await loadProjectedPackRows(this, { allowRemoteOnly: true })
+    const excludeProjected = projectedPackMembership(projected)
+    return withoutShadowingRows([
+      ...projected,
+      ...(await this._loadSecondaryAndPacks({
+        remoteOnlyScope: ro && this._isDeliverableTeamScope(ro) ? ro : null,
+        excludeProjected,
+      })),
+    ])
   },
 
   _loadInstalledPacks(): LoadedPack[] {
@@ -658,9 +662,14 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (this._readonly) store = new ReadonlyStoreGuard(store)
       this._secondaryStores.set(path, store)
     }
-    // remote-only: a secondary file store is personal — invisible and unwritable.
+    // remote-only: personal secondary file stores are invisible and unwritable.
+    // `packs/projected-engrams.yaml` holds installed pack projections (not personal memory),
+    // so remote-only may read it read-only to honour pack lifecycle/forgets without falling back to raw disk artifacts.
     const ro = this._activeBinding()
-    return ro ? new RemoteOnlyStoreGuard(store, ro, false) : store
+    if (!ro) return store
+    return path === packProjectionsPath(this)
+      ? new ReadonlyStoreGuard(store)
+      : new RemoteOnlyStoreGuard(store, ro, false)
   },
 
   async _idsInUse(): Promise<string[]> {
