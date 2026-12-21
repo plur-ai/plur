@@ -102,6 +102,17 @@ function sanitizePackTombstone(v: unknown): Record<string, string> | undefined {
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+function sanitizeRescopedMeta(v: unknown): true | Record<string, string> | undefined {
+  if (v === true) return true
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const raw = v as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const key of ['from_scope', 'to_scope', 'to_id', 'at'] as const) {
+    if (typeof raw[key] === 'string') out[key] = defuse(raw[key], false)
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function sanitizePackStructuredData(
   sd: unknown,
   opts: GuardPackOptions,
@@ -115,7 +126,8 @@ function sanitizePackStructuredData(
       continue
     }
     if (opts.preserveProjectionMeta && k === '_rescoped') {
-      if (v === true) out[k] = true
+      const clean = sanitizeRescopedMeta(v)
+      if (clean !== undefined) out[k] = clean
       continue
     }
     if (opts.preserveProjectionMeta && k === 'pack_tombstone') {

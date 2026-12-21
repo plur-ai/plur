@@ -666,5 +666,53 @@ describe('Round 3 remote-only pack hardening (R3-01, R3-02, R3-DL-03, R3-05, R3-
     expect((await roSym.list()).some(e => e.statement.includes('PERSONALWOLF'))).toBe(false)
     expect(await roSym.recall('PERSONALWOLF')).toHaveLength(0)
     roSym.close()
+
+    // R4-01 / R4-GE-02: unprojected local/user/other-tenant packs never leak in inject(), injectHybrid(), or receipt()
+    unlinkSync(projPath)
+    const unprojDir = join(root, 'packs', 'legacy-unproj')
+    mkdirSync(unprojDir, { recursive: true })
+    writeFileSync(join(unprojDir, 'SKILL.md'), '---\nname: Legacy Unproj\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n')
+    writeFileSync(
+      join(unprojDir, 'engrams.yaml'),
+      yaml.dump({
+        engrams: [
+          {
+            id: 'ENG-2026-0101-911', version: 2, status: 'active', type: 'behavioral', scope: 'local',
+            statement: 'Forbidden UNPROJLOCALMOOSE rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+          {
+            id: 'ENG-2026-0101-912', version: 2, status: 'active', type: 'behavioral', scope: OTHER,
+            statement: 'Forbidden UNPROJOTHERLYNX rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+          {
+            id: 'ENG-2026-0101-913', version: 2, status: 'active', type: 'behavioral', scope: 'global',
+            statement: 'Allowed UNPROJGLOBALHAWK rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+        ],
+      }),
+    )
+    const roInject = new Plur({ path: root })
+    roInject.bindFolder(work)
+    for (const opts of [undefined, { scope: TEAM }]) {
+      const inj = await roInject.inject('UNPROJLOCALMOOSE UNPROJOTHERLYNX UNPROJGLOBALHAWK', opts)
+      const text = `${inj.directives}\n${inj.constraints}\n${inj.consider}`
+      expect(text).not.toContain('UNPROJLOCALMOOSE')
+      expect(text).not.toContain('UNPROJOTHERLYNX')
+      expect(text).toContain('UNPROJGLOBALHAWK')
+    }
+    const hyb = await roInject.injectHybrid('UNPROJLOCALMOOSE UNPROJOTHERLYNX UNPROJGLOBALHAWK')
+    const hybText = `${hyb.directives}\n${hyb.constraints}\n${hyb.consider}`
+    expect(hybText).not.toContain('UNPROJLOCALMOOSE')
+    expect(hybText).not.toContain('UNPROJOTHERLYNX')
+    const rec = await roInject.receipt()
+    expect(JSON.stringify(rec)).not.toContain('UNPROJLOCALMOOSE')
+    expect(JSON.stringify(rec)).not.toContain('UNPROJOTHERLYNX')
+    roInject.close()
   })
 })

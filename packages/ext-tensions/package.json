@@ -15,11 +15,13 @@
   "plur": {
     "extension": {
       "name": "plur-tensions",
+      "needsLocalRecords": true,
       "permissions": [
         "memory-text",
         "write-memories",
         "model-calls",
-        "operations"
+        "operations",
+        "local-records"
       ],
       "hooks": []
     }

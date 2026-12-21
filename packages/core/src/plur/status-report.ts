@@ -14,6 +14,8 @@ import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import { listPacks } from '../packs.js'
+import { isPackProjected, projectedPackMembership } from '../packs/projection.js'
+import { isPackRowVisibleInRemoteOnly, loadProjectedPackRows, visibleInstalledPacks } from './pack-projection.js'
 import { gatherReceipt } from '../receipt-io.js'
 import type { Receipt } from '../receipt.js'
 import type { Engram } from '../schemas/engram.js'
@@ -281,12 +283,26 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     }
 
     const packIdSet = new Set<string>(primary.filter(e => Boolean(e.pack)).map(e => e.id))
-    for (const pack of this._loadInstalledPacks()) {
+    const allProjected = this._remoteOnly?.blocked
+      ? []
+      : await loadProjectedPackRows(this, { allowRemoteOnly: true })
+    const excludeProjected = projectedPackMembership(allProjected)
+    const ro = this._remoteOnly?.scope
+    const deliverableScope = this._remoteOnly
+      ? (ro && this._isDeliverableTeamScope(ro) ? ro : null)
+      : null
+    for (const e of allProjected) {
+      if (e.status !== 'active') continue
+      if (this._remoteOnly && !isPackRowVisibleInRemoteOnly(e, deliverableScope)) continue
+      packIdSet.add(e.id)
+      if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
+    }
+    for (const pack of visibleInstalledPacks(this)) {
+      if (isPackProjected(excludeProjected, pack.manifest.name, pack.dir)) continue
       for (const e of pack.engrams) {
-        if (e.status === 'active') {
-          packIdSet.add(e.id)
-          if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
-        }
+        if (e.status !== 'active' || excludeProjected.ids.has(e.id)) continue
+        packIdSet.add(e.id)
+        if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
       }
     }
     const packIds = [...packIdSet]

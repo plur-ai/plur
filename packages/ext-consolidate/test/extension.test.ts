@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Plur, PlurError } from '@plur-ai/core'
@@ -152,5 +152,25 @@ describe('plur-consolidate extension', () => {
     expect(sd.base_only).toBe(true)
     expect(sd.ext_payload).toEqual({ preserved: 42 })
     expect(sd._internal).toBeUndefined()
+  })
+
+  it('declares needsLocalRecords in code and package.json manifest and enforces remote-only guards (R3-GE-04, R4-02)', async () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+      plur: { extension: { needsLocalRecords?: boolean; permissions?: string[] } }
+    }
+    expect(plurConsolidateExtension.needsLocalRecords).toBe(true)
+    expect(pkg.plur.extension.needsLocalRecords).toBe(true)
+    expect(pkg.plur.extension.permissions).toContain('local-records')
+    const remoteCtx = {
+      home,
+      remoteOnly: true,
+      memory: { list: async () => [], similarity: async () => ({ mode: 'keyword', pairs: [] }) },
+      llm: async () => '',
+    } as unknown as Parameters<NonNullable<typeof plurConsolidateExtension.operations>['preview']['run']>[1]
+    await expect(plurConsolidateExtension.operations!.preview.run({}, remoteCtx)).rejects.toThrow(/remote-only/)
+    await expect(plurConsolidateExtension.operations!.plan.run({}, remoteCtx)).rejects.toThrow(/remote-only/)
+    const check = await plurConsolidateExtension.checks![0].run(remoteCtx)
+    expect(check.status).toBe('ok')
+    expect(check.detail).toContain('remote-only')
   })
 })

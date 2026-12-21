@@ -31,7 +31,7 @@ import {
 } from '../inject.js'
 import { packNameOf } from '../internal-meta.js'
 import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
-import { loadProjectedPackMembership } from '../plur/pack-projection.js'
+import { loadProjectedPackMembership, visibleInstalledPacks } from '../plur/pack-projection.js'
 import { logger } from '../logger.js'
 import { BOOKKEEPING_RESERVE_MS } from '../plur/helpers.js'
 import type { ServePass } from '../plur/serve-pass.js'
@@ -365,7 +365,7 @@ export async function formatInjection(
     embeddingBoosts = fallback.embeddingBoosts
     fallbackDegraded = fallback.degraded
   }
-  const allPacks = plur._remoteOnly?.blocked ? [] : plur._loadInstalledPacks()
+  const allPacks = visibleInstalledPacks(plur)
   if (storePool?.meaning) {
     const merged = new Map(embeddingBoosts ?? [])
     for (const [id, v] of storePool.meaning) merged.set(id, Math.max(v, merged.get(id) ?? 0))

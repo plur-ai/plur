@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Plur } from '@plur-ai/core'
@@ -279,8 +279,13 @@ describe('@plur-ai/ext-tensions', () => {
     plur.close()
   })
 
-  it('declares needsLocalRecords and refuses audit/reconcile while skipping harness check in remote-only mode (R3-04, R3-GE-04)', async () => {
+  it('declares needsLocalRecords in code and package.json manifest and refuses audit/reconcile while skipping harness check in remote-only mode (R3-04, R3-GE-04, R4-02)', async () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as {
+      plur: { extension: { needsLocalRecords?: boolean; permissions?: string[] } }
+    }
     expect(plurTensionsExtension.needsLocalRecords).toBe(true)
+    expect(pkg.plur.extension.needsLocalRecords).toBe(true)
+    expect(pkg.plur.extension.permissions).toContain('local-records')
     const fakeCtx = {
       home,
       remoteOnly: true,

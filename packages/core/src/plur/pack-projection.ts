@@ -7,7 +7,7 @@ import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { RESERVED_PACK_ENTRY } from '../packs/collision.js'
 import type { InstallOptions, InstallResult } from '../packs/install.js'
-import { isTransientPackDir, loadPack } from '../packs/load.js'
+import { isTransientPackDir, loadPack, type LoadedPack } from '../packs/load.js'
 import { guardPackRows } from '../packs/load-guard.js'
 import {
   type ProjectedPackMembership,
@@ -101,6 +101,16 @@ export function isPackRowVisibleInRemoteOnly(row: Engram, deliverableScope: stri
   if (row.scope === 'global') return true
   if (!deliverableScope) return false
   return isScopeWithin(row.scope, deliverableScope)
+}
+
+/** Return installed disk packs filtered for remote-only scope isolation when active. */
+export function visibleInstalledPacks(plur: Plur): LoadedPack[] {
+  if (plur._remoteOnly?.blocked) return []
+  const packs = plur._loadInstalledPacks()
+  if (!plur._remoteOnly) return packs
+  const ro = plur._remoteOnly.scope
+  const deliverableScope = ro && plur._isDeliverableTeamScope(ro) ? ro : null
+  return packs.map(p => ({ ...p, engrams: p.engrams.filter(e => isPackRowVisibleInRemoteOnly(e, deliverableScope)) }))
 }
 
 function stampProjectedPackRow(row: Engram): Engram {
