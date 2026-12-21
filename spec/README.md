@@ -15,7 +15,7 @@ producer/consumer in any language without reading the TypeScript.
 
 | File | What it is |
 |---|---|
-| `ENGRAM-STANDARD-v1.md` | The **normative spec** — prose, byte layouts, grammars, invariants, maturity labels. Revision history is §10.5. |
+| `ENGRAM-STANDARD-v1.md` | The **normative spec** (currently v2.1 additive revision) — prose, byte layouts, grammars, invariants, maturity labels. Revision history is §10.5. |
 | `ENGRAM-PROVENANCE-PROFILE.md` | A **companion profile** of §9 — how to record where an engram came from, as W3C PROV in JSON-LD, at engram and at pack level. Optional to follow; binding on anyone who does. |
 | `engram.schema.json` | Canonical **JSON Schema (Draft 2020-12)** for the engram object. |
 | `pack-manifest.schema.json` | Canonical **JSON Schema (Draft 2020-12)** for the pack manifest. |

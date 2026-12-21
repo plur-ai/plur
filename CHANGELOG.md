@@ -1,5 +1,88 @@
 # Changelog
 
+## 0.26.0
+
+Lean core, extensions & Engram Format v2.1.
+
+- 4 first-party extensions
+- Multi-harness `plur audit`
+- Isolated pack projections
+- Engram v2.1 (verticals & epistemic)
+
+### When you upgrade
+
+- **MCP tool renames (aliases kept through 0.26, removed in 0.27)** (#1893, #1895): five
+  tools moved to noun-first family names:
+  - `plur_meta_engrams` → `plur_meta_list`
+  - `plur_extract_meta` → `plur_meta_extract`
+  - `plur_validate_meta` → `plur_meta_validate`
+  - `plur_suggest_scope` → `plur_scopes_suggest`
+  - `plur_episode_to_engram` → `plur_episodes_promote`
+  The old names keep working throughout 0.26 with a deprecation warning on stderr.
+- **Pack isolation (`plur packs install`)** (#1023, #1024, #1026): installed packs now
+  project into `~/.plur/packs/projected-engrams.yaml` instead of mixing into your personal
+  `engrams.yaml`. Installing a pack that ships `global`-scoped engrams now requires an
+  explicit target `--scope` or `--accept-global` (`accept_global: true` in MCP).
+- **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
+  path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
+  `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and
+  `session.pending_proposals`.
+
+### New
+
+- **Four first-party extensions and two reference examples** (store consolidation and contradiction tensions remain core):
+  - `@plur-ai/ext-importers` — Mem0, generic JSON/YAML, and GP-Engram import with dry-run previews.
+  - `@plur-ai/ext-meta` — 6-stage meta-engram extraction, validation, and synthesis inventory checks.
+  - `@plur-ai/ext-harness-audit` — multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).
+  - `@plur-ai/ext-graph` — self-contained offline HTML knowledge-graph viewer with anonymised export.
+  - Reference examples in `examples/provenance-hooks` (`afterWrite`) and `examples/model-router` (`beforeServe` / `afterServe`), indexed in `docs/extensions-catalog.json`.
+- **Multi-harness working-memory audit and reconciliation (`plur audit`)**: audit and
+  reconcile Claude Code (`CLAUDE.md`, `MEMORY.md`), Hermes (`MEMORY.md`), and Cursor
+  (`.cursorrules`, `.cursor/rules/*.mdc`) against PLUR with `--source <claude-code|hermes|cursor|all>`
+  and `--reconcile [--apply]` (dry-run by default; timestamped backups on apply).
+- **Open Engram Format v2.1** (backward-compatible, `version: 2`, regenerated `spec/engram.schema.json`):
+  - `verticals` — namespaced domain metadata (`^[a-z][a-z0-9_-]{1,31}$`), bounded plain JSON.
+  - `epistemic` — `status` (`untested`, `inconclusive`, `confirmed`, `falsified`), `failure_cause`
+    (`hypothesis_false`, `sample_insufficient`, `measurement_error`, `implementation_defect`),
+    `evidence_refs`, and `contradictory_refs`. Falsified claims remain `status: active` and surface
+    with a `[FALSIFIED]` marker during injection and recall.
+  - `reconsider_when` — concrete conditions (up to 10 strings) under which a decision should be
+    revisited, surfaced during injection and recall.
+  - Open `structured_data` (#2064) — custom plain-JSON keys preserved end-to-end while blocking
+    `_`-prefixed and reserved internal keys.
+- **Pack projection & versioned updates** (#1023, #1024, #1026): packs stay immutable under
+  `~/.plur/packs/<name>/`, project into `~/.plur/packs/projected-engrams.yaml`, check SemVer
+  upgrades/downgrades (`--allow-downgrade`), and clean up cleanly on uninstall.
+- **Remote recall telemetry headers (`X-Plur-Source`, `X-Plur-Client`)** (#1973, #2047,
+  #2048, #2049): sent consistently across core, CLI, MCP, and editor plugins.
+- **Hybrid query-store evaluation & performance (`REC-8`)** (#1787): query-store hybrid
+  scoring, in-memory embedding cache, recall timings, and `deferReactivation`.
+- **Guarded extension loader export & association history** (#2045, #2061): exported guarded
+  extension loader from `@plur-ai/core` and recorded association history on write.
+
+### Changes
+
+- **Zero runtime circular imports and enforced complexity ratchets**: added CI gates
+  (`check:cycles` at 0 SCCs, `check:complexity` with 0 files > 1,000 LOC) and split the
+  largest core/CLI complexity hotspots.
+- **Agent Skills conformance** (#2016): all shipped skills under `skills/` conform to the
+  Agent Skills specification (`metadata.version`) and pass `scripts/check-skills.mjs`.
+
+### Fixes
+
+- Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
+- Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
+- Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),
+  and fix config, device sign-in, doctor, and outbox edge cases.
+
+### Removed
+
+- `PostgresAdapter` and optional `pg` storage backend from `@plur-ai/core` (#1917).
+- Legacy `inject.ts` injection path (#1975, #2030).
+- Deprecated `StoreOption.scope` and `namedStore()` in `@plur-ai/core`, plus 0.26-slated
+  compatibility shims (`PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`,
+  `session.pending_proposals`).
+
 ## 0.25.1
 
 Less code, the same memory.

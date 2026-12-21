@@ -99,24 +99,18 @@ describe('a public pack id from the earlier id scheme still names its pack row',
     const reloaded = await plur.getById(mine.id)
     const target = await plur.getByIds(reloaded!.relations!.related)
     expect(target.map(e => e.statement)).toEqual(['Tag the release commit before publishing'])
-
-    // Spreading activation follows the relation to the pack row. Unified
-    // injection (the default since 0.24) has no spreading activation by
-    // design, so this is checked on the legacy selection, which keeps it
-    // (changed with the owner's approval, 2026-11-22).
-    const r = await plur.inject('zebra deployment checklist', { mode: 'legacy' })
-    const rendered = [r.directives, r.constraints, r.consider].join('\n')
-    expect(rendered).toContain('Zebra deployment checklist')
-    expect(rendered).toContain('Tag the release commit before publishing')
   })
 
   it('feedback on the earlier id reaches the pack row', async () => {
     await plur.installPack(source(src, 'a', 'Release Rules', '1.0'))
     await plur.feedback('ENG-TEST-pack-release-rules', 'positive')
+    const rated = await plur.getById(packEngramId('ENG-TEST', 'Release Rules'))
+    expect(rated?.feedback_signals?.positive).toBe(1)
+    // Pack artifact stays immutable on disk (#1023)
     const packFile = listPacks(join(dir, 'packs')).find(p => p.manifest?.name === 'Release Rules')!.path
     const rows = (yaml.load(readFileSync(join(packFile, 'engrams.yaml'), 'utf8')) as { engrams: Array<Record<string, any>> }).engrams
     expect(rows[0].id).toBe('ENG-TEST')
-    expect(rows[0].feedback_signals?.positive).toBe(1)
+    expect(rows[0].feedback_signals?.positive ?? 0).toBe(0)
   })
 })
 

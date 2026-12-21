@@ -128,18 +128,16 @@ describe('forget and stores it could not reach', () => {
 
 describe('the store as an option', () => {
   beforeEach(() => { hosts = { one: { rows: { [ID]: 'group:acme' } } }; open([store('one', 'group:acme')]) })
-  it.each(['store', 'scope'])('feedback and forget take { %s }', async key => {
-    await plur.feedback(ID, 'positive', { [key]: 'group:acme', source: 'explicit' })
-    await plur.forget(ID, { [key]: 'group:acme', reason: 'moved', force: true })
+  it('feedback and forget take { store }', async () => {
+    await plur.feedback(ID, 'positive', { store: 'group:acme', source: 'explicit' })
+    await plur.forget(ID, { store: 'group:acme', reason: 'moved', force: true })
     expect(changes()).toHaveLength(2)
-    await expect(plur.feedback(ID, 'positive', { [key]: 'primary' })).rejects.toThrow(/not found in primary store/)
+    await expect(plur.feedback(ID, 'positive', { store: 'primary' })).rejects.toThrow(/not found in primary store/)
   })
-  it('the positional form still works, and two different stores are refused', async () => {
+  it('the positional form still works, and a blank store is refused', async () => {
     await plur.feedback(ID, 'positive', 'group:acme')
-    await plur.forget(ID, 'moved', { scope: 'group:acme' })
+    await plur.forget(ID, 'moved', { store: 'group:acme' })
     expect(changes()).toHaveLength(2)
-    await expect(plur.feedback(ID, 'positive', { store: 'primary', scope: 'group:acme' })).rejects.toThrow(/store and scope/)
-    await expect(plur.forget(ID, { store: 'primary', scope: 'group:acme' })).rejects.toThrow(/store and scope/)
     await expect(plur.feedback(ID, 'positive', { store: ' ' })).rejects.toThrow(/non-empty/)
     expect(changes()).toHaveLength(2)
   })

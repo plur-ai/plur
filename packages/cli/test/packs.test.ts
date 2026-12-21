@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { existsSync, mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'fs'
 import { join, basename } from 'path'
 import { createHash } from 'crypto'
+import { Plur } from '@plur-ai/core'
 import { tmpdir } from 'os'
 import { execSync } from 'child_process'
 import { builtCliPath } from './helpers/built-cli.js'
@@ -80,7 +81,7 @@ describe('plur packs', () => {
         '    polarity: null',
       ].join('\n')
       writeFileSync(join(packDir, 'engrams.yaml'), engramYaml)
-      const output = JSON.parse(run(`packs install ${seal(packDir)}`))
+      const output = JSON.parse(run(`packs install ${seal(packDir)} --accept-global`))
       expect(output.installed).toBe(1)
       expect(output.name).toBeDefined()
     } finally {
@@ -245,7 +246,7 @@ describe('plur packs — text surface', () => {
       engram('ENG-2026-0101-002', { commitment: 'locked' }),
       engram('ENG-2026-0101-003'),
     ])
-    await packs(['install', packDir])
+    await packs(['install', packDir, '--accept-global'])
     const text = stdout()
     expect(text).toMatch(/Neutralized on import/)
     expect(text).toMatch(/pinned removed from 1 engram\(s\)/)
@@ -253,7 +254,7 @@ describe('plur packs — text surface', () => {
 
     const packDir2 = writePack('hostile2', [engram('ENG-2026-0101-001', { pinned: true, commitment: 'locked' })])
     out.length = 0
-    await packs(['install', packDir2], true)
+    await packs(['install', packDir2, '--accept-global'], true)
     const json = JSON.parse(stdout())
     expect(json.neutralized).toEqual({ pinned_stripped: 1, locked_downgraded: 1 })
     expect(json.integrity_check.status).toBe('ok')
@@ -262,20 +263,20 @@ describe('plur packs — text surface', () => {
   it('install refuses a pack with no integrity file; --force installs it', async () => {
     const packDir = writePack('unsealed', [engram('ENG-2026-0101-001')])
     rmSync(join(packDir, 'INTEGRITY'))
-    await expect(packs(['install', packDir])).rejects.toThrow(/no integrity file[\s\S]*--force/)
+    await expect(packs(['install', packDir, '--accept-global'])).rejects.toThrow(/no integrity file[\s\S]*--force/)
     expect(existsSync(join(dir, 'packs', basename(packDir)))).toBe(false)
-    await packs(['install', packDir, '--force'])
+    await packs(['install', packDir, '--force', '--accept-global'])
     expect(stdout()).toMatch(/the pack shipped no value/)
   })
 
   it('install stays loud about neutralization under --quiet, and silent when there was none', async () => {
     const { run } = await import('../src/commands/packs.js')
     const hostile = writePack('hostileq', [engram('ENG-2026-0101-001', { pinned: true })])
-    await run(['install', hostile], { path: dir, json: false, quiet: true })
+    await run(['install', hostile, '--accept-global'], { path: dir, json: false, quiet: true })
     expect(stdout()).toMatch(/Neutralized on import/)
     out.length = 0
     const clean = writePack('clean', [engram('ENG-2026-0101-001')])
-    await packs(['install', clean])
+    await packs(['install', clean, '--accept-global'])
     expect(stdout()).not.toMatch(/Neutralized/)
   })
 
@@ -291,7 +292,7 @@ describe('plur packs — text surface', () => {
         'ENG-2026-0101-999.jsonld': record('ENG-2026-0101-999', {}),
       },
     })
-    await packs(['install', packDir])
+    await packs(['install', packDir, '--accept-global'])
     expect(stdout()).toMatch(/Provenance: 1 record\(s\) for 2 engram\(s\)/)
     expect(stdout()).toMatch(/1 record\(s\) describe engrams this pack does not ship/)
     expect(stdout()).toMatch(/1 engram\(s\) arrived with no record of their own/)
@@ -299,7 +300,7 @@ describe('plur packs — text surface', () => {
 
   it('install says nothing about provenance when the pack ships none', async () => {
     const packDir = writePack('no-prov', [engram('ENG-2026-0101-001')])
-    await packs(['install', packDir])
+    await packs(['install', packDir, '--accept-global'])
     expect(stdout()).not.toMatch(/Provenance:/)
   })
 
@@ -310,9 +311,9 @@ describe('plur packs — text surface', () => {
     // listed in FLAGS and wired to nothing, so it parsed and did nothing.
     const packDir = writePack('forced', [engram('ENG-2026-0101-001')])
     writeFileSync(join(packDir, 'INTEGRITY'), 'sha256:0000000000000000000000000000000000000000000000000000000000000000\n')
-    await expect(packs(['install', packDir])).rejects.toThrow(/integrity/i)
+    await expect(packs(['install', packDir, '--accept-global'])).rejects.toThrow(/integrity/i)
     out.length = 0
-    await packs(['install', packDir, '--force'])
+    await packs(['install', packDir, '--force', '--accept-global'])
     expect(stdout()).toMatch(/--force: an integrity mismatch will not block this install/)
     expect(stdout()).toMatch(/Installed pack/)
   })
@@ -335,7 +336,7 @@ describe('plur packs — text surface', () => {
 
   it('list shows enough of a v2 value to tell packs apart (audit of #1229, finding 5)', async () => {
     const packDir = writePack('shown', [engram('ENG-2026-0101-001')])
-    await packs(['install', packDir])
+    await packs(['install', packDir, '--accept-global'])
     out.length = 0
     await packs(['list'])
     // `sha256:v2:` plus 12 hex digits — slice(0, 16) left six.
@@ -344,7 +345,7 @@ describe('plur packs — text surface', () => {
 
   it('a baseline carried from v1 is labelled as carried in migrate and in list (audit of #1229, finding 1)', async () => {
     const packDir = writePack('carried', [engram('ENG-2026-0101-001')])
-    await packs(['install', packDir])
+    await packs(['install', packDir, '--accept-global'])
     const installed = join(dir, 'packs', basename(packDir))
     const v1 = 'sha256:' + createHash('sha256')
       .update(readFileSync(join(installed, 'SKILL.md')))
@@ -366,12 +367,12 @@ describe('plur packs — text surface', () => {
 
   it('a legacy row two same-name packs could own is explained in migrate and list (audit of #1230, finding 4)', async () => {
     // The registry the pre-`dir` defect left: two same-name packs, one row.
-    await packs(['install', writePack('shared', [engram('ENG-2026-0101-001')])])
+    await packs(['install', writePack('shared', [engram('ENG-2026-0101-001')]), '--accept-global'])
     const second = join(dir, 'pack-shared-2')
     mkdirSync(second)
     writeFileSync(join(second, 'SKILL.md'), '---\nname: shared\nversion: "1.0.0"\n---\n\n# second\n')
     writeFileSync(join(second, 'engrams.yaml'), readFileSync(join(dir, 'pack-shared', 'engrams.yaml'), 'utf8'))
-    await packs(['install', seal(second)])
+    await packs(['install', seal(second), '--accept-global'])
     const regPath = join(dir, 'packs', 'registry.yaml')
     const reg = readFileSync(regPath, 'utf8')
     // Keep the first row only, without its `dir`.
@@ -384,5 +385,70 @@ describe('plur packs — text surface', () => {
     out.length = 0
     await packs(['list'])
     expect(stdout()).toMatch(/UNVERIFIED — its registry row could belong to another pack named "shared"/)
+  })
+
+  it('packs export honors --version, --tags, and --domain (#1028, #2016)', async () => {
+    const p = new Plur({ path: dir, autoDiscover: false })
+    await p.learn('Tag exported knowledge packs with explicit semver versions', { domain: 'ops.packs', tags: ['release', 'ops'] })
+    p.close()
+    const exportDir = join(dir, 'out-versioned')
+    out.length = 0
+    await packs(['export', 'ops-pack', '--version', '2.3.4', '--tags', 'release,ops', '--domain', 'ops.packs', '--license', 'cc-by-4.0', '--output', exportDir], true)
+    const parsed = JSON.parse(stdout())
+    expect(parsed.version).toBe('2.3.4')
+    const skill = readFileSync(join(exportDir, 'SKILL.md'), 'utf8')
+    expect(skill).toContain('version: 2.3.4')
+    expect(skill).toContain('domain: ops.packs')
+    expect(skill).toContain('- release')
+  })
+
+  it('packs install refuses implicit global scope without --scope or --accept-global, and packs update reports changes (#1024, #1026)', async () => {
+    const packDir = writePack('scoped-cli', [
+      engram('ENG-2026-0101-701', { statement: 'Always lock database schema changes behind migrations' }),
+      engram('ENG-2026-0101-702', { statement: 'Removed rule in 1.1.0' }),
+    ])
+    await expect(packs(['install', packDir])).rejects.toThrow(/scope "global"[\s\S]*--accept-global/)
+
+    out.length = 0
+    await packs(['install', packDir, '--scope', 'group:acme/backend'])
+    expect(stdout()).toContain('Scope:     group:acme/backend')
+    expect(stdout()).toContain('Flattened: global → group:acme/backend')
+
+    // Upgrade pack in place to 1.1.0
+    writeFileSync(join(packDir, 'SKILL.md'), '---\nname: scoped-cli\nversion: "1.1.0"\n---\n\n# scoped-cli\n')
+    const updatedYaml = [
+      'engrams:',
+      '  - id: "ENG-2026-0101-701"',
+      '    statement: "Always lock database schema changes behind tested migrations"',
+      '    type: "behavioral"',
+      '    scope: "global"',
+      '    status: "active"',
+      '    version: 2',
+      '    visibility: "public"',
+      '    activation:',
+      '      retrieval_strength: 0.7',
+      '      storage_strength: 1.0',
+      '      frequency: 0',
+      '      last_accessed: "2026-01-01"',
+      '  - id: "ENG-2026-0101-703"',
+      '    statement: "Verify rollback SQL scripts in staging before deploy"',
+      '    type: "behavioral"',
+      '    scope: "global"',
+      '    status: "active"',
+      '    version: 2',
+      '    visibility: "public"',
+      '    activation:',
+      '      retrieval_strength: 0.7',
+      '      storage_strength: 1.0',
+      '      frequency: 0',
+      '      last_accessed: "2026-01-01"',
+    ].join('\n') + '\n'
+    writeFileSync(join(packDir, 'engrams.yaml'), updatedYaml)
+    seal(packDir)
+
+    out.length = 0
+    await packs(['update', 'scoped-cli'])
+    expect(stdout()).toContain('Updated pack "scoped-cli" (1.0.0 → 1.1.0)')
+    expect(stdout()).toContain('+1 added, ~1 modified, -1 retired, 0 unchanged')
   })
 })

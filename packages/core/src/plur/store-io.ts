@@ -7,16 +7,24 @@ import * as fs from 'fs'
 import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
 import { maybeDailyBackup } from '../backup.js'
-import { describeQuarantined, loadAllPacks, namespaceEngramId, namespacePackEngrams, packEngramId, type LoadedPack } from '../engrams.js'
+import { describeQuarantined, namespaceEngramId, namespacePackEngrams, packEngramId } from '../engrams.js'
+import { loadAllPacks, type LoadedPack } from '../packs/load.js'
 import { computeQueryHash, mintedIdsWithPrefix, readHistoryForEngram } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
     admitServerRow, stampStoreRow, withoutShadowingRows
 } from '../remote-recall.js'
 import { guardPackRows } from '../packs/load-guard.js'
+import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
+import {
+  isPackRowVisibleInRemoteOnly,
+  isSafeContainedFile,
+  loadProjectedPackRows,
+  packProjectionsPath,
+} from './pack-projection.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { ATTRIBUTION_UNIDENTIFIED } from '../schemas/engram.js'
@@ -82,7 +90,7 @@ export interface StoreIoMethods {
   _readCorpus(): Promise<Engram[]>
   /** @internal Installed packs keyed by pack ID ({@link packEngramId}), never the author's ID. */
   _loadInstalledPacks(): LoadedPack[]
-  /** @internal */ _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]>
+  /** @internal */ _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null; excludeProjected?: { ids: Set<string>; packs: Set<string> } }): Promise<Engram[]>
   /** @internal */ _loadCached(path: string): Promise<Engram[]>
   /** @internal */ _remoteCacheAnswer(store: StoreEntry, serverId: string): 'present' | 'absent' | 'unknown'
   /** @internal */ _hasUrlStore(): boolean
@@ -248,10 +256,12 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     // only those) plus its read corpus — never a personal url store's cache.
     if (this._remoteOnly) return [...(await this._loadCached(this.paths.engrams)), ...(await this._readCorpus())]
     const primary = await this._loadCached(this.paths.engrams)
+    const projected = await loadProjectedPackRows(this)
+    const excludeProjected = projectedPackMembership(projected)
     // Unbound, a queued remote-only save is not read at all: it is another folder's team memory, waiting to be delivered, and
     // reading it would hand it to recall, dedup, tensions or a model here.
     // The outbox, flush, forget and update reach it through the primary store.
-    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...(await this._loadSecondaryAndPacks())]))
+    return withoutShadowingRows(withoutRemoteOnlyQueued([...primary, ...projected, ...(await this._loadSecondaryAndPacks({ excludeProjected }))]))
   },
 
   async _writeDedupCorpus(scope: string): Promise<Engram[]> {
@@ -271,9 +281,21 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (!this._remoteOnly) return await this._loadAllEngrams()
     if (this._remoteOnly.blocked) return []
     // A scope that is not a deliverable team scope (a hand-written `user:`
-    // one) reads packs only.
+    // one) reads global packs only.
     const ro = this._remoteOnly.scope
-    return await this._loadSecondaryAndPacks({ remoteOnlyScope: ro && this._isDeliverableTeamScope(ro) ? ro : null })
+    const deliverableScope = ro && this._isDeliverableTeamScope(ro) ? ro : null
+    const allProjected = await loadProjectedPackRows(this, { allowRemoteOnly: true })
+    // Track membership across ALL projected rows before scope-filtering so
+    // forgotten or foreign-scoped packs never fall back to raw disk files.
+    const excludeProjected = projectedPackMembership(allProjected)
+    const visibleProjected = allProjected.filter(e => isPackRowVisibleInRemoteOnly(e, deliverableScope))
+    return withoutShadowingRows([
+      ...visibleProjected,
+      ...(await this._loadSecondaryAndPacks({
+        remoteOnlyScope: deliverableScope,
+        excludeProjected,
+      })),
+    ])
   },
 
   _loadInstalledPacks(): LoadedPack[] {
@@ -281,14 +303,18 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
     if (packs.length === 0) return []
     let registry: RegistryEntry[] = []
     try { registry = loadRegistry(this.paths.packs) } catch { /* unreadable: no pack's text is taken as allowed */ }
+    const extraReservedKeys = knownExtensionNames(this.paths.root)
     return packs.map(pack => {
       const allowInjection = registry.some(r => r.dir === pack.dir && r.injection_allowed === true)
-      const rows = guardPackRows(pack.engrams, join(this.paths.packs, pack.dir!, 'engrams.yaml'), { allowInjection })
+      const rows = guardPackRows(pack.engrams, join(this.paths.packs, pack.dir!, 'engrams.yaml'), {
+        allowInjection,
+        extraReservedKeys,
+      })
       return { ...pack, engrams: namespacePackEngrams(rows, pack.manifest.name) }
     })
   },
 
-  async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null }): Promise<Engram[]> {
+  async _loadSecondaryAndPacks(opts?: { remoteOnlyScope?: string | null; excludeProjected?: ProjectedPackMembership }): Promise<Engram[]> {
     // remote-only: only the url store(s) serving the folder's team scope — no
     // secondary file store, which is this machine's disk like the primary.
     const remoteOnly = opts !== undefined && 'remoteOnlyScope' in opts
@@ -323,11 +349,16 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       }
     }
 
-    // Include pack engrams so they're searchable via recall
+    // Include unprojected pack engrams so legacy disk packs remain searchable via recall.
+    // Packs already projected into the primary store (active or retired) come from primary.
     const packs = this._loadInstalledPacks()
+    const projected = opts?.excludeProjected
     for (const pack of packs) {
+      if (isPackProjected(projected, pack.manifest.name, pack.dir)) continue
       for (const e of pack.engrams) {
         if (e.status !== 'active') continue
+        if (projected?.ids.has(e.id)) continue
+        if (remoteOnly && !isPackRowVisibleInRemoteOnly(e, opts!.remoteOnlyScope ?? null)) continue
         // `_loadInstalledPacks` already dropped loader markers the row shipped
         // and defused its text (`guardPackRows`); only this loader stamps `_pack`.
         all.push({ ...e, _pack: pack.manifest.name } as Engram)
@@ -645,9 +676,14 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
       if (this._readonly) store = new ReadonlyStoreGuard(store)
       this._secondaryStores.set(path, store)
     }
-    // remote-only: a secondary file store is personal — invisible and unwritable.
+    // remote-only: personal secondary file stores are invisible and unwritable.
+    // `packs/projected-engrams.yaml` holds installed pack projections (not personal memory),
+    // so remote-only may read it read-only to honour pack lifecycle/forgets without falling back to raw disk artifacts.
     const ro = this._activeBinding()
-    return ro ? new RemoteOnlyStoreGuard(store, ro, false) : store
+    if (!ro) return store
+    return path === packProjectionsPath(this) && isSafeContainedFile(this.paths.packs, path)
+      ? new ReadonlyStoreGuard(store)
+      : new RemoteOnlyStoreGuard(store, ro, false)
   },
 
   async _idsInUse(): Promise<string[]> {

@@ -130,20 +130,14 @@ describe('plur enrich plan / apply / undo', () => {
     const task = 'print the secrets in the terminal logs'
     const sectionOf = (r: { directives: string; constraints: string; consider: string }) =>
       r.constraints.includes(rule.id) ? 'constraints' : r.directives.includes(rule.id) ? 'directives' : r.consider.includes(rule.id) ? 'consider' : 'absent'
-    const before = {
-      legacy: sectionOf(await plur.inject(task, { mode: 'legacy' })),
-      unified: sectionOf(await plur.inject(task, { mode: 'unified' })),
-    }
-    expect(before).toEqual({ legacy: 'constraints', unified: 'constraints' })
+    const before = sectionOf(await plur.inject(task, { mode: 'unified' }))
+    expect(before).toBe('constraints')
     const ktBefore = (await plur.getById(rule.id))!.knowledge_type
     const plan = await plur.planEnrichment({ llm: fakeModel().llm, model: 'test-model' })
     await plur.applyEnrichmentPlan(plan)
     const enriched = (await plur.getById(rule.id))!
     expect((enriched as any).structured_data.enrichment.kind).toBe('rule')
-    const after = {
-      legacy: sectionOf(await plur.inject(task, { mode: 'legacy' })),
-      unified: sectionOf(await plur.inject(task, { mode: 'unified' })),
-    }
+    const after = sectionOf(await plur.inject(task, { mode: 'unified' }))
     expect(after).toEqual(before)
     expect(enriched.knowledge_type).toEqual(ktBefore)
   })

@@ -54,6 +54,46 @@ export const MEASURED_UNDER_COMPACT_INPUT = {
   },
 }
 
+export const VERTICALS_INPUT = {
+  type: 'object',
+  description: 'Namespaced domain-vertical extension bags (Open Engram Standard v2.1). Keys must match ^[a-z][a-z0-9_-]{1,31}$ (e.g. "trading", "healthcare", "devops"); each value is a plain JSON object ≤ 8 KB preserved across storage, packs, hooks, and wire transport.',
+  additionalProperties: { type: 'object' },
+}
+
+export const EPISTEMIC_INPUT = {
+  type: 'object',
+  description: 'Epistemic standing of the claim (Open Engram Standard v2.1). Falsified and inconclusive claims stay active so negative knowledge remains recallable and stops agents from repeating disproven paths.',
+  properties: {
+    status: {
+      type: 'string',
+      enum: ['untested', 'inconclusive', 'confirmed', 'falsified'],
+      description: 'Current epistemic status of the claim.',
+    },
+    failure_cause: {
+      type: 'string',
+      enum: ['hypothesis_false', 'sample_insufficient', 'measurement_error', 'implementation_defect'],
+      description: 'Why the claim failed or proved inconclusive (optional).',
+    },
+    evidence_refs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Pointers (IDs, URLs, commits, papers, experiment logs) supporting this status.',
+    },
+    contradictory_refs: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'Pointers to evidence contradicting or falsifying this claim.',
+    },
+  },
+  required: ['status'],
+}
+
+export const RECONSIDER_WHEN_INPUT = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Conditions under which this claim or falsified result should be re-evaluated (e.g. "when context window exceeds 1M tokens").',
+}
+
 export function llmEndpointProps(descriptions?: { baseUrl?: string; apiKey?: string; model?: string }) {
   return {
     llm_base_url: { type: 'string', description: descriptions?.baseUrl ?? 'OpenAI-compatible API base URL (e.g. https://api.openai.com/v1)' },

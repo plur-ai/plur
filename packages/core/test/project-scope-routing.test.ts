@@ -129,14 +129,14 @@ describe('explicit-scope lookups go through the resolver (#1633, row 34)', () =>
   it('forget(id, reason, { scope: discovered project scope }) may reach the server', async () => {
     writeConfig(dir, [{ url: SERVER, token: 't', scopes: [E.scope], enterprise: {}, discovery: { status: 'ok', org_id: 'acme' } }])
     const plur = new Plur({ path: dir })
-    await plur.forget('ENG-REMOTE-1', 'served project scope', { scope: E.scope, force: true })
+    await plur.forget('ENG-REMOTE-1', 'served project scope', { store: E.scope, force: true })
     expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(1)
   })
 
   it('forget with a project scope a url store only contains stays local (amended E4)', async () => {
     writeConfig(dir, [{ url: SERVER, token: 't', scope: 'project:acme/team', shared: true, readonly: false }])
     const plur = new Plur({ path: dir })
-    await expect(plur.forget('ENG-REMOTE-1', 'x', { scope: 'project:acme/team/backend', force: true }))
+    await expect(plur.forget('ENG-REMOTE-1', 'x', { store: 'project:acme/team/backend', force: true }))
       .rejects.toThrow(/not found in the local store/)
     expect(calls.filter(c => c.method === 'DELETE')).toHaveLength(0)
   })
@@ -146,7 +146,7 @@ describe('explicit-scope lookups go through the resolver (#1633, row 34)', () =>
     it('forget with a project scope the company server withholds is refused, nothing deleted', async () => {
       writeConfig(dir, [{ url: SERVER, token: 't', scopes: [E.scope], enterprise: {}, discovery: { status: 'ok', org_id: 'acme' } }])
       const plur = new Plur({ path: dir })
-      await expect(plur.forget('ENG-REMOTE-1', 'x', { scope: 'project:acme/other', force: true }))
+      await expect(plur.forget('ENG-REMOTE-1', 'x', { store: 'project:acme/other', force: true }))
         .rejects.toThrow(/not granted to you on https:\/\/plur\.example\.com.*nothing was retired/)
       expect(mutating()).toHaveLength(0)
     })
@@ -167,7 +167,7 @@ describe('explicit-scope lookups go through the resolver (#1633, row 34)', () =>
         { url: SERVER, token: 't', scope: E.scope, shared: true, readonly: false },
       ])
       const plur = new Plur({ path: dir })
-      await expect(plur.forget('ENG-REMOTE-1', 'x', { scope: 'user:acme:me', force: true })).rejects.toThrow(/not found/i)
+      await expect(plur.forget('ENG-REMOTE-1', 'x', { store: 'user:acme:me', force: true })).rejects.toThrow(/not found/i)
       expect(mutating()).toHaveLength(0)
     })
 
@@ -197,7 +197,7 @@ describe('explicit-scope lookups go through the resolver (#1633, row 34)', () =>
     it('forget does not retire the same-scope row on the url store', async () => {
       personal()
       const plur = new Plur({ path: dir })
-      await expect(plur.forget('ENG-REMOTE-1', 'x', { scope: 'user:acme:me', force: true })).rejects.toThrow(/not found/i)
+      await expect(plur.forget('ENG-REMOTE-1', 'x', { store: 'user:acme:me', force: true })).rejects.toThrow(/not found/i)
       expect(mutating()).toHaveLength(0)
     })
 
@@ -235,7 +235,7 @@ describe('explicit-scope lookups go through the resolver (#1633, row 34)', () =>
 
     it('forget is refused and no server is asked to delete', async () => {
       const plur = new Plur({ path: dir })
-      await expect(plur.forget('ENG-REMOTE-1', 'x', { scope: E.scope, force: true }))
+      await expect(plur.forget('ENG-REMOTE-1', 'x', { store: E.scope, force: true }))
         .rejects.toThrow(/claimed by two servers.*plur\.example\.com.*other\.example\.com/)
       expect(calls).toHaveLength(0)
     })

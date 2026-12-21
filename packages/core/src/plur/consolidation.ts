@@ -5,21 +5,29 @@ import { ExtensionRefusedError } from '../extensions/report.js'
 import { updateOperation } from './write-pass.js'
 import { isLockedMemoryError, isOwnerLocked, lockedForgetError, meaningChange, type OwnerConfirmedOption } from '../locked.js'
 import * as fs from 'fs'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 
 
-import { CONSOLIDATE_CHANGE_KIND, CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_QUEUE_KEEP_ENTRIES, CONSOLIDATE_QUEUE_MAX_BYTES, CONSOLIDATE_STATE_FILE, CONSOLIDATION_PLAN_KIND, ConsolidateApplyDisabledError, type ConsolidateApplyOptions, type ConsolidateApplyResult, type ConsolidatePlanOptions, ConsolidateTrialRequiredError, type ConsolidationItem, type ConsolidationPlan, PARAPHRASE_QUEUE_THRESHOLD, type PlanCluster, type StoreHealth, approvalCovers, assertConsolidationPlan, blockKeyFor, buildConsolidationPrompt, candidatePairs, clusterProtectedReasons, completeLinkageClusters, groupBy, mergeEngrams, mixedPolarity, newPlanId, nightlySeed, parseConsolidationResponse, polarityOf, referencesTo, refreshProgress, remapReferences, retireInto, seededSample, structuredBodyOf } from '../consolidate.js'
+import {
+  CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_QUEUE_KEEP_ENTRIES, CONSOLIDATE_QUEUE_MAX_BYTES,
+  PARAPHRASE_QUEUE_THRESHOLD, type StoreHealth, blockKeyFor, groupBy, nightlySeed, seededSample,
+} from '../prng.js'
+import type {
+  ConsolidateApplyOptions, ConsolidateApplyResult, ConsolidatePlanOptions, ConsolidationPlan,
+} from '../consolidate.js'
+import {
+  consolidateApply as runConsolidateApply,
+  consolidatePlan as runConsolidatePlan,
+  type ConsolidateHost,
+} from '../consolidate-runner.js'
 import { CHANGE_JOURNAL_FILE, ChangeAlreadyUndoneError, ChangeConflictError, ChangeJournalError, ChangeJournalUnsupportedError, ChangeNotFoundError, type ChangeRecord, ChangeRedactedError, type ChangeRowSnapshot, type ChangeTx, type PendingChange, UNDO_BOOKKEEPING_FIELDS, type UndoChangeOptions, canonicalRow, carryIgnoredFields, findUndoConflicts, isRedactedRow, journalBegin, journalCommit, newChangeId, readChangeJournal, redactChangeJournal } from '../change-journal.js'
 import { type Engram } from '../schemas/engram.js'
-import { type LlmFunction } from '../types.js'
 import { PinDeniedError, asPinRequested, buildPinRequest, isPinEscalation, isPinTransition, pinEscalationDenied } from '../pin-policy.js'
-import { computeContentHash } from '../content-hash.js'
-import { generateEngramId, parseNamespacedId } from '../engrams.js'
+import { parseNamespacedId } from '../engrams.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { join } from 'path'
 import { atomicWrite } from '../atomic-write.js'
-import { logger } from '../logger.js'
-import { resolveConsolidateConfig, resolveLearnConfig } from '../schemas/config.js'
+import { resolveLearnConfig } from '../schemas/config.js'
 import type { ReinforcementInfo } from './types.js'
 
 type PreviewedChangePlan<T> = {
@@ -60,40 +68,19 @@ export interface ConsolidationMethods {
   _consolidationExclusion(e: Engram): string | null
 
   /** @internal */
-  _readConsolidateState(): { last_nightly_at?: string; carry_ids?: string[] }
-
-  /** @internal */
-  _readConsolidateQueue(): string[]
-
-  /** @internal */
-  _finishNightlyPlan(plan: ConsolidationPlan): void
-
-  /** @internal */
   _queueParaphrases(id: string, scope: string, neighbours: ReadonlyArray<{ id: string; score: number; scope?: string }>): number
 
   /** @internal */
   _reinforceExactEnabled(context?: { reinforce_exact_default?: boolean }): boolean
 
-  /**
-   * Plan consolidation of near-duplicate clusters in the primary store (`plur consolidate --plan`).
-   * Read-only; asks `options.llm` per batch and supports progress callbacks and resumption.
-   */
+  /** @internal */
+  _consolidateHost(): ConsolidateHost
+
+  /** Plan consolidation of near-duplicate clusters in the primary store. */
   consolidatePlan(options?: ConsolidatePlanOptions): Promise<ConsolidationPlan>
 
-  /** @internal */
-  _buildConsolidationPlan(options: ConsolidatePlanOptions, now: Date): Promise<ConsolidationPlan>
-
-  /** @internal */
-  _decideClusters(plan: ConsolidationPlan, llm: LlmFunction, batchSize: number, onProgress?: (plan: ConsolidationPlan) => void | Promise<void>): Promise<void>
-
-  /**
-   * Apply a consolidation plan as journalled changes (`plur consolidate --apply`).
-   * Requires `consolidate.apply_enabled`; retires merged originals with `superseded_by` (never deletes).
-   */
+  /** Apply a consolidation plan as journalled, undoable changes. */
   consolidateApply(plan: ConsolidationPlan, options?: ConsolidateApplyOptions): Promise<ConsolidateApplyResult>
-
-  /** @internal */
-  _applyConsolidationCluster(plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options?: OwnerConfirmedOption): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }>
 
   /** Read-only store health metrics (size, sampled near-copy share, pin budget load) for `plur status`. */
   storeHealth(options?: { sampleSize?: number; seed?: string; now?: Date }): Promise<StoreHealth>
@@ -235,57 +222,6 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     return null
   },
 
-  _readConsolidateState(): { last_nightly_at?: string; carry_ids?: string[] } {
-    try {
-      return JSON.parse(fs.readFileSync(join(this.paths.root, CONSOLIDATE_STATE_FILE), 'utf8')) ?? {}
-    } catch { return {} }
-  },
-
-  _readConsolidateQueue(): string[] {
-    const text = readQueueTail(join(this.paths.root, CONSOLIDATE_QUEUE_FILE))
-    if (text === null) return []
-    const ids: string[] = []
-    for (const line of text.split('\n')) {
-      if (!line.trim()) continue
-      try {
-        const q = JSON.parse(line) as { id?: string; neighbour_id?: string }
-        if (q.id) ids.push(q.id)
-        if (q.neighbour_id) ids.push(q.neighbour_id)
-      } catch { /* skip a torn line */ }
-    }
-    return [...new Set(ids)]
-  },
-
-  _finishNightlyPlan(plan: ConsolidationPlan): void {
-    if (plan.mode !== 'nightly' || !plan.nightly || !plan.progress.complete || this._readonly) return
-    const root = this.paths.root
-    try {
-      atomicWrite(join(root, CONSOLIDATE_STATE_FILE), JSON.stringify({
-        last_nightly_at: plan.created_at, last_seed: plan.seed, last_plan_id: plan.plan_id,
-        carry_ids: plan.nightly.carried_ids ?? [],
-      }, null, 2) + '\n', { mode: 0o600 })
-    } catch (err) {
-      // The next nightly run looks further back and re-reads the queue, so
-      // nothing is lost, but the owner is told.
-      logger.warning(`[plur] consolidate: the nightly state could not be saved (${(err as Error).message}); the next nightly run will look further back`)
-      return
-    }
-    const consumed = new Set(plan.nightly.queued_ids)
-    if (consumed.size === 0) return
-    const path = join(root, CONSOLIDATE_QUEUE_FILE)
-    try {
-      const text = readQueueTail(path)
-      if (text === null) return
-      const kept = text.split('\n').filter(line => {
-        if (!line.trim()) return false
-        try { return !consumed.has((JSON.parse(line) as { id?: string }).id ?? '') } catch { return false }
-      })
-      atomicWrite(path, kept.length > 0 ? kept.join('\n') + '\n' : '', { mode: 0o600 })
-    } catch (err) {
-      logger.warning(`[plur] consolidate: consumed paraphrase-queue entries could not be removed (${(err as Error).message}); they are looked at again next time`)
-    }
-  },
-
   _queueParaphrases(id: string, scope: string, neighbours: ReadonlyArray<{ id: string; score: number; scope?: string }>): number {
     const hits = neighbours.filter(n => n.id !== id && n.score >= PARAPHRASE_QUEUE_THRESHOLD && (n.scope === undefined || n.scope === scope))
     if (hits.length === 0) return 0
@@ -314,305 +250,40 @@ export const consolidationMethods: ConsolidationMethods & ThisType<Plur> = {
     return resolveLearnConfig(this.config).reinforce_exact
   },
 
-  async consolidatePlan(options: ConsolidatePlanOptions = {}): Promise<ConsolidationPlan> {
-    this._remoteOnlyRefuseLocalStore('Planning a consolidation (run it outside the remote-only folder)')
-    this.reloadConfigIfChanged()
-    const now = options.now ?? this._now()
-    let plan: ConsolidationPlan
-    if (options.resumeFrom) {
-      assertConsolidationPlan(options.resumeFrom)
-      plan = structuredClone(options.resumeFrom)
-    } else {
-      plan = await this._buildConsolidationPlan(options, now)
-    }
-    if (options.llm) await this._decideClusters(plan, options.llm, options.batchSize ?? 8, options.onProgress)
-    refreshProgress(plan)
-    plan.updated_at = this._now().toISOString()
-    this._finishNightlyPlan(plan)
-    return plan
-  },
-
-  async _buildConsolidationPlan(options: ConsolidatePlanOptions, now: Date): Promise<ConsolidationPlan> {
-    const cfg = resolveConsolidateConfig(this.config)
-    const threshold = options.threshold ?? cfg.threshold
-    const seed = options.seed ?? nightlySeed(now)
-    const corpus = await this._primaryStore.load()
-    const excluded: Record<string, number> = {}
-    const eligible: Engram[] = []
-    for (const e of corpus) {
-      const why = this._consolidationExclusion(e)
-      if (why) excluded[why] = (excluded[why] ?? 0) + 1
-      else eligible.push(e)
-    }
-    const { engramVectors } = await import('../embeddings.js')
-    const { vectors, missing } = await engramVectors(eligible, this.paths.root, { embedMissing: options.embedMissing ?? true, disabled: this._embeddingsDisabled })
-
-    let focus: Set<string> | undefined
-    let nightly: ConsolidationPlan['nightly']
-    if (options.nightly) {
-      const state = this._readConsolidateState()
-      const since = state.last_nightly_at ?? null
-      const changed = since
-        ? eligible.filter(e => (e.updated_at ?? e.created_at ?? '') > since).map(e => e.id)
-        : []
-      const queued = this._readConsolidateQueue()
-      const carried = (state.carry_ids ?? []).filter(id => typeof id === 'string')
-      const sampled = seededSample(eligible.map(e => e.id).sort(), seed, options.sampleSize ?? 200)
-      focus = new Set([...changed, ...queued, ...carried, ...sampled])
-      nightly = { date: nightlySeed(now), changed_since: since, sampled_ids: sampled, queued_ids: queued, carried_in_ids: carried, max_changes: cfg.nightly_max_changes }
-    }
-
-    const byId = new Map(eligible.map(e => [e.id, e]))
-    const items: ConsolidationItem[] = []
-    for (const e of eligible) {
-      const v = vectors.get(e.id)
-      if (v) items.push({ id: e.id, block: blockKeyFor(e), v })
-    }
-    const pairs = candidatePairs(items, { threshold, seed, focus })
-    const found = completeLinkageClusters(vectors, pairs, { threshold, maxSize: options.maxClusterSize ?? 8 })
-
-    let mixed = 0
-    let protectedCount = 0
-    const clusters: PlanCluster[] = []
-    for (const c of found.sort((x, y) => y.min_similarity - x.min_similarity)) {
-      const members = c.members.map(id => byId.get(id)!).sort((x, y) => (x.id < y.id ? -1 : 1))
-      if (mixedPolarity(members)) { mixed++; continue }
-      const reasons = clusterProtectedReasons(members)
-      if (reasons.length > 0) protectedCount++
-      clusters.push({
-        id: `K-${String(clusters.length + 1).padStart(4, '0')}`,
-        scope: members[0].scope,
-        block: blockKeyFor(members[0]),
-        members: members.map(e => ({
-          id: e.id,
-          statement: e.statement,
-          statement_hash: computeContentHash(e.statement),
-          pinned: (e as { pinned?: boolean }).pinned === true,
-          locked: e.commitment === 'locked',
-          polarity: polarityOf(e),
-          retrieval_strength: e.activation?.retrieval_strength ?? 0,
-        })),
-        min_similarity: Number(c.min_similarity.toFixed(4)),
-        polarity: polarityOf(members[0]),
-        protected_reasons: reasons,
-        requires_owner_approval: reasons.length > 0,
-        approved: false,
-        decision: 'pending',
-      })
-    }
-    const kept = nightly ? clusters.slice(0, nightly.max_changes) : clusters
-    if (nightly) nightly.carried_ids = clusters.slice(kept.length).flatMap(c => c.members.map(m => m.id))
-
-    const plan: ConsolidationPlan = {
-      kind: CONSOLIDATION_PLAN_KIND,
-      version: 1,
-      plan_id: newPlanId(now, seed),
-      created_at: now.toISOString(),
-      updated_at: now.toISOString(),
-      mode: options.nightly ? 'nightly' : 'full',
-      threshold,
-      seed,
-      seed_source: options.seed ? 'given' : 'date',
-      ...(nightly ? { nightly } : {}),
-      stats: {
-        rows: corpus.length,
-        eligible: eligible.length,
-        excluded,
-        without_vector: missing.length,
-        candidate_pairs: pairs.length,
-        clusters_found: found.length,
-        mixed_polarity: mixed,
-        protected: protectedCount,
+  _consolidateHost(): ConsolidateHost {
+    const host = this
+    return {
+      root: this.paths.root,
+      get config() { return host.config },
+      get readonly() { return host._readonly },
+      get embeddingsDisabled() { return host._embeddingsDisabled },
+      reloadConfigIfChanged: () => this.reloadConfigIfChanged(),
+      now: () => this._now(),
+      remoteOnlyRefuseLocalStore: what => this._remoteOnlyRefuseLocalStore(what),
+      isRemoteBackedScope: scope => this._isRemoteBackedScope(scope),
+      assertChangeJournalSupported: () => this._assertChangeJournalSupported(),
+      loadPrimary: () => this._primaryStore.load(),
+      loadAll: () => this._loadAllEngrams(),
+      engramVectors: async (eligible, opts) => {
+        const { engramVectors } = await import('../embeddings.js')
+        return engramVectors(eligible, this.paths.root, opts)
       },
-      clusters: kept,
-      progress: { decided: 0, pending: kept.length, complete: kept.length === 0, model_calls: 0, model_errors: 0 },
+      idsInUse: () => this._idsInUse(),
+      rememberMintedId: id => this._rememberMintedId(id),
+      appendHistory: event => this._appendHistory(event),
+      dropQuotes: ids => this._dropQuotes(ids),
+      consolidationExclusion: e => this._consolidationExclusion(e),
+      admitWrite: request => this.admitWrite(request),
+      beginChange: (kind, meta, opts) => this.beginChange(kind, meta, opts),
     }
-    return plan
   },
 
-  async _decideClusters(
-    plan: ConsolidationPlan, llm: LlmFunction, batchSize: number,
-    onProgress?: (plan: ConsolidationPlan) => void | Promise<void>,
-  ): Promise<void> {
-    const pending = plan.clusters.filter(c => c.decision === 'pending')
-    const size = Math.max(1, batchSize)
-    // Rationale and structured body go to the model with the statement, so a
-    // merged statement can keep what only a non-base member said.
-    const rows = pending.length > 0 ? new Map((await this._primaryStore.load()).map(e => [e.id, e])) : new Map<string, Engram>()
-    const promptMember = (m: { id: string; statement: string }) => {
-      const row = rows.get(m.id)
-      const rationale = typeof row?.rationale === 'string' && row.rationale.trim() ? row.rationale : undefined
-      const body = row ? structuredBodyOf(row) : undefined
-      return { id: m.id, statement: m.statement, ...(rationale ? { rationale } : {}), ...(body ? { body } : {}) }
-    }
-    for (let i = 0; i < pending.length; i += size) {
-      const batch = pending.slice(i, i + size)
-      let answer: string
-      try {
-        plan.progress.model_calls++
-        answer = await llm(buildConsolidationPrompt(batch.map(c => ({ members: c.members.map(promptMember) }))))
-      } catch (err) {
-        plan.progress.model_errors++
-        plan.progress.last_error = err instanceof Error ? err.message : String(err)
-        refreshProgress(plan)
-        await onProgress?.(plan)
-        return
-      }
-      const parsed = parseConsolidationResponse(answer, batch.length)
-      batch.forEach((c, j) => {
-        const d = parsed[j]
-        // An approval given before the model decided covers no statement:
-        // the owner approves what they read, so a decision written now
-        // starts unapproved.
-        if (d.decision === 'merge' || d.decision === 'split') { c.approved = false; delete c.approved_statement_hash }
-        if (d.decision === 'merge') { c.decision = 'merge'; c.merged_statement = d.statement; c.reason = d.reason }
-        else if (d.decision === 'split') { c.decision = 'split'; c.reason = d.reason }
-      })
-      refreshProgress(plan)
-      plan.updated_at = this._now().toISOString()
-      await onProgress?.(plan)
-    }
+  async consolidatePlan(options: ConsolidatePlanOptions = {}): Promise<ConsolidationPlan> {
+    return runConsolidatePlan(this._consolidateHost(), options)
   },
 
   async consolidateApply(plan: ConsolidationPlan, options: ConsolidateApplyOptions = {}): Promise<ConsolidateApplyResult> {
-    this._remoteOnlyRefuseLocalStore('Applying a consolidation (run it outside the remote-only folder)')
-    assertConsolidationPlan(plan)
-    this.reloadConfigIfChanged()
-    if (!resolveConsolidateConfig(this.config).apply_enabled) throw new ConsolidateApplyDisabledError()
-    this._assertChangeJournalSupported()
-    const appliedClusters = new Set(
-      readChangeJournal(this.paths.root)
-        .filter(r => r.kind === CONSOLIDATE_CHANGE_KIND && r.state === 'committed' && !r.undone_by && r.meta.plan_id === plan.plan_id)
-        .map(r => String(r.meta.cluster_id)),
-    )
-    if (appliedClusters.size === 0 && options.limit !== 1) throw new ConsolidateTrialRequiredError(plan.plan_id)
-    const limit = options.limit ?? Infinity
-    const result: ConsolidateApplyResult = { plan_id: plan.plan_id, applied: [], skipped: [] }
-    for (const cluster of plan.clusters) {
-      const skip = (reason: ConsolidateApplyResult['skipped'][number]['reason'], detail?: string) =>
-        result.skipped.push({ cluster_id: cluster.id, reason, ...(detail ? { detail } : {}) })
-      if (appliedClusters.has(cluster.id)) { skip('already_applied'); continue }
-      if (cluster.decision === 'split') { skip('split'); continue }
-      if (cluster.decision !== 'merge' || !cluster.merged_statement?.trim()) { skip('not_decided'); continue }
-      // The plan file is editable, so the merged statement goes through the
-      // write gate like any save: one line, normalised, not over the
-      // size limit, no credential, nothing its scope may not hold.
-      const admission = this.admitWrite({
-        operation: 'merge', caller: 'plur.consolidateApply', statement: cluster.merged_statement, scope: cluster.scope,
-      })
-      if (!admission.ok) {
-        if (admission.code === 'credential' || admission.code === 'scan_truncated') skip('sensitive')
-        else skip('refused', admission.reason)
-        continue
-      }
-      const statement = admission.statement!
-      // The approval covers the statement the owner reviewed, not a later one.
-      if (cluster.requires_owner_approval && !approvalCovers(cluster, statement)) {
-        skip('needs_approval', cluster.approved === true ? 'the merged statement changed since it was approved' : cluster.protected_reasons.join(', '))
-        continue
-      }
-      if (result.applied.length >= limit) { skip('limit'); continue }
-      if (polarityOf({ statement, polarity: null }) !== cluster.polarity) { skip('polarity_changed'); continue }
-      if (admission.offending.length > 0) { skip('sensitive'); continue }
-      if (this._isRemoteBackedScope(cluster.scope)) { skip('not_local', cluster.scope); continue }
-      const outcome = await this._applyConsolidationCluster(plan, cluster, statement, options.now ?? this._now(), options)
-      if ('skip' in outcome) skip(outcome.skip, outcome.detail)
-      else {
-        result.applied.push(outcome)
-        for (const m of this._dropQuotes(outcome.retired)) logger.warning(`[plur] consolidate: ${m}`)
-      }
-    }
-    return result
-  },
-
-  async _applyConsolidationCluster(
-    plan: ConsolidationPlan, cluster: PlanCluster, statement: string, nowDate: Date, options: OwnerConfirmedOption = {},
-  ): Promise<ConsolidateApplyResult['applied'][number] | { skip: 'drifted' | 'needs_approval' | 'refused'; detail?: string }> {
-    const now = nowDate.toISOString()
-    const idsInUse = await this._idsInUse()
-    const memberIds = cluster.members.map(m => m.id)
-    const from = new Set(memberIds)
-    let mergedId = ''
-    const touched: string[] = []
-    class Skip extends Error { constructor(readonly reason: 'drifted' | 'needs_approval', readonly detail: string) { super(detail) } }
-    const change = this.beginChange(CONSOLIDATE_CHANGE_KIND, {
-      plan_id: plan.plan_id, cluster_id: cluster.id, members: memberIds, merged_statement: statement,
-    }, { ownerConfirmed: options.ownerConfirmed })
-    let record: ChangeRecord
-    try {
-      record = await change.apply(tx => {
-        const members: Engram[] = []
-        for (const m of cluster.members) {
-          const row = tx.get(m.id)
-          if (!row) throw new Skip('drifted', `${m.id} is gone`)
-          if (this._consolidationExclusion(row)) throw new Skip('drifted', `${m.id} is no longer an active, current, local engram`)
-          if (row.scope !== cluster.scope) throw new Skip('drifted', `${m.id} moved to scope ${row.scope}`)
-          if (computeContentHash(row.statement) !== m.statement_hash) throw new Skip('drifted', `${m.id} was edited since the plan`)
-          members.push(row)
-        }
-        // One block, re-derived from the rows: in a group scope every
-        // member must still have one author — the planned one — so a plan
-        // edited to add another author's row, or a row whose author changed,
-        // never merges authors.
-        const blocks = new Set(members.map(e => blockKeyFor(e)))
-        if (blocks.size > 1 || (cluster.block !== undefined && !blocks.has(cluster.block))) {
-          throw new Skip('drifted', cluster.scope.startsWith('group:')
-            ? 'the members no longer share the planned author'
-            : 'the members no longer share the planned block')
-        }
-        if (mixedPolarity(members)) throw new Skip('drifted', 'the members no longer share a polarity')
-        if (clusterProtectedReasons(members).length > 0 && !approvalCovers(cluster, statement)) {
-          throw new Skip('needs_approval', 'a member is pinned, locked or a prohibition, or a non-base member carries a body, rationale or dual coding')
-        }
-        const all = tx.all()
-        mergedId = generateEngramId(all, idsInUse, this._now())
-        const merged = mergeEngrams(members, { id: mergedId, statement, now, planId: plan.plan_id, clusterId: cluster.id })
-        tx.put(merged)
-        for (const e of members) tx.put(retireInto(e, mergedId, now))
-        for (const row of all) {
-          if (from.has(row.id) || row.id === mergedId) continue
-          const remapped = remapReferences(row, from, mergedId)
-          if (!remapped) continue
-          // Only rows the journal can stage: local, not a pack, not a team scope.
-          if (row.pack || parseNamespacedId(row.id) || this._isRemoteBackedScope(row.scope)) continue
-          tx.put(remapped)
-          touched.push(row.id)
-        }
-      })
-    } catch (err) {
-      if (err instanceof Skip) return { skip: err.reason, detail: err.detail }
-      if (err instanceof ExtensionRefusedError) return { skip: 'refused', detail: err.message }
-      // The plan file's approval is not the owner's confirmation: an agent can edit the file.
-      if (isLockedMemoryError(err)) return { skip: 'needs_approval', detail: `${err.id} is locked; the owner confirms the merge in a terminal: plur consolidate --apply <plan> --yes` }
-      throw err
-    }
-    this._rememberMintedId(mergedId)
-    for (const id of memberIds) {
-      try {
-        this._appendHistory({
-          event: 'consolidated_into',
-          engram_id: id,
-          timestamp: now,
-          data: { into: mergedId, change_id: record.id, plan_id: plan.plan_id, cluster_id: cluster.id },
-          reason: 'store consolidation: merged near-copies into one engram',
-        })
-      } catch (err) {
-        // History is an audit trail, not a gate on the write, but a gap in it is reported.
-        logger.warning(`[plur] consolidate: the consolidated_into history event for ${id} could not be written (${(err as Error).message})`)
-      }
-    }
-    // Rows the journal could not stage (packs, team scopes, other stores)
-    // keep pointing at the retired originals: say which, so the owner can
-    // fix them where they live.
-    const stillReferencing: Array<{ id: string; references: string[] }> = []
-    try {
-      for (const row of await this._loadAllEngrams()) {
-        if (from.has(row.id) || row.id === mergedId) continue
-        const refs = referencesTo(row, from)
-        if (refs.length > 0) stillReferencing.push({ id: row.id, references: refs })
-      }
-    } catch { /* a report, never a gate on the applied change */ }
-    return { cluster_id: cluster.id, change_id: record.id, merged_id: mergedId, retired: memberIds, touched, still_referencing: stillReferencing }
+    return runConsolidateApply(this._consolidateHost(), plan, options)
   },
 
   async storeHealth(options: { sampleSize?: number; seed?: string; now?: Date } = {}): Promise<StoreHealth> {

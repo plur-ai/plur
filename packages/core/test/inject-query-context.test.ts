@@ -16,7 +16,7 @@ const mk = (id: string, statement: string): Engram => EngramSchema.parse({
   activation: { retrieval_strength: 0.9, storage_strength: 1, frequency: 0, last_accessed: new Date().toISOString().slice(0, 10) },
 }) as Engram
 
-describe.each(['legacy', 'unified'] as const)('query_context (W5) — %s mode', (mode) => {
+describe.each(['unified'] as const)('query_context (W5) — %s mode', (mode) => {
   let dir: string
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), `plur-qctx-${mode}-`))

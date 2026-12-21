@@ -9,7 +9,9 @@
  * - No network: write-once upload happens outside core (`WormStore` below).
  */
 import { createHash } from 'crypto'
-import { readHistory, listHistoryMonths, sortKeysDeep, type HistoryEvent } from './history.js'
+import { sortKeysDeep } from './canonical-json.js'
+import { readHistory, listHistoryMonths } from './history-read.js'
+import type { HistoryEvent } from './history-core.js'
 import type { Engram } from './schemas/engram.js'
 
 /** The schema written since 0.25: `record_hash` follows {@link computeRecordHash}. */

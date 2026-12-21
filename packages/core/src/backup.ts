@@ -8,7 +8,7 @@
  *   construction (read-only instances and `plur status` must not write).
  * - Cost: ~1.4 s once a day on a 39 MB store, under the lock; keep it there anyway.
  */
-import { makeStoreDir, newFileMode } from './store-access.js'
+import { makeStoreDir, storeFileMode } from './store-access.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import { createHash, randomUUID } from 'crypto'
@@ -16,10 +16,10 @@ import * as yaml from 'js-yaml'
 import { parseEngramEntry } from './engrams.js'
 import { logger } from './logger.js'
 import { atomicWrite } from './atomic-write.js'
-import { storeFileMode } from './sync.js'
+import { BACKUP_DIR, readLastWritten, recordLastWritten } from './backup-marker.js'
+import { withLock } from './file-lock.js'
 
-/** Directory under the plur root holding snapshots and their state. */
-export const BACKUP_DIR = 'backups'
+export { BACKUP_DIR, recordLastWritten }
 
 /**
  * Keep this many day-granularity snapshots. Snapshots are uncompressed (human-
@@ -74,48 +74,7 @@ function writeState(root: string, state: BackupState, mode?: number): void {
   atomicWrite(p, JSON.stringify(state, null, 2) + '\n', { mode })
 }
 
-/**
- * Where the count PLUR last wrote to a store file is recorded:
- * `backups/.last-written.json` in the STORE FILE's directory — for the default
- * layout that is the plur root, whose `backups/` is machine-local and
- * git-ignored. Derived from the store path alone, so the
- * writer ({@link recordLastWritten}, called by `saveEngrams`) and the reader
- * ({@link maybeDailyBackup}) agree without being told the root.
- */
-function lastWrittenPath(storePath: string): string {
-  return path.join(path.dirname(storePath), BACKUP_DIR, '.last-written.json')
-}
-
-/**
- * Record how many engram records PLUR just wrote to `storePath`.
- *
- * Called by `saveEngrams` after its write lands (and by {@link restoreBackup}).
- * Written only where a backup directory already exists next to the store — the
- * first snapshot creates it — so a pack's or a migration's scratch store file
- * never grows a `backups/` directory. Best-effort and never throws: a missing
- * record only means the gate falls back to the last good snapshot's count.
- */
-export function recordLastWritten(storePath: string, count: number): void {
-  try {
-    const dir = path.join(path.dirname(storePath), BACKUP_DIR)
-    if (!fs.existsSync(dir)) return
-    const record = { file: path.basename(storePath), count }
-    fs.writeFileSync(lastWrittenPath(storePath), JSON.stringify(record) + '\n', { encoding: 'utf8', mode: newFileMode(storePath) })
-  } catch {
-    /* the store write itself succeeded; the gate falls back to the snapshot baseline */
-  }
-}
-
-/** The count PLUR last wrote to `storePath`, or undefined when none is recorded. */
-function readLastWritten(storePath: string): number | undefined {
-  try {
-    const rec = JSON.parse(fs.readFileSync(lastWrittenPath(storePath), 'utf8'))
-    if (rec?.file !== path.basename(storePath)) return undefined
-    return typeof rec.count === 'number' && Number.isInteger(rec.count) && rec.count >= 0 ? rec.count : undefined
-  } catch {
-    return undefined
-  }
-}
+// `lastWrittenPath`, `recordLastWritten`, and `readLastWritten` live in `./backup-marker.ts`.
 
 export function sha256(content: string | Buffer): string {
   return createHash('sha256').update(content).digest('hex')
@@ -236,7 +195,7 @@ export interface BackupOutcome {
  * the user's safety net is not being refreshed.
  */
 export function maybeDailyBackup(root: string, storePath: string, now = new Date()): BackupOutcome {
-  const key = `${root} ${todayStamp(now)}`
+  const key = `${root}\0${todayStamp(now)}`
   if (doneThisProcess.has(key)) return { taken: false, skipped: 'already-today' }
   try {
     if (!fs.existsSync(storePath)) {
@@ -337,8 +296,10 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
       last_good_sha256: sha256(bytes),
     }, fileMode)
     snapshotQueue(root, storePath, stamp)
+    snapshotProjectedPacks(root, storePath, stamp, fileMode)
     rotate(root, now)
     rotateQueue(root)
+    rotateProjectedPacks(root)
     return { taken: true, path: dest, validity }
   } catch (err) {
     logger.warning(`[plur:backup] snapshot failed (the write itself was unaffected): ${err}`)
@@ -348,6 +309,38 @@ export function maybeDailyBackup(root: string, storePath: string, now = new Date
 
 /** Queue snapshots, kept for as long as the store snapshot of the same day. */
 const QUEUE_SNAPSHOT = /^outbox-(\d{4}-\d{2}-\d{2})\.yaml$/
+/** Projected pack snapshots, kept alongside the store snapshot of the same day. */
+const PROJECTED_PACKS_SNAPSHOT = /^projected-engrams-(\d{4}-\d{2}-\d{2})\.yaml(?:\.sha256)?$/
+
+/**
+ * Copy projected pack engrams (`packs/projected-engrams.yaml`) beside the daily
+ * store snapshot under its store lock, validating its bytes and writing a `.sha256` sidecar.
+ */
+function snapshotProjectedPacks(root: string, storePath: string, stamp: string, mode: number | undefined): void {
+  const proj = path.join(path.dirname(storePath), 'packs', 'projected-engrams.yaml')
+  if (path.resolve(proj) === path.resolve(storePath) || !fs.existsSync(proj)) return
+  withLock(proj, () => {
+    if (!fs.existsSync(proj)) return
+    const bytes = fs.readFileSync(proj)
+    const validity = validateStoreBytes(bytes)
+    if (!validity.ok) {
+      logger.warning(`[plur:backup] skipping projected-engrams snapshot (${validity.reasons.join('; ')})`)
+      return
+    }
+    const dest = path.join(root, BACKUP_DIR, `projected-engrams-${stamp}.yaml`)
+    writeFileDurable(dest, bytes, mode)
+    writeFileDurable(`${dest}.sha256`, Buffer.from(`${sha256(bytes)}  ${path.basename(dest)}\n${validity.count} engrams\n`, 'utf8'), mode)
+  })
+}
+
+/** Remove projected-pack snapshots whose store snapshot is gone. */
+function rotateProjectedPacks(root: string): void {
+  const kept = new Set(listBackups(root).map(b => b.stamp))
+  for (const name of fs.readdirSync(path.join(root, BACKUP_DIR))) {
+    const m = PROJECTED_PACKS_SNAPSHOT.exec(name)
+    if (m && !kept.has(m[1])) fs.rmSync(path.join(root, BACKUP_DIR, name), { force: true })
+  }
+}
 
 /**
  * Copy this machine's queued team writes beside the store's snapshot. They are

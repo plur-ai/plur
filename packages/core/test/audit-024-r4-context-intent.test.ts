@@ -14,10 +14,10 @@ import { Plur } from '../src/index.js'
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-function open(mode: 'unified' | 'legacy' = 'unified'): Plur {
+function open(): Plur {
   const dir = mkdtempSync(join(tmpdir(), 'plur-r4-intent-'))
   dirs.push(dir)
-  writeFileSync(join(dir, 'config.yaml'), `embeddings:\n  enabled: false\nindex: false\ninjection:\n  mode: ${mode}\n`)
+  writeFileSync(join(dir, 'config.yaml'), `embeddings:\n  enabled: false\nindex: false\ninjection:\n  mode: unified\n`)
   return new Plur({ path: dir, autoDiscover: false })
 }
 const ids = (r: { directives: unknown; constraints: unknown; consider: unknown }) =>
@@ -26,22 +26,20 @@ const text = (r: { directives: unknown; constraints: unknown; consider: unknown 
   [r.directives, r.constraints, r.consider].map(s => typeof s === 'string' ? s : JSON.stringify(s)).join('\n')
 
 describe('round 4: context words do not set the task\'s intent', () => {
-  for (const mode of ['unified', 'legacy'] as const) {
-    it(`${mode}: a historical word in the context does not bring a replaced memory back`, async () => {
-      const plur = open(mode)
-      const a = await plur.learn('Deploy zorbex with the old ftp upload script', { scope: 'global' })
-      const b = await plur.learn('Deploy zorbex with the release pipeline', { scope: 'global', supersedes: [a.id] })
-      const plain = await plur.injectHybrid('deploy zorbex')
-      expect(text(plain)).toContain(b.id)
-      expect(text(plain)).not.toContain(a.id)
-      const withContext = await plur.injectHybrid('deploy zorbex', { query_context: ['the build was red this morning'] })
-      expect(text(withContext)).toContain(b.id)
-      expect(text(withContext)).not.toContain(a.id)
-    })
-  }
+  it('unified: a historical word in the context does not bring a replaced memory back', async () => {
+    const plur = open()
+    const a = await plur.learn('Deploy zorbex with the old ftp upload script', { scope: 'global' })
+    const b = await plur.learn('Deploy zorbex with the release pipeline', { scope: 'global', supersedes: [a.id] })
+    const plain = await plur.injectHybrid('deploy zorbex')
+    expect(text(plain)).toContain(b.id)
+    expect(text(plain)).not.toContain(a.id)
+    const withContext = await plur.injectHybrid('deploy zorbex', { query_context: ['the build was red this morning'] })
+    expect(text(withContext)).toContain(b.id)
+    expect(text(withContext)).not.toContain(a.id)
+  })
 
   it('unified: a word only in the context does not count as asked by the task (INJ-1)', async () => {
-    const plur = open('unified')
+    const plur = open()
     const reviews = await plur.learn('Write review summaries as bullets', { scope: 'global' })
     const incidents = await plur.learn('Write incident summaries as paragraphs', { scope: 'global' })
     // Neither variant named by the task: both are given.

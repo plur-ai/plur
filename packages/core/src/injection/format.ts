@@ -9,7 +9,8 @@ import { AFTER_SERVE_RESERVE_TOKENS, CONTEXT_BUDGET_SHARE, renderContext, textTo
 import type { ServedItem } from '../extensions/types.js'
 import { withLock } from '../file-lock.js'
 import { computeQueryHash, generateInjectionId, isRecentDuplicateInjection } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES } from '../plur/runtime-state.js'
 import {
   EXTENSION_LABEL,
   DEFAULT_GRACE_DAYS,
@@ -17,10 +18,10 @@ import {
   automaticGate,
   estimateTokens,
   formatWithLayer,
+  getPackMetadata,
   isInjectVisible,
   pinAlwaysLoads,
   pinnedShareRatio,
-  selectAndSpread,
   splitWireSections,
   stripAssociations,
   stripScoring,
@@ -29,6 +30,8 @@ import {
   type WireEngram,
 } from '../inject.js'
 import { packNameOf } from '../internal-meta.js'
+import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
+import { loadProjectedPackMembership, visibleInstalledPacks } from '../plur/pack-projection.js'
 import { logger } from '../logger.js'
 import { BOOKKEEPING_RESERVE_MS } from '../plur/helpers.js'
 import type { ServePass } from '../plur/serve-pass.js'
@@ -72,14 +75,14 @@ async function resolveFallbackMeaning(
   options: InjectOptions | undefined,
   deadlineAt: number | undefined,
 ): Promise<{ embeddingBoosts: Map<string, number> | undefined; degraded?: StoreRanking['degraded'] }> {
-  const leg = plur._corpusMeaningBoosts(task, options, plur._injectionMode(options) === 'unified', undefined, deadlineAt)
+  const leg = plur._corpusMeaningBoosts(task, options, undefined, deadlineAt)
   const settled: { done: boolean; value?: Map<string, number>; error?: unknown } = deadlineAt === undefined
     ? await leg.then(value => ({ done: true as const, value }), (error: unknown) => ({ done: true as const, error }))
     : await settleBy(leg, deadlineAt)
   if (!settled.done) {
     return {
       embeddingBoosts: undefined,
-      degraded: { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' },
+      degraded: { embedder_error: DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' },
     }
   }
   if (settled.error !== undefined) {
@@ -129,64 +132,26 @@ function filterPermittedCorpus(
   allEngrams: Engram[],
   allPacks: LoadedPack[],
   permitted: readonly string[] | undefined,
+  projectedOverride?: ProjectedPackMembership,
 ): { engrams: Engram[]; packs: LoadedPack[] } {
   const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
-  // A pack memory is scored once by the pack rules, never a second time under personal rules.
-  const withoutPacks = allEngrams.filter(e => packNameOf(e) === undefined)
-  const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)
-  const packs = permitted === undefined
-    ? allPacks
-    : allPacks.map(p => ({ ...p, engrams: p.engrams.filter(inScope) })).filter(p => p.engrams.length > 0)
-  return { engrams, packs }
-}
-
-async function runLegacyWithPass(
-  plur: Plur,
-  task: string,
-  options: InjectOptions | undefined,
-  engrams: Engram[],
-  packs: LoadedPack[],
-  budget: number,
-  embeddingBoosts: Map<string, number> | undefined,
-  intentTask: string | undefined,
-  includePinned: boolean,
-  pass: ServePass | null | undefined,
-): Promise<InternalInjectionResult> {
-  const admit = pass ? { admit: (e: Engram): boolean => pass.matches(e) && (e.pinned === true || pass.closeEnough(e.id, embeddingBoosts)) } : {}
-  const legacySelection = (more: { onScored?: (s: ReadonlyArray<{ id: string; score: number }>) => void; rescored?: ReadonlyMap<string, number> } = {}): InternalInjectionResult => selectAndSpread(
-    {
-      prompt: task,
-      ...(intentTask !== undefined ? { intentPrompt: intentTask } : {}),
-      scope: options?.scope,
-      // Mounted-scope visibility grants never widen `options.scopes`.
-      grantedScopes: plur._grantedScopes(),
-      maxTokens: budget,
-    },
-    engrams,
-    packs,
-    {
-      spread_cap: plur.config.injection?.spread_cap,
-      spread_budget: plur.config.injection?.spread_budget,
-      expiry: plur.config.expiry,
-      pinned_hard_ratio: plur.config.injection?.pinned_hard_ratio,
-      pinned_ratio: plur.config.injection?.pinned_ratio,
-      include_pinned: includePinned,
-      load: plur._loadContext(engrams, options),
-      now: plur._now(),
-      ...admit,
-      ...more,
-    },
-    embeddingBoosts,
+  // Compute projected-pack membership BEFORE scope filtering so a pack projected
+  // into a narrower `--scope` can never fall back to its raw `global` disk artifact.
+  const projected = projectedOverride ?? projectedPackMembership(allEngrams)
+  // Raw unprojected disk pack rows carry `_pack` without `_projected_pack`; never
+  // score them a second time under personal rules — keep projected rows as the runtime source of truth.
+  const withoutPacks = allEngrams.filter(
+    e => packNameOf(e) === undefined || Boolean((e as { _projected_pack?: boolean })._projected_pack),
   )
-  if (!pass) return legacySelection()
-  let scored: ReadonlyArray<{ id: string; score: number }> = []
-  let result = legacySelection({ onScored: s => { scored = s } })
-  if (pass.has.rank && scored.length > 0) {
-    scored = await pass.rank(scored)
-    result = legacySelection({ rescored: new Map(scored.map(s => [s.id, s.score])) })
-  }
-  for (const s of scored) pass.scores.set(s.id, s.score)
-  return result
+  const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)
+  const packs = allPacks.map(p => {
+    const unprojected = isPackProjected(projected, p.manifest.name, p.dir)
+      ? []
+      : p.engrams.filter(e => !projected.ids.has(e.id))
+    const scoped = permitted === undefined ? unprojected : unprojected.filter(inScope)
+    return { ...p, engrams: scoped }
+  }).filter(p => p.engrams.length > 0 || getPackMetadata(p.manifest).injection_policy === 'on_request')
+  return { engrams, packs }
 }
 
 function countInjectedPacks(result: InternalInjectionResult): Record<string, number> | undefined {
@@ -400,7 +365,7 @@ export async function formatInjection(
     embeddingBoosts = fallback.embeddingBoosts
     fallbackDegraded = fallback.degraded
   }
-  const allPacks = plur._remoteOnly?.blocked ? [] : plur._loadInstalledPacks()
+  const allPacks = visibleInstalledPacks(plur)
   if (storePool?.meaning) {
     const merged = new Map(embeddingBoosts ?? [])
     for (const [id, v] of storePool.meaning) merged.set(id, Math.max(v, merged.get(id) ?? 0))
@@ -411,15 +376,15 @@ export async function formatInjection(
   embeddingBoosts = merged.embeddingBoosts
   const storeOrder = merged.storeOrder
 
-  const { engrams, packs } = filterPermittedCorpus(allEngrams, allPacks, options?.scopes)
-  const selection = plur._injectionMode(options)
+  const projectedOverride = (storePool !== null || Boolean(plur._remoteOnly))
+    ? await loadProjectedPackMembership(plur)
+    : undefined
+  const { engrams, packs } = filterPermittedCorpus(allEngrams, allPacks, options?.scopes, projectedOverride)
+  const selection = 'unified' as const
   const includePinned = options?.include_pinned !== false
-  const unifiedResult = selection === 'unified'
-    ? await plur._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
-      storePool ? { ...storePool, order: storeOrder! } : undefined, pass)
-    : null
+  const unifiedResult = await plur._selectUnified(task, options, engrams, packs, budget, embeddingBoosts, deadlineAt, intentTask,
+    storePool ? { ...storePool, order: storeOrder! } : undefined, pass)
   let result: InternalInjectionResult = unifiedResult
-    ?? await runLegacyWithPass(plur, task, options, engrams, packs, budget, embeddingBoosts, intentTask, includePinned, pass)
 
   let extensionContext: string[] = []
   if (pass) ({ result, context: extensionContext } = await plur._finishInjection(pass, result, included, options, wholeBudget, contextTokens, embeddingBoosts))

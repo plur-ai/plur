@@ -9,13 +9,27 @@
  * - **Never invent an agent:** an unknown actor means the relationship is omitted.
  */
 import type { HistoryEvent } from './history.js'
-import { LICENCE_POLICY, licenceId, licencePolicy } from './provenance-licenses.js'
+import {
+  isWithheld,
+  LICENCE_POLICY,
+  LICENSE_SOURCES,
+  licenceId,
+  licencePolicy,
+  readableAgent,
+  type LicenseSource,
+} from './provenance-licenses.js'
 import { renderProvenanceSummary, summariseProvenance, type ProvenanceSummary } from './provenance-summary.js'
 import type { Engram } from './schemas/engram.js'
-import { isSharedScope } from './scope-util.js'
-import { effectiveVisibility } from './visibility.js'
 
-export { LICENCE_POLICY, licenceId, licencePolicy }
+export {
+  isWithheld,
+  LICENCE_POLICY,
+  LICENSE_SOURCES,
+  licenceId,
+  licencePolicy,
+  readableAgent,
+  type LicenseSource,
+}
 export { renderProvenanceSummary, summariseProvenance, type ProvenanceSummary }
 
 const PROV = 'http://www.w3.org/ns/prov#'
@@ -111,14 +125,6 @@ export interface ProvenanceOptions {
   remoteBacked?: boolean
 }
 
-/** Where an engram's effective licence came from. */
-export type LicenseSource = 'chosen' | 'inheritedFromPack' | 'configuredDefault' | 'schemaDefault'
-
-/** Closed set behind `LicenseSource` for readers of external records (profile §8.4). */
-export const LICENSE_SOURCES: ReadonlySet<LicenseSource> = new Set<LicenseSource>([
-  'chosen', 'inheritedFromPack', 'configuredDefault', 'schemaDefault',
-])
-
 const wasDecided = (source: LicenseSource) => source === 'chosen' || source === 'configuredDefault'
 
 const LICENSE_SOURCE_NOTE: Record<LicenseSource, string | undefined> = {
@@ -147,22 +153,6 @@ function bornAt(engram: Engram): string | undefined {
   return stamps.length ? stamps.sort()[0] : undefined
 }
 
-/**
- * Has this memory NOT been cleared to leave this machine? Private memories, or
- * scopes that stay on this machine without explicit public visibility, are always withheld.
- * Model: spec/formal/PlurSpec/R2CoreA.lean §1 (`withheld_iff`).
- */
-export function isWithheld(
-  engram: { scope?: unknown; visibility?: unknown },
-  remoteBacked = false,
-): boolean {
-  const visibility = effectiveVisibility(engram)
-  if (visibility === 'private') return true
-  const scope = typeof engram.scope === 'string' ? engram.scope : undefined
-  const leaves = scope !== undefined && (isSharedScope(scope) || remoteBacked)
-  return !leaves && visibility !== 'public'
-}
-
 /** Turn a name for somebody into a valid identifier in the record. */
 function agentId(name: string): string {
   const normal = name.normalize('NFC')
@@ -175,11 +165,6 @@ function escapeIri(value: string): string {
   return value.replace(
     /[\u0000-\u0020<>"{}|\\^`\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
     c => '%' + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0'))
-}
-
-/** Turn an escaped identifier segment back into the text a person typed. */
-export function readableAgent(value: string): string {
-  try { return decodeURIComponent(value) } catch { return value }
 }
 
 /** `escapeIri` for one path segment. */

@@ -4,11 +4,11 @@ import { join, resolve } from 'path'
 import {
   approvalCovers,
   assertConsolidationPlan,
-  ConsolidateError,
   ChangeJournalError,
   CONSOLIDATE_CHANGE_KIND,
-  type ConsolidationPlan,
+  ConsolidateError,
   checkOwnerTerminal,
+  type ConsolidationPlan,
 } from '@plur-ai/core'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { selectAndSpread } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 describe('supersedes chain — inject scoring (#481)', () => {
@@ -52,10 +52,10 @@ describe('supersedes chain — inject scoring (#481)', () => {
   // an engram cost more than the 200-token consider budget. #1145 made the
   // estimate reflect what actually renders (~27 tokens for these fixtures), so
   // that side-effect vanished — and it was never what the penalty does.
-  const dirIdsOf = (result: ReturnType<typeof selectAndSpread>) =>
+  const dirIdsOf = (result: ReturnType<typeof selectUnified>) =>
     result.directives.map(e => e.id)
 
-  const idsOf = (result: ReturnType<typeof selectAndSpread>) => [
+  const idsOf = (result: ReturnType<typeof selectUnified>) => [
     ...result.directives.map(e => e.id),
     ...result.constraints.map(e => e.id),
     ...result.consider.map(e => e.id),
@@ -66,7 +66,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
 
     // Tight budget admits exactly one engram. Input order [older, tip]: without
     // the demotion penalty a stable sort keeps `older` first and it would win.
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy canary strategy', maxTokens: 40 },
       [older, tip], []
     )
@@ -84,7 +84,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
 
     // The wording of a prompt used to lift the rule; a search with
     // `include_replaced` is now the way to see what was replaced.
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy canary strategy previously', maxTokens: 40 },
       [older, tip], []
     )
@@ -105,7 +105,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
       },
     })
 
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy canary strategy', maxTokens: 5000 },
       [tip], []
     )
@@ -121,7 +121,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
   it('a prompt containing "priority" (substring "prior") is NOT historical — penalty applies, tip wins (#481)', () => {
     const { tip, older } = makePair()
 
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy canary strategy priority', maxTokens: 40 },
       [older, tip], []
     )
@@ -134,7 +134,7 @@ describe('supersedes chain — inject scoring (#481)', () => {
   it('nor does "used to" (#203)', () => {
     const { tip, older } = makePair()
 
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'the canary deploy strategy we used to prefer', maxTokens: 40 },
       [older, tip], []
     )
@@ -157,7 +157,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   const make = (overrides: Partial<any>) => EngramSchema.parse({
     type: 'behavioral', scope: 'global', status: 'active', ...overrides,
   })
-  const allIds = (result: ReturnType<typeof selectAndSpread>) => [
+  const allIds = (result: ReturnType<typeof selectUnified>) => [
     ...result.directives.map(e => e.id),
     ...result.constraints.map(e => e.id),
     ...result.consider.map(e => e.id),
@@ -175,7 +175,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('with ample budget, the superseded engram is absent from every section', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older(), tip()], [],
     )
@@ -186,7 +186,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
 
   it('an embedding boost does not bring the superseded engram back', () => {
     const boosts = new Map([['ENG-2026-0102-001', 0.95], ['ENG-2026-0102-002', 0.6]])
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I ship it', maxTokens: 5000 },
       [older(), tip()], [], undefined, boosts,
     )
@@ -198,7 +198,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
     t.associations = [{ target_type: 'engram', target: 'ENG-2026-0102-001', type: 'co_accessed', strength: 0.9, updated_at: new Date().toISOString().slice(0, 10) }] as any
     // `older` scores 0 on this prompt, so the only way in is the spread.
     const o = older({ statement: 'unrelated wording entirely' })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy.sh script website', maxTokens: 5000 },
       [o, t], [],
     )
@@ -210,7 +210,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
     // The superseding engram lives elsewhere (e.g. a remote store) or was
     // retired: dropping the only local copy would lose the memory entirely.
     const retired = make({ ...tip(), status: 'retired' })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older(), retired], [],
     )
@@ -227,7 +227,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
 
   it('a draft replacement awaiting approval does not suppress the engram it supersedes (#1141)', () => {
     const draft = make({ ...tip(), commitment: 'draft' })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older(), draft], [],
     )
@@ -238,7 +238,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
 
   it('an expired replacement does not suppress the engram it supersedes', () => {
     const expired = make({ ...tip(), temporal: { learned_at: '2026-01-01', valid_until: '2026-01-31' } })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older(), expired], [],
     )
@@ -248,7 +248,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('a replacement in an on_request pack does not suppress the engram it supersedes', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older()], [packOf('on_request', [tip()])],
     )
@@ -262,7 +262,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   // session with neither.
   it('a replacement in another project does not suppress the engram it supersedes (#1237)', () => {
     const elsewhere = make({ ...tip(), scope: 'project:other' })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000, scope: 'project:mine' },
       [older(), elsewhere], [],
     )
@@ -272,7 +272,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('a replacement in an injectable pack but another project does not suppress the engram it supersedes (#1237)', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000, scope: 'project:mine' },
       [older()], [packOf('always', [make({ ...tip(), scope: 'project:other' })])],
     )
@@ -282,7 +282,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('a replacement in the project I inject in still suppresses the engram it supersedes (control)', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000, scope: 'project:mine' },
       [older(), make({ ...tip(), scope: 'project:mine' })], [],
     )
@@ -292,7 +292,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('a replacement in an injectable pack still suppresses the engram it supersedes (control)', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [older()], [packOf('always', [tip()])],
     )
@@ -309,7 +309,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
       statement: 'deploy the website with npm run deploy',
       relations: rel(['ENG-2026-0102-001'], ['ENG-2026-0102-001']),
     })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [self], [],
     )
@@ -327,7 +327,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
       statement: 'deploy the website with the deploy.sh script',
       relations: rel(['ENG-2026-0102-001'], ['ENG-2026-0102-001']),
     })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [a, b], [],
     )
@@ -350,7 +350,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
       statement: 'deploy the website with the deploy.sh script and a dry run first',
       relations: rel(['ENG-2026-0102-002'], ['ENG-2026-0102-002']),
     })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [o, b, c], [],
     )
@@ -367,7 +367,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
       make({ ...tip(), commitment: 'draft' }),
       make({ ...tip(), temporal: { learned_at: '2026-01-01', valid_until: '2026-01-31' } }),
     ]) {
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'how do I deploy the website', maxTokens: 5000 },
         [older()], [packOf('always', [replacement])],
       )
@@ -388,7 +388,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
       statement: 'deploy the website with the deploy.sh script',
       relations: rel(['ENG-2026-0102-001'], ['ENG-2026-0102-001']),
     })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how do I deploy the website', maxTokens: 5000 },
       [], [packOf('always', [a, b])],
     )
@@ -398,7 +398,7 @@ describe('supersedes chain — a replaced engram is not injected as current', ()
   })
 
   it('a historical prompt does not reach the superseded engram (#203)', () => {
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'how did we previously deploy the website', maxTokens: 5000 },
       [older(), tip()], [],
     )

@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync } from 'fs'
 import { join } from 'path'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { clientRuntimeAls, extensionWriterAls, ownerReviewAls } from './runtime-state.js'
 import { FileAppendLog } from '../append-log.js'
 import { withDeadline, DEADLINE_MISSED } from '../deadline.js'
 import { readConfig } from '../config.js'
@@ -309,7 +310,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   async releaseHeldDraft(id: string, options: { ownerConfirmed: boolean }): Promise<{ engram: Engram; delivery?: UploadLocalResult }> {
     this._remoteOnlyRefuseLocalStore('Releasing a held memory (run it outside the remote-only folder)')
     if (options?.ownerConfirmed !== true) throw new Error(`${id} waits for the owner. The owner runs this in a terminal: plur extensions release ${id}`)
-    return await Plur._ownerReview.run(true, async () => {
+    return await ownerReviewAls.run(true, async () => {
       const row = (await this._loadTargeted([id])).find(e => e.id === id)
       if (!row || row.status !== 'active' || row.commitment !== 'draft' || heldBy(row) === undefined) throw new Error(`${id} is not a draft an extension holds. See: plur extensions pending`)
       const engram = await this.updateEngramAsync({ ...row, commitment: 'leaning' })
@@ -365,7 +366,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   _asExtensionWriter<T>(name: string, fn: () => T): T {
-    return Plur._extensionWriter.run(name, fn)
+    return extensionWriterAls.run(name, fn)
   },
 
   _countExtensionWork(name: string, what: keyof ExtensionActivity, sessionId?: string): void {
@@ -428,8 +429,9 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
   },
 
   _storeName(row: Pick<Engram, 'scope'>): string {
-    const marks = row as { _pack?: unknown; _storeScope?: unknown }
+    const marks = row as { _pack?: unknown; _storeScope?: unknown; pack?: unknown }
     if (typeof marks._pack === 'string') return `pack:${marks._pack}`
+    if (typeof marks.pack === 'string' && marks.pack.length > 0) return `pack:${marks.pack}`
     if (typeof marks._storeScope === 'string') return marks._storeScope
     const target = resolveScopeTarget(row.scope, this.config.stores ?? [])
     return (target.kind === 'remote' || target.kind === 'local') && target.entry ? target.entry.scope : 'primary'
@@ -521,7 +523,7 @@ export const extensionMethods: ExtensionMethods & ThisType<Plur> = {
     // from a remote-only folder's memory stays under that folder's rule.
     const root = this._root
     return createHookRunner(extensions, {
-      detachFrom: [Plur._clientRuntime, Plur._extensionWriter],
+      detachFrom: [clientRuntimeAls, extensionWriterAls],
       memory: { reads: caller => memoryReads(root, caller), access: caller => memoryAccess(root, caller) },
       home: this.paths.root,
       records: name => root._recordsOf(name),

@@ -27,6 +27,10 @@ preserving identical idempotency-key-before-POST, claim exclusion, and locked me
 behaviour; `store-resolver.ts` and `write-gate.ts` changed only `ScopeConflictError` and
 `WriteRefusedError` to extend `PlurError`. No modelled write-path branch changed.
 
+Checked against 0.26.0 (2026-12-21): still holds. `store-resolver.ts` moved
+`personalStoreEntry` verbatim from `scope-target.ts` to break a circular import;
+no resolution, outbox, or write-path branch changed.
+
 Models, branch for branch, the parts of the write path the WritePath cluster
 covers. Each section names the code it mirrors. Payloads (statements, ids,
 content scanners, config) are abstracted: theorems quantify over them.

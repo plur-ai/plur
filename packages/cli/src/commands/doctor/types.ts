@@ -49,7 +49,7 @@ export interface VcRuntimeDiagnosis {
 
 /** One store-entry finding of `findStoreProblems` (#1968). */
 export interface StoreProblem {
-  kind: 'duplicate-server' | 'key-expired' | 'key-expiring' | 'path-missing' | 'scope-mismatch'
+  kind: 'duplicate-server' | 'key-expired' | 'key-expiring' | 'path-missing' | 'path-unreadable' | 'scope-mismatch'
   /** What is wrong, in plain words. Names a server by origin only. */
   detail: string
   /** What to do about it. */

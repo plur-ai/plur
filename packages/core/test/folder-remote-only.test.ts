@@ -20,7 +20,7 @@
  * and HOME only.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync, statSync, chmodSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync, statSync, chmodSync, symlinkSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
@@ -313,6 +313,27 @@ describe('reads in a remote-only folder', () => {
       expect(text, `${label} read the personal store`).not.toContain('PERSONALZEBRA')
     }
   })
+
+  it('a forgotten projected pack does not resurrect via raw disk fallback in a remote-only folder (ADV-02, GE-06)', async () => {
+    const seed = new Plur({ path: root })
+    await installPack(seed, 'ghostpack', 'deploy checklist codeword GHOSTFERRET should stay forgotten')
+    const ghostRow = (await seed.recall('GHOSTFERRET')).find(e => e.statement.includes('GHOSTFERRET'))
+    expect(ghostRow).toBeDefined()
+    await seed.forget(ghostRow!.id)
+    mapRemoteOnly(work)
+    server.recallRows = [{
+      id: 'ENG-2026-1001-002', scope: TEAM, status: 'active', score: 1,
+      statement: 'deploy checklist codeword TEAMHERON stays visible',
+    }]
+
+    const plur = new Plur({ path: root })
+    plur.bindFolder(work)
+    const recalled = (await plur.recall('GHOSTFERRET')).map(e => e.statement).join('\n')
+    const injected = await plur.inject('GHOSTFERRET')
+    const injText = [injected.directives, injected.constraints, injected.consider].join('\n')
+    expect(recalled).not.toContain('GHOSTFERRET')
+    expect(injText).not.toContain('GHOSTFERRET')
+  })
 })
 
 // ---------------------------------------------------------------------------
@@ -578,5 +599,120 @@ describe('decision 4: no session timeline in a remote-only folder', () => {
     expect(existsSync(episodes) ? readFileSync(episodes, 'utf8') : '').not.toContain('client session summary')
     plur.bindFolder(personal)
     expect(plur.capture('a personal session summary').summary).toBe('a personal session summary')
+  })
+})
+
+describe('Round 3 remote-only pack hardening (R3-01, R3-02, R3-DL-03, R3-05, R3-GE-02, R3-GE-05)', () => {
+  it('refuses pack install/update/uninstall/feedback in remote-only, filters projected packs by remoteOnlyScope, and blocks symlinked projected-engrams.yaml', async () => {
+    const makePackSrc = (dirName: string, name: string, id: string, statement: string, scope = 'global') => {
+      const dir = join(home, 'pack-src', dirName)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n`)
+      writeFileSync(
+        join(dir, 'engrams.yaml'),
+        yaml.dump({
+          engrams: [{
+            id, version: 2, status: 'active', type: 'behavioral', scope, statement, tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          }],
+        }),
+      )
+      return dir
+    }
+
+    const srcGlobal = makePackSrc('p-global', 'Global Pack', 'ENG-2026-0101-901', 'Allowed GLOBALFALCON rule')
+    const srcTeam = makePackSrc('p-team', 'Team Pack', 'ENG-2026-0101-902', 'Allowed TEAMOSPREY rule')
+    const srcOther = makePackSrc('p-other', 'Other Pack', 'ENG-2026-0101-903', 'Forbidden OTHERRAVEN rule')
+    const srcLocal = makePackSrc('p-local', 'Local Pack', 'ENG-2026-0101-904', 'Forbidden LOCALBADGER rule')
+
+    // Install packs from normal personal folder first
+    const setup = new Plur({ path: root })
+    setup.bindFolder(personal)
+    await setup.learn('Top secret PERSONALWOLF primary engram', { scope: 'local', domain: 'private' })
+    await setup.installPack(srcGlobal, { acceptGlobal: true })
+    await setup.installPack(srcTeam, { scope: TEAM })
+    await setup.installPack(srcOther, { scope: OTHER })
+    await setup.installPack(srcLocal, { scope: 'local', acceptGlobal: true })
+    const globalId = (await setup.list()).find(e => e.statement.includes('GLOBALFALCON'))!.id
+    setup.close()
+
+    mapRemoteOnly(work)
+    const ro = new Plur({ path: root })
+    ro.bindFolder(work)
+
+    // R3-DL-03 / R3-05 / R3-GE-05: pack mutations & pack feedback refuse with RemoteOnlyWriteError
+    await expect(ro.installPack(srcGlobal, { acceptGlobal: true })).rejects.toThrow(RemoteOnlyWriteError)
+    await expect(ro.updatePack('Global Pack')).rejects.toThrow(RemoteOnlyWriteError)
+    expect(() => ro.uninstallPack('Global Pack')).toThrow(RemoteOnlyWriteError)
+    await expect(ro.feedback(globalId, 'positive')).rejects.toThrow(RemoteOnlyWriteError)
+
+    // R3-02 / R3-GE-02: remote-only only surfaces global + TEAM packs, never OTHER or local
+    const listed = await ro.list()
+    expect(listed.some(e => e.statement.includes('GLOBALFALCON'))).toBe(true)
+    expect(listed.some(e => e.statement.includes('TEAMOSPREY'))).toBe(true)
+    expect(listed.some(e => e.statement.includes('OTHERRAVEN'))).toBe(false)
+    expect(listed.some(e => e.statement.includes('LOCALBADGER'))).toBe(false)
+    expect(await ro.recall('OTHERRAVEN', { scope: TEAM })).toHaveLength(0)
+    expect(await ro.recall('LOCALBADGER', { scope: TEAM })).toHaveLength(0)
+    ro.close()
+
+    // R3-01: symlinked packs/projected-engrams.yaml -> ../engrams.yaml must never leak personal store
+    const projPath = join(root, 'packs', 'projected-engrams.yaml')
+    unlinkSync(projPath)
+    symlinkSync(join(root, 'engrams.yaml'), projPath)
+    const roSym = new Plur({ path: root })
+    roSym.bindFolder(work)
+    expect((await roSym.list()).some(e => e.statement.includes('PERSONALWOLF'))).toBe(false)
+    expect(await roSym.recall('PERSONALWOLF')).toHaveLength(0)
+    roSym.close()
+
+    // R4-01 / R4-GE-02: unprojected local/user/other-tenant packs never leak in inject(), injectHybrid(), or receipt()
+    unlinkSync(projPath)
+    const unprojDir = join(root, 'packs', 'legacy-unproj')
+    mkdirSync(unprojDir, { recursive: true })
+    writeFileSync(join(unprojDir, 'SKILL.md'), '---\nname: Legacy Unproj\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n')
+    writeFileSync(
+      join(unprojDir, 'engrams.yaml'),
+      yaml.dump({
+        engrams: [
+          {
+            id: 'ENG-2026-0101-911', version: 2, status: 'active', type: 'behavioral', scope: 'local',
+            statement: 'Forbidden UNPROJLOCALMOOSE rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+          {
+            id: 'ENG-2026-0101-912', version: 2, status: 'active', type: 'behavioral', scope: OTHER,
+            statement: 'Forbidden UNPROJOTHERLYNX rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+          {
+            id: 'ENG-2026-0101-913', version: 2, status: 'active', type: 'behavioral', scope: 'global',
+            statement: 'Allowed UNPROJGLOBALHAWK rule', tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+        ],
+      }),
+    )
+    const roInject = new Plur({ path: root })
+    roInject.bindFolder(work)
+    for (const opts of [undefined, { scope: TEAM }]) {
+      const inj = await roInject.inject('UNPROJLOCALMOOSE UNPROJOTHERLYNX UNPROJGLOBALHAWK', opts)
+      const text = `${inj.directives}\n${inj.constraints}\n${inj.consider}`
+      expect(text).not.toContain('UNPROJLOCALMOOSE')
+      expect(text).not.toContain('UNPROJOTHERLYNX')
+      expect(text).toContain('UNPROJGLOBALHAWK')
+    }
+    const hyb = await roInject.injectHybrid('UNPROJLOCALMOOSE UNPROJOTHERLYNX UNPROJGLOBALHAWK')
+    const hybText = `${hyb.directives}\n${hyb.constraints}\n${hyb.consider}`
+    expect(hybText).not.toContain('UNPROJLOCALMOOSE')
+    expect(hybText).not.toContain('UNPROJOTHERLYNX')
+    const rec = await roInject.receipt()
+    expect(JSON.stringify(rec)).not.toContain('UNPROJLOCALMOOSE')
+    expect(JSON.stringify(rec)).not.toContain('UNPROJOTHERLYNX')
+    roInject.close()
   })
 })

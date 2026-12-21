@@ -24,7 +24,7 @@ import {
   isCurrentlyValid, isNotYetValid, isExpired, isExpiredBeyondGrace, pinToUtc, evaluationInstant,
 } from '../src/validity.js'
 import { Plur } from '../src/index.js'
-import { selectAndSpread } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 const NOON = Date.parse('2026-09-07T12:00:00Z')
@@ -207,7 +207,7 @@ describe('list(), recall() and injection agree, at instant granularity (#1150)',
   it('injection agrees, in hard-expiry mode', async () => {
     const stored = await plur.list({ include_expired: true })
     expect(stored, 'all four are stored — this is filtering, not ingestion').toHaveLength(4)
-    const r = selectAndSpread(
+    const r = selectUnified(
       { prompt: 'audit policy release', maxTokens: 8000 },
       stored, [], { expiry: { mode: 'hard' }, now: new Date(NOON) } as never,
     )

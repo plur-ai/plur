@@ -23,6 +23,7 @@ import type { InjectionLike } from './memory-section.js'
 export interface ReadScope {
   scope?: string
   scopes?: string[]
+  trigger?: 'hook:prompt' | 'hook:session-start' | 'hook:event' | 'tool' | 'cli'
 }
 
 /** One engram as the store returns it. */

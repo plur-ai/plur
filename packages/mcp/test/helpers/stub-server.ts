@@ -29,7 +29,7 @@ export class StubServer {
     username: string; org_id: string; role: string; scopes: string[]
     scope_metadata?: unknown[]
     scopes_status?: string; scope_metadata_status?: string
-    gitlab_host?: string | null; project_paths?: Record<string, string>
+    gitlab_host?: string | null; code_host?: string | null; project_paths?: Record<string, string>
     key_expires_at?: string | null
   } = {
     username: 'testuser', org_id: 'test-org', role: 'developer', scopes: ['group:test'],
@@ -53,7 +53,7 @@ export class StubServer {
     username: string; org_id: string; role: string; scopes: string[]
     scope_metadata: unknown[]
     scopes_status: string; scope_metadata_status: string
-    gitlab_host: string | null; project_paths: Record<string, string>
+    gitlab_host: string | null; code_host: string | null; project_paths: Record<string, string>
     key_expires_at: string | null
   }>): void {
     this.me = { ...this.me, ...me }

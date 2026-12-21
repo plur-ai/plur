@@ -10,8 +10,9 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
-  Plur, importFrom, PinDeniedError, pinRequestOf, formatPendingPinRequestsLine,
+  Plur, PinDeniedError, pinRequestOf, formatPendingPinRequestsLine,
 } from '../src/index.js'
+import { importFrom } from '../../ext-importers/src/index.js'
 
 function store(agents?: 'allow' | 'request' | 'deny', extra = ''): string {
   const dir = mkdtempSync(join(tmpdir(), 'plur-pin-policy-'))

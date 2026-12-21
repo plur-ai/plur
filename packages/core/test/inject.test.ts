@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { scoreEngram, selectAndSpread, estimateTokens, fillTokenBudget, formatWithLayer, assignLayer, formatLayer1, formatLayer2, formatLayer3 } from '../src/inject.js'
+import { estimateTokens, fillTokenBudget, formatWithLayer, assignLayer, formatLayer1, formatLayer2, formatLayer3 } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
-import { daysSince } from '../src/decay.js'
 
 describe('injection engine', () => {
   const makeEngram = (overrides: Partial<any> = {}) => EngramSchema.parse({
@@ -13,36 +13,30 @@ describe('injection engine', () => {
     ...overrides,
   })
 
-  it('scores engrams by keyword relevance', () => {
+  it('selects engrams by keyword relevance', () => {
     const engram = makeEngram({ statement: 'Always deploy using blue-green strategy' })
-    const promptLower = 'deploy the app'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const score = scoreEngram(engram, promptLower, promptWords, [], undefined, false)
-    expect(score).toBeGreaterThan(0)
+    const result = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [engram], [])
+    expect(result.directives.map(e => e.id)).toContain(engram.id)
   })
 
   it('filters by scope', () => {
-    const engram = makeEngram({ scope: 'project:other' })
-    const promptLower = 'fix myapp'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const score = scoreEngram(engram, promptLower, promptWords, [], 'project:myapp', false)
-    expect(score).toBe(0)
+    const engram = makeEngram({ scope: 'project:other', statement: 'Always fix myapp carefully' })
+    const result = selectUnified({ prompt: 'fix myapp', scope: 'project:myapp', maxTokens: 5000 }, [engram], [])
+    expect([...result.directives, ...result.constraints, ...result.consider]).toHaveLength(0)
   })
 
   it('global engrams pass any scope filter', () => {
     const engram = makeEngram({ scope: 'global', statement: 'always test before deploy' })
-    const promptLower = 'deploy test'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const score = scoreEngram(engram, promptLower, promptWords, [], 'project:myapp', false)
-    expect(score).toBeGreaterThan(0)
+    const result = selectUnified({ prompt: 'deploy test', scope: 'project:myapp', maxTokens: 5000 }, [engram], [])
+    expect(result.directives.map(e => e.id)).toContain(engram.id)
   })
 
-  it('selectAndSpread produces directives within budget', () => {
+  it('selectUnified produces directives within budget', () => {
     const engrams = Array.from({ length: 20 }, (_, i) => makeEngram({
       id: `ENG-2026-0319-${String(i + 1).padStart(3, '0')}`,
       statement: `Rule ${i}: always deploy carefully`,
     }))
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy the app', maxTokens: 500 },
       engrams, []
     )
@@ -51,51 +45,40 @@ describe('injection engine', () => {
     expect(result.constraints).toBeDefined()
   })
 
-  it('reserves a budget floor for constraints under heavy directive competition', () => {
-    // The 2026-09-07 regression. Selection used to be one pool split by
-    // polarity afterwards, so constraints competed with every other engram on
-    // task similarity. Long, keyword-dense directives crowded them out and a
-    // "never name a customer" rule landed 45,000 chars into the payload.
-    // Here 60 fat, perfectly on-topic directives swamp 3 short constraints.
-    const noise = Array.from({ length: 60 }, (_, i) => makeEngram({
+  it('reserves a budget share for prohibitions under heavy directive competition', () => {
+    // 30 fat, perfectly on-topic directives (> 2,500 tokens, exceeding maxTokens=2000)
+    // competing against 3 short prohibitions inside PROHIBITION_DEPTH (top 50).
+    const noise = Array.from({ length: 30 }, (_, i) => makeEngram({
       id: `ENG-2026-0319-${String(i + 10).padStart(3, '0')}`,
+      domain: `deploy-runbook-${i % 4}`,
       statement: `Deploy runbook ${i}: always deploy carefully. ${'deploy '.repeat(60)}`,
     }))
     const rules = [
-      makeEngram({ id: 'ENG-2026-0319-001', statement: 'Never deploy on a Friday' }),
-      makeEngram({ id: 'ENG-2026-0319-002', statement: 'Do not deploy without a rollback' }),
-      makeEngram({ id: 'ENG-2026-0319-003', statement: 'Never deploy unreviewed code' }),
+      makeEngram({ id: 'ENG-2026-0319-001', domain: 'deploy-safety', statement: 'Never deploy on a Friday' }),
+      makeEngram({ id: 'ENG-2026-0319-002', domain: 'deploy-safety', statement: 'Do not deploy without a rollback' }),
+      makeEngram({ id: 'ENG-2026-0319-003', domain: 'deploy-safety', statement: 'Never deploy unreviewed code' }),
     ]
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy the app', maxTokens: 2000 },
       [...noise, ...rules], []
     )
-    // Every constraint survives: they are filled first, from a reserved floor.
+    // Every constraint survives: prohibitions are packed first from their reserved slice.
     expect(result.constraints.length).toBe(3)
-    // And they lead the payload, so a head-first truncation keeps them.
     const ids = [...result.constraints, ...result.directives].map(e => e.id)
     expect(ids.slice(0, 3).sort()).toEqual([
       'ENG-2026-0319-001', 'ENG-2026-0319-002', 'ENG-2026-0319-003',
     ])
-    // The floor is a floor, not a cap — directives still get the rest.
+    // The slice is a reservation, not a cap — directives still get the rest.
     expect(result.directives.length).toBeGreaterThan(0)
     expect(result.tokens_used.directives).toBeLessThanOrEqual(2000)
   })
 
-  it('gives unused constraint floor back to directives', () => {
-    // The reservation must cost nothing when there are few constraints.
+  it('gives unused prohibition slice back to directives', () => {
     const many = Array.from({ length: 40 }, (_, i) => makeEngram({
       id: `ENG-2026-0319-${String(i + 10).padStart(3, '0')}`,
       statement: `Rule ${i}: always deploy carefully`,
     }))
-    const withFloor = selectAndSpread({ prompt: 'deploy the app', maxTokens: 2000 }, many, [])
-    // No constraints at all → the 40% floor must not be stranded: every
-    // directive the per-domain cap allows still gets selected.
-    //
-    // This asserted tokens_used > 60% of budget until #1145 made engrams
-    // ~4x cheaper by estimating the rendered form instead of the serialised
-    // record. Everything now fits well inside the budget, so an absolute
-    // token floor tested the old inflated cost rather than the reservation.
+    const withFloor = selectUnified({ prompt: 'deploy the app', maxTokens: 2000 }, many, [])
     expect(withFloor.constraints.length).toBe(0)
     expect(withFloor.directives.length).toBe(10)   // MAX_PER_DOMAIN, not the budget
     expect(withFloor.tokens_used.directives).toBeLessThanOrEqual(2000)
@@ -107,7 +90,7 @@ describe('injection engine', () => {
       makeEngram({ id: 'ENG-2026-0319-002', statement: 'Never deploy directly to production' }),
       makeEngram({ id: 'ENG-2026-0319-003', statement: 'Avoid deploy on Fridays at all costs' }),
     ]
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy the app', maxTokens: 5000 },
       engrams, []
     )
@@ -126,7 +109,7 @@ describe('injection engine', () => {
         feedback_signals: { positive: 5, negative: 0, neutral: 1 },
       }),
     ]
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy the app', maxTokens: 5000 },
       engrams, []
     )
@@ -141,7 +124,7 @@ describe('injection engine', () => {
     expect(result.directives[0].confidence_score).toBeGreaterThan(0.5)
   })
 
-  it('selectAndSpread excludes expired engrams', () => {
+  it('selectUnified excludes expired engrams', () => {
     const expired = makeEngram({
       id: 'ENG-2026-0330-001',
       statement: 'Deploy to staging server first',
@@ -151,7 +134,7 @@ describe('injection engine', () => {
       id: 'ENG-2026-0330-002',
       statement: 'Deploy using blue-green strategy',
     })
-    const result = selectAndSpread(
+    const result = selectUnified(
       { prompt: 'deploy the app', maxTokens: 5000 },
       [expired, valid], []
     )
@@ -176,7 +159,7 @@ describe('injection engine', () => {
     })
 
     it('hard mode (default) skips recently-expired engrams', () => {
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [recentlyExpired()], [],
       )
@@ -185,7 +168,7 @@ describe('injection engine', () => {
     })
 
     it('soft mode injects a recently-expired engram (within grace window)', () => {
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [recentlyExpired()], [],
         { expiry: { mode: 'soft', grace_days: 30 } },
@@ -200,7 +183,7 @@ describe('injection engine', () => {
         statement: 'Deploy to staging server first',
         temporal: { learned_at: '2026-01-01', valid_until: isoDaysAgo(60) },
       })
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [longExpired], [],
         { expiry: { mode: 'soft', grace_days: 30 } },
@@ -215,7 +198,7 @@ describe('injection engine', () => {
         statement: 'Deploy to staging server first',
         temporal: { learned_at: '2026-01-01', valid_from: '2099-01-01' },
       })
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [notYet], [],
         { expiry: { mode: 'soft', grace_days: 30 } },
@@ -226,7 +209,7 @@ describe('injection engine', () => {
 
     it('formats an expired engram with the ⚠ EXPIRED marker at every layer', () => {
       const until = isoDaysAgo(5)
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [recentlyExpired()], [],
         { expiry: { mode: 'soft', grace_days: 30 } },
@@ -245,7 +228,7 @@ describe('injection engine', () => {
         statement: 'Deploy using blue-green strategy',
         temporal: { learned_at: '2026-01-01', valid_until: '2099-12-31' },
       })
-      const result = selectAndSpread(
+      const result = selectUnified(
         { prompt: 'deploy the app', maxTokens: 5000 },
         [valid], [],
         { expiry: { mode: 'soft', grace_days: 30 } },
@@ -264,7 +247,7 @@ describe('injection engine', () => {
     })
 
     const wireFor = (e: any) => {
-      const r = selectAndSpread({ prompt: 'retry order creation timeout', maxTokens: 5000 }, [e], [])
+      const r = selectUnified({ prompt: 'retry order creation timeout', maxTokens: 5000 }, [e], [])
       return [...r.directives, ...r.constraints, ...r.consider].find(x => x.id === e.id)!
     }
 
@@ -298,7 +281,7 @@ describe('injection engine', () => {
         statement: 'Deploy using blue-green strategy',
         activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 0, last_accessed: '2026-09-07' },
       })
-      const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [e], [], { now })
+      const r = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [e], [], { now })
       const wire = [...r.directives, ...r.constraints, ...r.consider].find(x => x.id === e.id)!
       const text = formatWithLayer([wire], 3, { nowMs: now.getTime() })
       expect(text).toContain('Last active: 2026-09-07')
@@ -329,11 +312,11 @@ describe('injection engine', () => {
     const scenario = () => {
       const engrams = [
         // Pinned, and phrased as prohibitions so they route to constraints.
-        ...Array.from({ length: 40 }, (_, i) => fat(i + 1, { pinned: true, polarity: 'dont' })),
+        ...Array.from({ length: 40 }, (_, i) => fat(i + 1, { pinned: true, polarity: 'dont', domain: `pinned-${i % 5}` })),
         // Unpinned, relevance-scored, matching the prompt.
-        ...Array.from({ length: 40 }, (_, i) => fat(i + 100, {})),
+        ...Array.from({ length: 40 }, (_, i) => fat(i + 100, { domain: `task-${i % 5}` })),
       ]
-      return selectAndSpread({ prompt: 'deploy the app on friday', maxTokens: 2000 }, engrams, [])
+      return selectUnified({ prompt: 'deploy the app on friday', maxTokens: 2000 }, engrams, [])
     }
 
     it('never lets pinned exceed its share of the whole budget', () => {
@@ -432,70 +415,30 @@ describe('injection engine', () => {
     })
   })
 
-  it('emotional weight boosts scoring for high-weight engrams', () => {
-    const neutral = makeEngram({
-      id: 'ENG-2026-0330-001',
-      statement: 'Always deploy using blue-green strategy',
-    })
-    const highEmotion = makeEngram({
-      id: 'ENG-2026-0330-002',
-      statement: 'Always deploy using blue-green strategy',
-      episodic: { emotional_weight: 10, confidence: 5 },
-    })
-    const promptLower = 'deploy the app'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const scoreNeutral = scoreEngram(neutral, promptLower, promptWords, [], undefined, false)
-    const scoreHigh = scoreEngram(highEmotion, promptLower, promptWords, [], undefined, false)
-    expect(scoreHigh).toBeGreaterThan(scoreNeutral)
-    expect(scoreHigh).toBeCloseTo(scoreNeutral * 1.2, 5)
-  })
-
-  it('low emotional weight reduces score', () => {
-    const neutral = makeEngram({
-      id: 'ENG-2026-0330-001',
-      statement: 'Always deploy using blue-green strategy',
-    })
-    const lowEmotion = makeEngram({
-      id: 'ENG-2026-0330-002',
-      statement: 'Always deploy using blue-green strategy',
-      episodic: { emotional_weight: 1, confidence: 5 },
-    })
-    const promptLower = 'deploy the app'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const scoreNeutral = scoreEngram(neutral, promptLower, promptWords, [], undefined, false)
-    const scoreLow = scoreEngram(lowEmotion, promptLower, promptWords, [], undefined, false)
-    expect(scoreLow).toBeLessThan(scoreNeutral)
-    expect(scoreLow).toBeCloseTo(scoreNeutral * 0.84, 5)
-  })
-
   // === Pinned engram tests ===
 
-  it('pinned engram with zero keyword overlap still scores > 0', () => {
+  it('pinned engram with zero keyword overlap is still selected', () => {
     const pinned = makeEngram({
       id: 'ENG-PIN-001',
       pinned: true,
       statement: 'For coding tasks, verify the artifact, not the narrative',
       tags: ['verification', 'artifact-first'],
     })
-    const promptLower = 'help me write a poem about clouds'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const score = scoreEngram(pinned, promptLower, promptWords, [], undefined, false)
-    expect(score).toBeGreaterThan(0)
+    const result = selectUnified({ prompt: 'help me write a poem about clouds', maxTokens: 5000 }, [pinned], [])
+    expect([...result.directives, ...result.constraints].map(e => e.id)).toContain('ENG-PIN-001')
   })
 
-  it('non-pinned engram with zero keyword overlap returns 0', () => {
+  it('non-pinned engram with zero keyword overlap is not selected', () => {
     const unpinned = makeEngram({
       id: 'ENG-NOPIN-001',
       statement: 'For coding tasks, verify the artifact, not the narrative',
       tags: ['verification', 'artifact-first'],
     })
-    const promptLower = 'help me write a poem about clouds'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const score = scoreEngram(unpinned, promptLower, promptWords, [], undefined, false)
-    expect(score).toBe(0)
+    const result = selectUnified({ prompt: 'help me write a poem about clouds', maxTokens: 5000 }, [unpinned], [])
+    expect([...result.directives, ...result.constraints, ...result.consider]).toHaveLength(0)
   })
 
-  it('pinned engram with keyword overlap is boosted over non-pinned', () => {
+  it('pinned engram is prioritised ahead of non-pinned under a tight budget', () => {
     const pinned = makeEngram({
       id: 'ENG-PIN-002',
       pinned: true,
@@ -505,11 +448,8 @@ describe('injection engine', () => {
       id: 'ENG-NOPIN-002',
       statement: 'Always deploy using blue-green strategy',
     })
-    const promptLower = 'deploy the app'
-    const promptWords = new Set(promptLower.split(/\W+/).filter(w => w.length > 2))
-    const scorePinned = scoreEngram(pinned, promptLower, promptWords, [], undefined, false)
-    const scoreUnpinned = scoreEngram(unpinned, promptLower, promptWords, [], undefined, false)
-    expect(scorePinned).toBeCloseTo(scoreUnpinned * 2.0, 5)
+    const result = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [unpinned, pinned], [])
+    expect(result.directives[0].id).toBe('ENG-PIN-002')
   })
 
   // === Pinned engram budget cap (0.9.4) ===
@@ -625,79 +565,6 @@ describe('an inferred memory does not look like a stated one (#963, #958)', () =
   })
 })
 
-describe('spread_drops counter', () => {
-  const makeEngram = (overrides: Partial<any> = {}) => EngramSchema.parse({
-    id: 'ENG-2026-0319-001',
-    statement: 'deploy the system carefully',
-    type: 'behavioral',
-    scope: 'global',
-    status: 'active',
-    ...overrides,
-  })
-
-  it('absent when no associations exist', () => {
-    const e = makeEngram({ id: 'ENG-2026-0319-001', statement: 'always deploy carefully on every deploy' })
-    const result = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [e], [])
-    expect(result.spread_drops).toBeUndefined()
-  })
-
-  it('counts dropped_unresolvable for association targets not in engramMap', () => {
-    const e = makeEngram({
-      id: 'ENG-2026-0319-001',
-      statement: 'always deploy carefully on every deploy',
-      associations: [{ target_type: 'engram', target: 'ENG-GHOST-001', type: 'semantic', strength: 0.8 }],
-    })
-    const result = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [e], [])
-    expect(result.spread_drops?.dropped_unresolvable).toBe(1)
-    expect(result.spread_drops?.dropped_retired).toBe(0)
-  })
-
-  it('counts dropped_retired for association targets with non-active status', () => {
-    const directive = makeEngram({
-      id: 'ENG-2026-0319-001',
-      statement: 'always deploy carefully on every deploy',
-      associations: [{ target_type: 'engram', target: 'ENG-2026-0319-002', type: 'semantic', strength: 0.8 }],
-    })
-    const retired = makeEngram({
-      id: 'ENG-2026-0319-002',
-      statement: 'old deploy rule',
-      status: 'retired',
-    })
-    const result = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [directive, retired], [])
-    expect(result.spread_drops?.dropped_retired).toBe(1)
-    expect(result.spread_drops?.dropped_unresolvable).toBe(0)
-  })
-
-  it('counts both kinds independently when both occur', () => {
-    const directive = makeEngram({
-      id: 'ENG-2026-0319-001',
-      statement: 'always deploy carefully on every deploy',
-      associations: [
-        { target_type: 'engram', target: 'ENG-GHOST-001', type: 'semantic', strength: 0.8 },
-        { target_type: 'engram', target: 'ENG-2026-0319-002', type: 'semantic', strength: 0.7 },
-      ],
-    })
-    const retired = makeEngram({
-      id: 'ENG-2026-0319-002',
-      statement: 'old deploy rule',
-      status: 'retired',
-    })
-    const result = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [directive, retired], [])
-    expect(result.spread_drops?.dropped_unresolvable).toBe(1)
-    expect(result.spread_drops?.dropped_retired).toBe(1)
-  })
-
-  it('does not count non-engram association targets', () => {
-    const e = makeEngram({
-      id: 'ENG-2026-0319-001',
-      statement: 'always deploy carefully on every deploy',
-      associations: [{ target_type: 'document', target: '/docs/deploy.md', type: 'semantic', strength: 0.8 }],
-    })
-    const result = selectAndSpread({ prompt: 'deploy', maxTokens: 5000 }, [e], [])
-    expect(result.spread_drops).toBeUndefined()
-  })
-})
-
 describe('estimateTokens measures the rendered form (#1145)', () => {
   const mk = (o: Record<string, unknown> = {}) => EngramSchema.parse({
     id: 'ENG-2026-1145-001',
@@ -744,7 +611,7 @@ describe('estimateTokens measures the rendered form (#1145)', () => {
     // emitting a field the estimate ignores, the budget silently stops
     // describing the context — the defect this replaced.
     const e = mk({ rationale: 'A force-push rewrites history other clones already fetched.', domain: 'git.safety' })
-    const r = selectAndSpread({ prompt: 'force-push protected branch', maxTokens: 5000 }, [e as never], [])
+    const r = selectUnified({ prompt: 'force-push protected branch', maxTokens: 5000 }, [e as never], [])
     const wire = [...r.directives, ...r.constraints, ...r.consider][0]
     const rendered = formatWithLayer([wire], 3).length / 4
     const estimated = estimateTokens(e)
@@ -766,7 +633,7 @@ describe('constraints render with full context (#1144)', () => {
       rationale: 'Nobody is on call over the weekend to roll it back.',
       type: 'behavioral', scope: 'global', status: 'active',
     })
-    const r = selectAndSpread({ prompt: 'deploy on friday', maxTokens: 5000 }, [rule as never], [])
+    const r = selectUnified({ prompt: 'deploy on friday', maxTokens: 5000 }, [rule as never], [])
     expect(r.constraints.length).toBe(1)
     const text = formatWithLayer(r.constraints, assignLayer('constraints'))
     expect(text).toContain('Never deploy on a Friday')

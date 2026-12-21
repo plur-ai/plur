@@ -25,7 +25,7 @@ async function seed(plur: Plur) {
 }
 const reads = (p: Plur, o: { scope?: string; requester?: Requester; session?: string }) => Promise.all([
   p.recall(Q, o).then(r => r.map(e => e.id)), p.recallHybrid(Q, o).then(r => r.map(e => e.id)), p.list(o).then(r => r.map(e => e.id)),
-  p.inject(Q, { ...o, dial_session: o.session, mode: 'unified' }).then(r => r.injected_ids), p.inject(Q, { ...o, dial_session: o.session, mode: 'legacy' }).then(r => r.injected_ids),
+  p.inject(Q, { ...o, dial_session: o.session, mode: 'unified' }).then(r => r.injected_ids),
 ])
 
 describe('agent isolation', () => {

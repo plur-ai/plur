@@ -249,6 +249,47 @@ export const MeasuredUnderSchema = z.object({
 
 export type MeasuredUnder = z.infer<typeof MeasuredUnderSchema>
 
+// === Open Engram Standard v2.1: Epistemic status & namespaced verticals ===
+
+/** Valid vertical namespace identifier (`^[a-z][a-z0-9_-]{1,31}$`). */
+export const VERTICAL_NAMESPACE_RE = /^[a-z][a-z0-9_-]{1,31}$/
+
+/** Epistemic standing of an assertion; falsified/inconclusive engrams remain active so negative knowledge stays recallable. */
+export const EpistemicStatusSchema = z.enum([
+  'untested',
+  'inconclusive',
+  'confirmed',
+  'falsified',
+]).describe('Epistemic standing of the claim. Falsified and inconclusive claims stay status=active so negative knowledge remains recallable and stops agents from repeating disproven paths.')
+
+/** Why an experimental or operational claim failed or proved inconclusive. */
+export const EpistemicFailureCauseSchema = z.enum([
+  'hypothesis_false',
+  'sample_insufficient',
+  'measurement_error',
+  'implementation_defect',
+]).describe('Categorized cause when epistemic.status is falsified or inconclusive.')
+
+export const EpistemicSchema = z.object({
+  status: EpistemicStatusSchema,
+  failure_cause: EpistemicFailureCauseSchema.optional(),
+  evidence_refs: z.array(z.string()).optional()
+    .describe('Pointers (IDs, URLs, commits, papers, experiment logs) supporting this epistemic status.'),
+  contradictory_refs: z.array(z.string()).optional()
+    .describe('Pointers to evidence that contradicts or falsifies the claim.'),
+}).describe('Structured epistemic state of the claim (Open Engram Standard v2.1). Orthogonal to lifecycle status and commitment.')
+
+/** Namespaced vertical extension bags; each key is a lowercase vertical identifier (`^[a-z][a-z0-9_-]{1,31}$`). */
+export const VerticalsSchema = z.record(
+  z.string().regex(VERTICAL_NAMESPACE_RE),
+  z.record(z.string(), z.unknown()),
+).describe('Namespaced domain-vertical metadata (Open Engram Standard v2.1), e.g. { "trading": { ... }, "healthcare": { ... } }. Core preserves namespaces opaquely across storage, packs, hooks, and wire transport.')
+
+export type EpistemicStatus = z.infer<typeof EpistemicStatusSchema>
+export type EpistemicFailureCause = z.infer<typeof EpistemicFailureCauseSchema>
+export type Epistemic = z.infer<typeof EpistemicSchema>
+export type Verticals = z.infer<typeof VerticalsSchema>
+
 // === Main Engram Schema ===
 
 export const EngramSchema = z.object({
@@ -418,6 +459,16 @@ export const EngramSchema = z.object({
 
   /** Measurement context for numeric/benchmark claims (skipped/floored by tension scan when configs differ). */
   measured_under: MeasuredUnderSchema.optional(),
+
+  /** Namespaced domain-vertical extension bags (Open Engram Standard v2.1). */
+  verticals: VerticalsSchema.optional(),
+
+  /** Epistemic standing of the claim (Open Engram Standard v2.1). */
+  epistemic: EpistemicSchema.optional(),
+
+  /** Conditions under which this claim or falsified result should be re-evaluated (Open Engram Standard v2.1). */
+  reconsider_when: z.array(z.string()).optional()
+    .describe('Explicit trigger conditions under which a claim or falsified experiment should be revisited (e.g. "when context window exceeds 1M tokens").'),
 })
 
 /** Runtime schema with `.passthrough()` to preserve unknown fields while `Engram` keeps strict TS types. */

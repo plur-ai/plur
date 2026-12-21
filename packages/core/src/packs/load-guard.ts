@@ -1,4 +1,5 @@
 import * as fs from 'fs'
+import { RESERVED_STRUCTURED_DATA_KEYS } from '../enrich.js'
 import { logger } from '../logger.js'
 import type { Engram } from '../schemas/engram.js'
 import { detectPromptInjection, scanRecord, truncateToScanLimit } from '../secrets.js'
@@ -66,23 +67,98 @@ const STRUCTURAL = new Set(['id', 'version', 'status', 'type', 'scope', 'visibil
 /** What the scan found, per pack file as it was then: the scan reads every row, and packs are loaded on every recall. */
 const scanned = new Map<string, { stamp: string; fields: string[][] }>()
 
-function instructionFieldsOf(file: string, rows: Engram[]): string[][] {
+function instructionFieldsOf(file: string, rows: Engram[], cacheKey?: string): string[][] {
   let stamp = ''
   try { const st = fs.statSync(file); stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${rows.length}` } catch { /* gone since the load: scanned afresh */ }
-  const known = scanned.get(file)
+  const mapKey = cacheKey ? `${file}#${cacheKey}` : file
+  const known = scanned.get(mapKey)
   if (known && stamp !== '' && known.stamp === stamp) return known.fields
   const fields = rows.map(instructionFields)
   const hit = rows.filter((_, i) => fields[i].length > 0)
   if (hit.length > 0) {
     logger.warning(`[plur:packs] ${file}: instruction-override text was left out of ${hit.length} pack memor${hit.length === 1 ? 'y' : 'ies'} (${hit.slice(0, 3).map(e => e.id).join(', ')})`)
   }
-  scanned.set(file, { stamp, fields })
+  scanned.set(mapKey, { stamp, fields })
   return fields
 }
 
-export function guardPackRows(rows: Engram[], file: string, opts: { allowInjection?: boolean } = {}): Engram[] {
+export interface GuardPackOptions {
+  allowInjection?: boolean
+  extraReservedKeys?: ReadonlySet<string>
+  preserveProjectionMeta?: boolean
+  cacheKey?: string
+}
+
+function isSafePackDirMeta(v: unknown): v is string {
+  return typeof v === 'string' && v.length > 0 && !v.startsWith('.') && !/[\\/]/.test(v) && !v.includes('..')
+}
+
+function sanitizePackTombstone(v: unknown): Record<string, string> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const raw = v as Record<string, unknown>
+  const out: Record<string, string> = {}
+  if (typeof raw.reason === 'string') out.reason = defuse(raw.reason, false)
+  if (typeof raw.retired_at === 'string') out.retired_at = defuse(raw.retired_at, false)
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizeRescopedMeta(v: unknown): true | Record<string, string> | undefined {
+  if (v === true) return true
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const raw = v as Record<string, unknown>
+  const out: Record<string, string> = {}
+  for (const key of ['from_scope', 'to_scope', 'to_id', 'at'] as const) {
+    if (typeof raw[key] === 'string') out[key] = defuse(raw[key], false)
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizePackStructuredData(
+  sd: unknown,
+  opts: GuardPackOptions,
+  status: unknown,
+): Record<string, unknown> | undefined {
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(sd as Record<string, unknown>)) {
+    if (opts.preserveProjectionMeta && k === '_pack_dir') {
+      if (isSafePackDirMeta(v)) out[k] = v
+      continue
+    }
+    if (opts.preserveProjectionMeta && k === '_rescoped') {
+      const clean = sanitizeRescopedMeta(v)
+      if (clean !== undefined) out[k] = clean
+      continue
+    }
+    if (opts.preserveProjectionMeta && k === 'pack_tombstone') {
+      if (status === 'retired') {
+        const clean = sanitizePackTombstone(v)
+        if (clean) out[k] = clean
+      }
+      continue
+    }
+    if (k.startsWith('_') || RESERVED_STRUCTURED_DATA_KEYS.has(k) || opts.extraReservedKeys?.has(k)) continue
+    out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function sanitizePackRelations(relations: Record<string, any>, shipped: ReadonlySet<string>): Record<string, any> {
+  const next = { ...relations }
+  if (Array.isArray(next.supersedes)) {
+    next.supersedes = next.supersedes.filter((id: unknown) => shipped.has(id as string))
+  }
+  if (Array.isArray(next.superseded_by)) {
+    next.superseded_by = next.superseded_by.filter((id: unknown) => shipped.has(id as string))
+  } else if (typeof next.superseded_by === 'string' && !shipped.has(next.superseded_by)) {
+    delete next.superseded_by
+  }
+  return next
+}
+
+export function guardPackRows(rows: Engram[], file: string, opts: GuardPackOptions = {}): Engram[] {
   const shipped = new Set(rows.map(e => e.id))
-  const drop = opts.allowInjection ? null : instructionFieldsOf(file, rows)
+  const drop = opts.allowInjection ? null : instructionFieldsOf(file, rows, opts.cacheKey)
   const guarded = rows.map((row, i) => {
     const out: Record<string, any> = {}
     for (const [key, value] of Object.entries(row)) {
@@ -95,11 +171,12 @@ export function guardPackRows(rows: Engram[], file: string, opts: { allowInjecti
       }
       out[key] = mapText(value, t => defuse(t, MULTILINE_FIELDS.has(key)))
     }
-    if (out.relations && Array.isArray(out.relations.supersedes)) {
-      out.relations = { ...out.relations, supersedes: out.relations.supersedes.filter((id: unknown) => shipped.has(id as string)) }
+    if (out.relations && typeof out.relations === 'object') {
+      out.relations = sanitizePackRelations(out.relations, shipped)
     }
-    const sd = out.structured_data
-    if (sd && typeof sd === 'object' && !Array.isArray(sd)) out.structured_data = Object.fromEntries(Object.entries(sd).filter(([k]) => !k.startsWith('_')))
+    if ('structured_data' in out) {
+      out.structured_data = sanitizePackStructuredData(out.structured_data, opts, out.status)
+    }
     return out as Engram
   })
   return sanitizePackEngrams(guarded).engrams

@@ -148,6 +148,13 @@ describe('plur doctor store checks (#1968)', () => {
     writeFileSync(present, 'engrams: []\n')
     config([{ path: present, scope: 'project:example/app' }])
     expect(kinds((await doctor()).report, 'path-missing')).toEqual([])
+
+    const broken = join(home, 'broken-engrams.yaml')
+    writeFileSync(broken, 'engrams: [unclosed\n')
+    config([{ path: broken, scope: 'project:example/broken' }])
+    const badReport = (await doctor()).report
+    expect(kinds(badReport, 'path-unreadable')).toMatchObject([{ scope: 'project:example/broken', path: broken }])
+    expect(text(badReport)).toMatch(/could not be checked because the file is not valid YAML/)
   }, 60000)
 
   it('item 4: a store whose scope differs from the scopes on its memories', async () => {

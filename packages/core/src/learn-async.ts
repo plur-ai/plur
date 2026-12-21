@@ -95,6 +95,8 @@ export interface LearnAsyncDeps {
   now?: () => Date
   /** Content hash dedup against all engrams. Scope-aware: only matches same scope. */
   hashDedup: (statement: string, scope?: string, context?: LearnContext) => Promise<Engram | null>
+  /** True when the incoming save carries new metadata/rationale that an exact hash match must not swallow. */
+  hasNewContent?: (hit: Engram, context?: LearnContext) => boolean
   /** Is this memory for the same readers as the save? Only then may the save change it or be folded into it. */
   sameReaders?: (engram: Engram, context?: LearnContext) => boolean
   /** Hybrid recall for semantic similarity. */
@@ -457,6 +459,9 @@ export async function learnAsync(
   // Step 1: Content hash fast-path (scope-aware)
   const hashMatch = await deps.hashDedup(statement, context?.scope, context)
   if (hashMatch) {
+    if (deps.hasNewContent?.(hashMatch, context)) {
+      return { engram: await deps.learn(statement, context), decision: 'ADD' }
+    }
     const r = deps.reinforce ? await deps.reinforce(hashMatch, statement, context) : null
     if (r) return { engram: r.engram, decision: r.decision, ...(r.decision === 'ADD' ? {} : { existing_id: r.engram.id }) }
     return { engram: hashMatch, decision: 'NOOP', existing_id: hashMatch.id }

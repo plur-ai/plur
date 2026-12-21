@@ -33,6 +33,12 @@ Checked against integration/0.25.0 (2026-12-06), by reading the diff since 0.24.
 Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `store/async-lock.ts`
 changed only `LockLostError` to extend `PlurError`; lock acquire, steal, heartbeat, and
 release behaviour is unchanged.
+
+Checked against 0.26.0 (2026-12-21): still holds. `sync-interrupted.ts` updated its
+`SIBLING_STRIP_FILES` import source; `migrations/runner.ts` extracted `otherLocalStores`
+into `migrations/local-stores.ts` (re-exported unchanged) and imported `storeFileMode`
+from `store-access.ts`; `store/async-lock.ts` removed unused `publishLockFileSync`.
+No sync recovery, migration, or lock transition changed.
 -/
 
 namespace PlurSpec.Persistence

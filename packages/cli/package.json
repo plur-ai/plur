@@ -26,6 +26,9 @@
     "@types/node": "^25.5.0",
     "better-sqlite3": "^12.0.0",
     "@plur-ai/ui": "workspace:*",
+    "@plur-ai/ext-graph": "workspace:*",
+    "@plur-ai/ext-harness-audit": "workspace:*",
+    "@plur-ai/ext-importers": "workspace:*",
     "@types/js-yaml": "^4.0.9",
     "@plur-ai/gateway": "workspace:*"
   },

@@ -64,7 +64,7 @@ describe('skills are packaged', () => {
 
   it('carries a version stamp, so release.sh bumping it means something', () => {
     const skill = readFileSync(join(DIST_SKILLS, 'plur-create-engrams', 'SKILL.md'), 'utf-8')
-    expect(skill).toMatch(/^version:\s*\d+\.\d+\.\d+$/m)
+    expect(skill).toMatch(/^  version:\s*"\d+\.\d+\.\d+"$/m)
   })
 })
 

@@ -3,7 +3,7 @@ import { FORGOTTEN_TEXT } from '../forgotten-quotes.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { resolve } from 'path'
 import { namespaceEngramId } from '../engrams.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { Engram } from '../schemas/engram.js'
@@ -322,7 +322,7 @@ export const tensionsMethods: TensionsMethods & ThisType<Plur> = {
     const foundInPrimary = await this._mutatePrimaryRow(id, ({ engram }) => {
       // A save queued from a remote-only folder is delivered or forgotten,
       // never retired into a permanent local row.
-      if (Plur._isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
+      if (isRemoteOnlyQueued(engram)) throw this._queuedStaysRemote(engram)
       stamp(engram)
       return { write: true, result: engram, afterWrite: () => recordRetired(engram) }
     }, { loadAll: true })

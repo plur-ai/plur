@@ -1,0 +1,58 @@
+{
+  "name": "@plur-ai/ext-graph",
+  "version": "0.26.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "plur": {
+    "extension": {
+      "name": "plur-graph",
+      "permissions": [
+        "memory-text",
+        "operations"
+      ],
+      "hooks": []
+    }
+  },
+  "peerDependencies": {
+    "@plur-ai/core": ">=0.26.0"
+  },
+  "devDependencies": {
+    "@plur-ai/core": "workspace:*",
+    "@types/node": "^25.5.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "description": "First-party PLUR extension: animated offline HTML knowledge graph viewer and anonymised export",
+  "keywords": [
+    "plur",
+    "plur-extension",
+    "graph",
+    "visualization",
+    "memory",
+    "ai"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ext-graph"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

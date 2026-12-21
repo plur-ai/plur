@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { isTransientPackDir, loadPack } from '../engrams.js'
+import { isTransientPackDir, loadPack } from './load.js'
 import { FLAT_ARCHIVE_DIRNAME, isPackUrl } from './download.js'
 import { type RegistryEntry, loadRegistry, onDiskEntryName } from './registry.js'
 
@@ -10,7 +10,7 @@ import { type RegistryEntry, loadRegistry, onDiskEntryName } from './registry.js
  */
 
 // PLUR's own entries in the packs directory are never a pack, and only a real directory is.
-export const RESERVED_PACK_ENTRY = /^registry\.yaml(\..*)?$/i
+export const RESERVED_PACK_ENTRY = /^(registry|projected-engrams)\.yaml(\..*)?$/i
 
 let transientSeq = 0
 

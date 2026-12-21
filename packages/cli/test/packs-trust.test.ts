@@ -54,7 +54,7 @@ it('a person installing or listing packs reads that they are not signed and what
   const hash = createHash('sha256').update(readFileSync(join(source, 'SKILL.md'))).update(readFileSync(join(source, 'engrams.yaml')))
   writeFileSync(join(source, 'INTEGRITY'), `sha256:${hash.digest('hex')}\n`)
   expect(await text('list')).not.toMatch(UNSIGNED)
-  for (const out of [await text('install', source), await text('list')]) {
+  for (const out of [await text('install', source, '--accept-global'), await text('list')]) {
     expect(out).toMatch(UNSIGNED)
     expect(out).toMatch(SCAN)
   }

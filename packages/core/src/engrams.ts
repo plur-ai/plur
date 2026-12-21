@@ -6,7 +6,7 @@ import { EngramSchemaPassthrough, type Engram } from './schemas/engram.js'
 import { heartbeatHeldLocks } from './store/async-lock.js'
 import { logger } from './logger.js'
 import { atomicWrite, _atomicWriteAcl } from './atomic-write.js'
-import { recordLastWritten } from './backup.js'
+import { recordLastWritten } from './backup-marker.js'
 import { normalizeEngramInput } from './normalize-engram.js'
 import { appendHistoryBatch, readRekeyedPairs, type HistoryEvent } from './history.js'
 import {
@@ -20,7 +20,7 @@ import {
   heldEngramsFor, heldRecoveryPath, mergeHeldRecords, readHeldMergeRenames,
   readHeldRecovery, writeHeldRecovery, type HeldFile,
 } from './sync-held.js'
-import { isTransientPackDir, loadAllPacks, loadPack, type LoadedPack } from './packs/load.js'
+export type { LoadedPack } from './packs/load.js'
 import { PlurError } from './errors.js'
 
 export {
@@ -34,7 +34,6 @@ export {
   heldRecoveryPath, mergeHeldRecords, readHeldMergeRenames, readHeldRecovery,
   writeHeldRecovery, type HeldFile,
 }
-export { isTransientPackDir, loadAllPacks, loadPack, type LoadedPack }
 
 /**
  * Error thrown when the engram file exists but cannot be read as engrams.

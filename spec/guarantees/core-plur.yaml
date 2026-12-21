@@ -784,13 +784,6 @@ anchors:
       - >-
         packages/core/test/formal-inject-budget-injection.test.ts::the workspace dial scope is never recorded as a
         session
-  packages/core/src/injection/format.ts#legacySelection.grantedScopes:
-    kind: guarantee
-    rule: Mounted-store visibility grants never widen the caller's scope authorization list during injection.
-    tests:
-      - "packages/core/test/scope-pushdown.test.ts::#775 SECURITY: grants never widen the scopes authorization allow-list"
-    promises:
-      - PRV-3
   packages/core/src/plur/injection.ts#st:
     kind: guarantee
     rule: Embeddings the user turned off are never flagged as a degraded injection.
@@ -803,6 +796,27 @@ anchors:
     rule: A pack memory is scored once in injection, by the pack rules, never a second time under the personal rules.
     tests:
       - packages/core/test/pack-double-injection.test.ts::one pack engram, no personal engrams → exactly one injection
+  packages/core/src/injection/format.ts#projected:
+    kind: guarantee
+    rule: Projected pack membership is computed before scope filtering so a pack projected into a narrower scope never falls back to its raw global disk artifact.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::uses projected rows during inject() — never
+        resurrects forgotten rows or leaks --scope (#1023, #1024, A-01)
+  packages/core/src/packs/projection.ts#projectedPackMembership:
+    kind: guarantee
+    rule: Projected pack membership tracks install directory when recorded so parallel same-named packs never collide, and retains retired rows so forgotten pack memories stay retired.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::uses projected rows during inject() — never
+        resurrects forgotten rows or leaks --scope (#1023, #1024, A-01)
+  packages/core/src/plur/pack-projection.ts#feedbackPackWithoutMutatingArtifact:
+    kind: guarantee
+    rule: Rating an unprojected legacy pack projects the full pack into projected-engrams.yaml without mutating the disk artifact, so sibling engrams never vanish.
+    tests:
+      - >-
+        packages/core/test/pack-projection-1023-1024-1026.test.ts::rating 1 engram of an unprojected legacy pack projects
+        all sibling rows without vanishing them (A-02)
   packages/core/src/plur/learn-dedup.ts#applyRecurrenceMutation:
     kind: guarantee
     rule: The recurrence ladder never widens a memory bound for a team store (including one still queued) to global.
@@ -1849,7 +1863,7 @@ anchors:
       - >-
         packages/core/test/rescope.test.ts::dedup on target (constraint 5): identical engram already at the target is
         idempotent success
-  packages/core/src/plur/consolidation.ts#blocks:
+  packages/core/src/consolidate-runner.ts#blocks:
     kind: guarantee
     rule: never merges authors.
     tests:
@@ -1979,3 +1993,24 @@ anchors:
     rule: "`remote`: a team server holds the target — apply refuses it."
     tests:
       - packages/core/test/rescope-plan.test.ts
+  packages/core/src/plur/pack-projection.ts#isSafeContainedFile:
+    kind: guarantee
+    rule: "Projected pack files and raw pack engrams.yaml must be regular non-symlink files contained directly inside their parent directory; fails closed on any symlink or escape."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+      - packages/core/test/pack-projection-1023-1024-1026.test.ts
+  packages/core/src/plur/pack-projection.ts#isPackRowVisibleInRemoteOnly:
+    kind: guarantee
+    rule: "In remote-only folders, only global packs and packs scoped within the folder's deliverable team scope are surfaced; local/personal and foreign-tenant packs are never visible."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+  packages/core/src/plur/store-io.ts#excludeProjected:
+    kind: guarantee
+    rule: "Projected pack membership is computed across all projected rows before remote-only scope filtering so forgotten or foreign-scoped packs never fall back to raw disk files."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+  packages/core/src/restore.ts#filterRestoredProjectedBytes:
+    kind: guarantee
+    rule: "Restoring packs/projected-engrams.yaml preserves live retired tombstones and post-backup projected rows so raw disk fallback never resurrects forgets or silently widens --scope back to global."
+    tests:
+      - packages/core/test/pack-projection-1023-1024-1026.test.ts

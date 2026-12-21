@@ -12,9 +12,9 @@ import { atomicWrite } from './atomic-write.js'
 import { engramStoreEntries, loadEngrams, namespaceEngramId, parseRecordArrayFile } from './engrams.js'
 import { withLock } from './file-lock.js'
 import { logger } from './logger.js'
-import { otherLocalStores } from './migrations/runner.js'
+import { otherLocalStores } from './migrations/local-stores.js'
 import { loadPrimaryRows } from './outbox-store.js'
-import { storeFileMode } from './sync.js'
+import { storeFileMode } from './store-access.js'
 import { FORGOTTEN_TEXT } from './withheld-text.js'
 
 export { FORGOTTEN_TEXT }

@@ -44,7 +44,7 @@ const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])]
 function claimed(entry: Raw): { host: string | null; paths: Record<string, string> } {
   const d = obj(entry.discovery) ?? {}
   return {
-    host: typeof d.gitlab_host === 'string' ? d.gitlab_host : null,
+    host: typeof d.code_host === 'string' ? d.code_host : (typeof d.gitlab_host === 'string' ? d.gitlab_host : null),
     paths: Object.fromEntries(Object.entries(obj(d.project_paths) ?? {}).filter((p): p is [string, string] => typeof p[1] === 'string')),
   }
 }

@@ -797,6 +797,22 @@ node -e "
 echo "  ✓ packages/langchain-js/package.json"
 set_plugin_core_floor langchain-js
 
+# First-party extensions (@plur-ai/ext-*): always at the release version and
+# require at least this release's @plur-ai/core peer floor (A-11).
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
+  node -e '
+    const fs = require("fs");
+    const [p, v] = process.argv.slice(1);
+    const data = JSON.parse(fs.readFileSync(p, "utf8"));
+    data.version = v;
+    if (data.peerDependencies && data.peerDependencies["@plur-ai/core"]) {
+      data.peerDependencies["@plur-ai/core"] = ">=" + v;
+    }
+    fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
+  ' "./packages/$ext/package.json" "$VERSION"
+  echo "  ✓ packages/$ext/package.json (version + @plur-ai/core >=$VERSION)"
+done
+
 # The lockfile now names the new floors; prove it still installs as committed,
 # from the local store, before anything is built from it.
 if [ -n "$CLAW_VERSION$DSH_VERSION$OPENCODE_VERSION" ]; then
@@ -856,9 +872,9 @@ echo "  ✓ packages/hermes/plur_hermes/skills/plur-memory.SKILL.md"
 # releases behind. The checklist listed them; no code acted on it.
 sed -i '' "s/^version: .*/version: $VERSION/" packages/hermes/plugin.yaml
 echo "  ✓ packages/hermes/plugin.yaml"
-sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-memory/SKILL.md
+sed -i '' "s/^  version: .*/  version: \"$VERSION\"/" skills/plur-memory/SKILL.md
 echo "  ✓ skills/plur-memory/SKILL.md"
-sed -i '' "s/^version: .*/version: $VERSION/" skills/plur-create-engrams/SKILL.md
+sed -i '' "s/^  version: .*/  version: \"$VERSION\"/" skills/plur-create-engrams/SKILL.md
 echo "  ✓ skills/plur-create-engrams/SKILL.md"
 
 # plur-hermes imports the CLI bridge from plur-memory, and plur-langchain calls its newer
@@ -1232,6 +1248,9 @@ if [ -n "$OPENCODE_VERSION" ]; then
   preflight_check opencode "$OPENCODE_VERSION" || PREFLIGHT_OK=false
 fi
 preflight_check langchain "$VERSION" || PREFLIGHT_OK=false
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
+  preflight_check "$ext" "$VERSION" || PREFLIGHT_OK=false
+done
 if [ "$PREFLIGHT_OK" != true ]; then
   echo ""
   echo "✗ Pre-flight failed — nothing committed, tagged, or published."
@@ -1601,6 +1620,9 @@ if [ -n "$OPENCODE_VERSION" ]; then
   promote_latest "@plur-ai/opencode@$OPENCODE_VERSION"
 fi
 promote_latest "@plur-ai/langchain@$VERSION"
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
+  promote_latest "@plur-ai/$ext@$VERSION"
+done
 echo ""
 
 # --- 6. Publish PyPI ---
@@ -1850,8 +1872,12 @@ verify_pins() {
   elif [ -n "$next" ]; then echo "  ✓ $pkg next=$want"; fi
 
   # Published dependency on core must be the core we just shipped. The plugins
-  # declare a range instead; the --post check below judges them.
-  case "$pkg" in @plur-ai/core|@plur-ai/claw|@plur-ai/dsh|@plur-ai/opencode) want_core_pin=false ;; *) want_core_pin=true ;; esac
+  # and first-party extensions declare a range instead; the --post check below judges plugins.
+  case "$pkg" in
+    @plur-ai/core|@plur-ai/claw|@plur-ai/dsh|@plur-ai/opencode) want_core_pin=false ;;
+    @plur-ai/ext-*) want_core_pin=false ;;
+    *) want_core_pin=true ;;
+  esac
   if [ "$want_core_pin" = true ]; then
     deps=$(npm view "$pkg@$want" dependencies --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const d=JSON.parse(s)||{};console.log(d["@plur-ai/core"]||"")}catch{console.log("")}})')
     if [ -n "$deps" ]; then
@@ -1871,6 +1897,9 @@ if [ -n "$CLAW_VERSION" ]; then
   verify_pins "@plur-ai/claw" "$CLAW_VERSION"
 fi
 verify_pins "@plur-ai/langchain" "$VERSION"
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
+  verify_pins "@plur-ai/$ext" "$VERSION"
+done
 # Every plugin's published `latest`, released in this run or not, must accept
 # the core just shipped. Exit 1 = it does not; exit 2 = could not check.
 POST_RANGE_STATUS=0
@@ -1906,6 +1935,9 @@ if [ -n "$OPENCODE_VERSION" ]; then
   NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/opencode@$OPENCODE_VERSION"
 fi
 NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/langchain@$VERSION"
+for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
+  NPM_PUBLISHED="$NPM_PUBLISHED @plur-ai/$ext@$VERSION"
+done
 echo "  npm: $NPM_PUBLISHED"
 if [ -n "$PYPI_PENDING" ]; then
   echo "  PyPI: nothing uploaded (see below)"

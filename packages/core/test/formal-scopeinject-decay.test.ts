@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest'
 import { decayedStrength, daysSince, confidenceDecay } from '../src/decay.js'
-import { selectAndSpread } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 describe('decay with an unparseable timestamp', () => {
@@ -28,7 +28,7 @@ describe('decay with an unparseable timestamp', () => {
     })
     const bad = mk('ENG-2026-0920-601', 'yesterday-ish')
     const ok = mk('ENG-2026-0920-602', '2026-09-20')
-    const r = selectAndSpread({ prompt: 'deploy release script' }, [bad as never, ok as never], [])
+    const r = selectUnified({ prompt: 'deploy release script' }, [bad as never, ok as never], [])
     expect([...r.directives, ...r.constraints, ...r.consider].map(e => e.id)).toContain(bad.id)
   })
 

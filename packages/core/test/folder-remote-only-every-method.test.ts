@@ -147,10 +147,10 @@ describe('every public Plur method in a remote-only folder', () => {
       listPinned: [], hardTierCap: [], pinnedQuota: [], repairContentHashes: [{ apply: true }],
       forget: [pid], rescope: [pid, 'local'], compact: [], reindex: [], reindexAsync: [], lastIndexError: [], waitForIndex: [],
       capture: ['client session'], timeline: [], ingest: ['Always run the team integration checks before merging.'],
-      previewPack: [pack], installPack: [pack], uninstallPack: ['pack-src'],
+      previewPack: [pack], installPack: [pack], updatePack: ['pack-src', { scope: TEAM }], uninstallPack: ['pack-src'], migratePackProjections: [],
       exportPack: [[], join(base, 'export-out'), { name: 'x', version: '1.0', license: 'MIT' }], listPacks: [],
       migratePackIntegrity: [{ dryRun: true }], getStorageRoot: [], sync: [], syncStatus: [], outboxCount: [], listOutbox: [],
-      outboxSummary: [], flushOutbox: [{ force: true }], episodeToEngram: [episode.id], getEngramHistory: [pid],
+      outboxSummary: [], flushOutbox: [{ force: true }], episodeToEngram: [episode.id], getEngramHistory: [pid], associationHistory: [],
       reportFailure: [pid, 'it failed'], status: [], receipt: [], listTensions: [], suppressedTensionPairKeys: [],
       recordTensions: [[{ id_a: pid, id_b: pinned.id, statement_a: 'a', statement_b: 'b', confidence: 0.9, reason: 'x' }]],
       confirmTension: [tensionId], dismissTension: [tensionId], resolveTension: [tensionId, pid], hasUnresolvedTension: [pid],
@@ -178,9 +178,8 @@ describe('every public Plur method in a remote-only folder', () => {
       beginChange: ['test.kind'], undoChange: ['CHG-none'], listChanges: [], getChange: ['CHG-none'], redactChangeJournal: [[pid]],
       // Retrieval and injection overhaul (W1/W5): reads config only.
       injectionSettings: [],
-      // Store consolidation (overhaul W6): planning and health read the personal store; apply writes it.
-      consolidatePlan: [{}], consolidateApply: [{ kind: 'plur.consolidate.plan', version: 1, plan_id: 'CPL-none', clusters: [] }],
-      storeHealth: [], reinforcementOf: [{}],
+      // Store consolidation (overhaul W6): plan, apply and health read/write the personal store.
+      consolidatePlan: [], consolidateApply: [{ kind: 'plur.consolidate.plan', version: 1, plan_id: 'P-1', created_at: '2026-11-10T00:00:00.000Z', updated_at: '2026-11-10T00:00:00.000Z', mode: 'full', threshold: 0.85, seed: '2026-11-10', seed_source: 'date', stats: { rows: 0, eligible: 0, excluded: {}, without_vector: 0, candidate_pairs: 0, clusters_found: 0, mixed_polarity: 0, protected: 0 }, clusters: [], progress: { decided: 0, pending: 0, complete: true, model_calls: 0, model_errors: 0 } }], storeHealth: [], reinforcementOf: [{}],
       // Rescope plans (W7) and enrichment (W10) read and rewrite personal rows.
       planRescope: [], applyRescopePlan: [{ version: 1, kind: 'plur.rescope-plan', created_at: '2026-11-10', considered: 0, items: [], unmapped: { count: 0, ids: [] } }],
       planEnrichment: [{ llm: async () => '[]', model: 'm' }],
@@ -240,6 +239,8 @@ describe('every public Plur method in a remote-only folder', () => {
       'countExtensionSlots', 'purgeExtensionSlots',
       // Reads and retires personal rows.
       'forgetMatching',
+      // Mutating local ~/.plur/packs/ and projected-engrams.yaml is refused in remote-only folders.
+      'installPack', 'updatePack', 'uninstallPack', 'migratePackProjections',
     ])
     const unexpected: string[] = []
     const leaks: string[] = []
@@ -351,7 +352,7 @@ describe('a queued remote-only save, acted on from outside the folder', () => {
       expect(r.structured_data?._outbox?.remote_only, label).toBe(true)
       expect(r.structured_data?._outbox?.target_scope, label).toBe(TEAM)
     }
-    await outside.forget(q.id, 'done', { scope: 'primary', force: true }).catch(() => {})
+    await outside.forget(q.id, 'done', { store: 'primary', force: true }).catch(() => {})
     expect(row(), 'forget deletes it outright').toBeUndefined()
   }, 120_000)
 })

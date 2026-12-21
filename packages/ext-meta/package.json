@@ -1,0 +1,61 @@
+{
+  "name": "@plur-ai/ext-meta",
+  "version": "0.26.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "plur": {
+    "extension": {
+      "name": "plur-meta",
+      "permissions": [
+        "memory-text",
+        "write-memories",
+        "model-calls",
+        "operations"
+      ],
+      "hooks": []
+    }
+  },
+  "peerDependencies": {
+    "@plur-ai/core": ">=0.26.0"
+  },
+  "devDependencies": {
+    "@plur-ai/core": "workspace:*",
+    "@types/js-yaml": "^4.0.0",
+    "@types/node": "^25.5.0",
+    "js-yaml": "^4.3.2"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "Apache-2.0",
+  "description": "First-party PLUR extension: cross-domain meta-engram extraction, structural alignment, hierarchy, and validation",
+  "keywords": [
+    "plur",
+    "plur-extension",
+    "meta-engrams",
+    "memory",
+    "ai"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ext-meta"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

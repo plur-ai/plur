@@ -8,12 +8,14 @@ import { withLock } from '../file-lock.js'
 import { withAsyncLock } from '../store/async-lock.js'
 import { rewriteQueuedRows } from '../outbox-store.js'
 import { atomicWrite, fsyncDir } from '../atomic-write.js'
-import { storeFileMode } from '../sync.js'
-import { ConfigUnreadableError, readConfig, readConfigDocument, updateConfigFile } from '../config.js'
+import { storeFileMode } from '../store-access.js'
+import { ConfigUnreadableError, readConfigDocument, updateConfigFile } from '../config.js'
 import { recordStoreSync, storeRecordMap } from '../history.js'
-import { findGitRoot, within } from '../git-probe.js'
 import { logger } from '../logger.js'
+import { otherLocalStores, type LocalStore } from './local-stores.js'
 import type { Migration } from './types.js'
+
+export { otherLocalStores, type LocalStore }
 import type { Engram } from '../schemas/engram.js'
 
 // Import all migrations in order
@@ -60,36 +62,6 @@ interface Target {
 }
 
 const primaryTarget = (engrams: string, config: string): Target => ({ engrams, config, backup: v => `${engrams}.bak.${v}` })
-
-const realOr = (path: string): string => { try { return fs.realpathSync(path) } catch { return resolve(path) } }
-
-/** `path`: the real file. `lock`: the spelling in config.yaml, which the engine locks. */
-export interface LocalStore {
-  path: string
-  lock: string
-  scope: string
-  readonly: boolean
-  /** In a git work tree other than the PLUR home: a project's file, which only `plur migrate` or a save rewrites. */
-  committed: boolean
-}
-
-/**
- * The local stores config.yaml names besides the primary one: files that
- * exist, each once. A remote store has no file here and is not migrated.
- */
-export function otherLocalStores(engramsPath: string, configPath: string): LocalStore[] {
-  const seen = new Set([realOr(engramsPath)])
-  const home = realOr(dirname(configPath))
-  const out: LocalStore[] = []
-  for (const s of readConfig(configPath).config.stores ?? []) {
-    if (!s.path || s.url || !fs.existsSync(s.path)) continue
-    const path = realOr(s.path)
-    if (seen.has(path)) continue
-    seen.add(path)
-    out.push({ path, lock: s.path, scope: s.scope, readonly: s.readonly === true, committed: !within(home, path) && findGitRoot(dirname(path)) !== null })
-  }
-  return out
-}
 
 /** Its backup goes to the PLUR home: beside the store it would sit in somebody's project, ready to be committed. */
 function otherTarget(store: LocalStore, configPath: string): Target {

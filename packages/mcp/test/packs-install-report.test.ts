@@ -65,7 +65,7 @@ describe('plur_packs_install reports what §5.6.5 requires', () => {
       engram('ENG-2026-0101-002', { pinned: true, commitment: 'locked' }),
       engram('ENG-2026-0101-003'),
     ])
-    const result = await tool('plur_packs_install').handler({ source: packDir }, plur) as Record<string, unknown>
+    const result = await tool('plur_packs_install').handler({ source: packDir, scope: 'project:test' }, plur) as Record<string, unknown>
     expect(result.success).toBe(true)
     expect(result.installed).toBe(3)
     expect(result.neutralized).toEqual({ pinned_stripped: 2, locked_downgraded: 1 })
@@ -82,7 +82,7 @@ describe('plur_packs_install reports what §5.6.5 requires', () => {
 
   it('reports zero for a pack that needed no neutralization', async () => {
     const packDir = writePack('clean', [engram('ENG-2026-0101-001')])
-    const result = await tool('plur_packs_install').handler({ source: packDir }, plur) as Record<string, unknown>
+    const result = await tool('plur_packs_install').handler({ source: packDir, scope: 'project:test' }, plur) as Record<string, unknown>
     expect(result.neutralized).toEqual({ pinned_stripped: 0, locked_downgraded: 0 })
   })
 

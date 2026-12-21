@@ -1,12 +1,11 @@
 ---
 name: plur-session-end
 description: Extract durable learnings at the end of a session. Saves corrections, preferences, and codebase patterns as engrams — nothing ephemeral, nothing sensitive.
-version: 1.0.0
 metadata:
-  hermes:
-    tags: [memory, learning, session-end, engrams, wrap-up]
-    category: productivity
-    requires_toolsets: []
+  version: "1.0.0"
+  hermes-tags: "memory, learning, session-end, engrams, wrap-up"
+  hermes-category: "productivity"
+  hermes-requires-toolsets: ""
 ---
 
 # PLUR Session End

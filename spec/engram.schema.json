@@ -915,6 +915,69 @@
       },
       "additionalProperties": true,
       "description": "Context under which a numeric or benchmark-derived measurement was taken. All fields optional — absent means unknown."
+    },
+    "verticals": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{1,31}$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {}
+      },
+      "description": "Namespaced domain-vertical metadata (Open Engram Standard v2.1), e.g. { \"trading\": { ... }, \"healthcare\": { ... } }. Core preserves namespaces opaquely across storage, packs, hooks, and wire transport."
+    },
+    "epistemic": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "untested",
+            "inconclusive",
+            "confirmed",
+            "falsified"
+          ],
+          "description": "Epistemic standing of the claim. Falsified and inconclusive claims stay status=active so negative knowledge remains recallable and stops agents from repeating disproven paths."
+        },
+        "failure_cause": {
+          "type": "string",
+          "enum": [
+            "hypothesis_false",
+            "sample_insufficient",
+            "measurement_error",
+            "implementation_defect"
+          ],
+          "description": "Categorized cause when epistemic.status is falsified or inconclusive."
+        },
+        "evidence_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pointers (IDs, URLs, commits, papers, experiment logs) supporting this epistemic status."
+        },
+        "contradictory_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Pointers to evidence that contradicts or falsifies the claim."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "description": "Structured epistemic state of the claim (Open Engram Standard v2.1). Orthogonal to lifecycle status and commitment."
+    },
+    "reconsider_when": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Explicit trigger conditions under which a claim or falsified experiment should be revisited (e.g. \"when context window exceeds 1M tokens\")."
     }
   },
   "required": [

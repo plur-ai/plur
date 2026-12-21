@@ -12,6 +12,7 @@ export const PackManifestSchema = z.object({
   tags: z.array(z.string()).default([]),
   metadata: z.object({
     id: z.string().optional().describe('Stable machine identifier for the pack.'),
+    version: z.string().optional().describe('Pack version under metadata (Agent Skills specification; preferred over top-level version).'),
     injection_policy: z.enum(['on_match', 'on_request', 'always']).default('on_match')
       .describe("When the loader is allowed to inject this pack's engrams."),
     match_terms: z.array(z.string()).default([]).describe('Keywords that gate on_match injection.'),

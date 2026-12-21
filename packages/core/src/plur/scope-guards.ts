@@ -1,7 +1,7 @@
 import { heldClaims } from '../server-claims.js'
 import { engramContentFields, learnContextContent } from '../content-fields.js'
 import { findSameContent, sameContent } from '../content-hash.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { ScopeRoutingConfig } from '../schemas/config.js'
@@ -21,9 +21,17 @@ import { hasRestrictedReaders, readersForSave, readersKey, type Readers } from '
 import { carriedTexts } from '../suppression-store.js'
 import { liftCommand } from './forget-matching.js'
 import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
+import { loadProjectedAndSecondary } from './pack-projection.js'
 
+import { knownExtensionNames } from '../extensions/slots.js'
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
+import {
+  validateEpistemic,
+  validateMeasuredUnder,
+  validateReconsiderWhen,
+  validateVerticals,
+} from '../verticals.js'
 
 type RoutedScopeMarker = { scope: string; confidence: number; reason: string }
 type UnscopedScopeResolution = { scope: string; routed: RoutedScopeMarker | null; refusedShared: RoutedScopeMarker | null }
@@ -69,6 +77,9 @@ export interface ScopeGuardsMethods {
 
   /** @internal */
   _guardSensitiveScope(statement: string, context?: LearnContext): Promise<SensitiveScopeGuardResult>
+
+  /** @internal */
+  _validateLearnMetadata(context: LearnContext | undefined): void
 
   /** @internal */
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined
@@ -350,15 +361,24 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     }
   },
 
+  _validateLearnMetadata(context: LearnContext | undefined): void {
+    validateLearnStructuredData(context?.structured_data, {
+      extraReservedKeys: knownExtensionNames(this.paths.root),
+    })
+    validateVerticals(context?.verticals)
+    validateEpistemic(context?.epistemic)
+    validateReconsiderWhen(context?.reconsider_when)
+    this._validatedMeasuredUnder(context)
+  },
+
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined {
     const raw = context?.measured_under
     if (raw === undefined || raw === null) return undefined
-    const parsed = MeasuredUnderSchema.safeParse(raw)
-    if (!parsed.success) {
-      const issues = parsed.error.issues.map(i => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ')
-      throw new TypeError(`plur.learn: invalid measured_under — ${issues}. Every dimension must be a string.`)
+    try {
+      return validateMeasuredUnder(raw)
+    } catch (err) {
+      throw new TypeError(`plur.learn: invalid measured_under — ${(err as Error).message}. Every dimension must be a string.`)
     }
-    return parsed.data
   },
 
   admitWrite(request: WriteRequest): WriteAdmission {
@@ -397,9 +417,9 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
         throw new TypeError(`plur.${fn}: pinned_priority must be an integer from 1 to 100, got ${String(p)}`)
       }
     }
-    // Body / kind / outcome only, validated before any lock or routing.
+    // Core structured fields + custom JSON keys and v2.1 metadata validated before any lock or routing.
     // `_buildEngramShape` validates again, so a direct call cannot skip it.
-    validateLearnStructuredData(context?.structured_data)
+    this._validateLearnMetadata(context)
     if (context?.actor !== undefined && context.actor !== 'owner' && context.actor !== 'agent') {
       throw new TypeError(`plur.${fn}: actor must be "owner" or "agent", got ${String(context.actor)}`)
     }
@@ -483,7 +503,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
   },
 
   async _hitHolder(hit: Engram, scope: string): Promise<'primary' | 'secondary' | 'own-remote' | 'pack' | 'readonly' | 'remote-cache'> {
-    if ((hit as any)._pack) return 'pack'
+    if ((hit as any)._pack || hit.pack) return 'pack'
     const storeScope = (hit as any)._storeScope as string | undefined
     if (storeScope === undefined) return 'primary'
     const info = await this._findEngramStore(hit.id, storeScope)
@@ -584,7 +604,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     const canDelegate = this._learnCanDelegate() && !this._remoteOnly
     const allEngrams = this._remoteOnly
       ? await this._writeDedupCorpus(scope)
-      : canDelegate ? await this._loadSecondaryAndPacks() : await this._loadAllEngrams()
+      : canDelegate ? await loadProjectedAndSecondary(this) : await this._loadAllEngrams()
     const { hashMatch } = await this._learnHashMatch(statement, scope, canDelegate, allEngrams, this._readersKeyOf(context))
     if (hashMatch) return hashMatch.id
     if (this._readersKeyOf(context)) return null

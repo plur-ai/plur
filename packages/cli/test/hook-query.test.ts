@@ -13,6 +13,7 @@ import { Plur } from '@plur-ai/core'
 import {
   contentWordCount, isEventLabel, readGitBranch, readLastUserTurns, buildHookQueryContext, scopeLabel,
 } from '../src/lib/hook-query.js'
+import { extractEventTask, eventSearchQuery } from '../src/lib/hook-event-plan.js'
 
 describe('content words and event labels', () => {
   it('counts content words, not stopwords, digits or punctuation', () => {
@@ -115,5 +116,24 @@ describe('vague prompt + stored session task retrieves the task engram', () => {
     const built = await plur.inject('do 1,2,3', { source: 'hook', query_context: context })
     expect(built.injected_ids).toContain(target.id)
     expect(built.query).toContain('invoice exporter')
+  })
+
+  it('strips synthetic event label prefixes before retrieval (#2030)', async () => {
+    expect(eventSearchQuery('subagent: deploy database migration')).toBe('deploy database migration')
+    expect(eventSearchQuery('agent: Explore check billing webhooks')).toBe('Explore check billing webhooks')
+    expect(eventSearchQuery('skill: security-audit')).toBe('security-audit')
+    expect(eventSearchQuery('subagent:')).toBe('subagent:')
+
+    const plur = new Plur({ path: dir })
+    const irrelevant = await plur.learn('Always log subagent lifecycle metrics to the subagent telemetry sink.', { scope: 'global', type: 'behavioral' })
+    const target = await plur.learn('Run alembic database migration dry-run before applying schema changes.', { scope: 'global', type: 'behavioral' })
+
+    const rawTask = extractEventTask({ tool_input: { description: 'alembic database migration' } }, 'subagent')
+    expect(rawTask).toBe('subagent: alembic database migration')
+    expect(isEventLabel(rawTask)).toBe(true)
+
+    const res = await plur.inject(eventSearchQuery(rawTask), { source: 'hook' })
+    expect(res.injected_ids).toContain(target.id)
+    expect(res.injected_ids).not.toContain(irrelevant.id)
   })
 })

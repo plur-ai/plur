@@ -578,7 +578,7 @@ describe('forget() — remote routing (issue #84)', () => {
     it('scope "primary" retires the local engram and never touches the remote', async () => {
       const plur = await warmedCollision('ENG-COLLIDE-002')
 
-      await plur.forget('ENG-COLLIDE-002', 'local is stale', { scope: 'primary' })
+      await plur.forget('ENG-COLLIDE-002', 'local is stale', { store: 'primary' })
 
       expect(deleteCalls().length).toBe(0)
       const local = await plur.getById('ENG-COLLIDE-002')
@@ -588,7 +588,7 @@ describe('forget() — remote routing (issue #84)', () => {
     it('an explicit remote scope retires there, leaving the local engram alone', async () => {
       const plur = await warmedCollision('ENG-COLLIDE-003')
 
-      await plur.forget('ENG-COLLIDE-003', 'remote is stale', { scope: 'group:test' })
+      await plur.forget('ENG-COLLIDE-003', 'remote is stale', { store: 'group:test' })
 
       expect(deleteCalls().length).toBe(1)
       const local = await plur.getById('ENG-COLLIDE-003')
@@ -605,7 +605,7 @@ describe('forget() — remote routing (issue #84)', () => {
 
       // 'group:tset' is a typo of the configured 'group:test'
       await expect(
-        plur.forget('ENG-COLLIDE-004', 'oops', { scope: 'group:tset' }),
+        plur.forget('ENG-COLLIDE-004', 'oops', { store: 'group:tset' }),
       ).rejects.toThrow(/no configured store matches that scope/)
 
       expect(deleteCalls().length).toBe(0)
@@ -617,14 +617,14 @@ describe('forget() — remote routing (issue #84)', () => {
       const plur = await warmedCollision('ENG-COLLIDE-005')
 
       await expect(
-        plur.forget('ENG-COLLIDE-005', 'oops', { scope: 'group:tset' }),
+        plur.forget('ENG-COLLIDE-005', 'oops', { store: 'group:tset' }),
       ).rejects.toThrow(/group:test/)
     })
 
     it('accepts a local-family scope as a genuine disambiguation signal', async () => {
       const plur = await warmedCollision('ENG-COLLIDE-006')
 
-      await plur.forget('ENG-COLLIDE-006', 'local is stale', { scope: 'global' })
+      await plur.forget('ENG-COLLIDE-006', 'local is stale', { store: 'global' })
 
       expect(deleteCalls().length).toBe(0)
       const local = await plur.getById('ENG-COLLIDE-006')
@@ -677,7 +677,7 @@ describe('forget() — remote routing (issue #84)', () => {
     it('scope "primary" skips the live lookup entirely on a cold cache', async () => {
       const plur = await coldCollision('ENG-COLD-002')
 
-      await plur.forget('ENG-COLD-002', 'local is stale', { scope: 'primary' })
+      await plur.forget('ENG-COLD-002', 'local is stale', { store: 'primary' })
 
       expect(deleteCalls().length).toBe(0)
       const local = await plur.getById('ENG-COLD-002')
@@ -709,8 +709,8 @@ describe('forget() — remote routing (issue #84)', () => {
     it('is idempotent — a second scoped forget does not re-retire or re-log', async () => {
       const plur = await warmedCollision('ENG-COLLIDE-007')
 
-      await plur.forget('ENG-COLLIDE-007', 'first', { scope: 'primary' })
-      await plur.forget('ENG-COLLIDE-007', 'second', { scope: 'primary' })
+      await plur.forget('ENG-COLLIDE-007', 'first', { store: 'primary' })
+      await plur.forget('ENG-COLLIDE-007', 'second', { store: 'primary' })
 
       // History is bucketed per month: {root}/history/YYYY-MM.jsonl
       const historyDir = join(primaryDir, 'history')

@@ -197,13 +197,27 @@ describe('injection takes its candidates from the primary store\'s searches (#19
     await readsNothingInFull('injectHybrid')
   })
 
-  it('the legacy selection takes the same pool and reads no memory in full', async () => {
-    const { plur, store, ids } = await open(new SearchingStore())
-    const r = await plur.injectHybrid(TASK, { budget: 2000, mode: 'legacy' })
+  it('when the deadline passes before any keyword result arrives, returns within the deadline without an unbounded retry (#1975)', async () => {
+    class SlowKeywordStore extends SearchingStore {
+      override async searchBM25(): Promise<Engram[]> {
+        await new Promise(res => setTimeout(res, 2500))
+        return []
+      }
+      override async searchVector(): Promise<Array<{ engram: Engram; score: number }>> {
+        await new Promise(res => setTimeout(res, 2500))
+        return []
+      }
+    }
+    const { plur, store } = await open(new SlowKeywordStore())
+    const t0 = Date.now()
+    const r = await plur.injectHybrid(TASK, { budget: 2000, deadline_ms: 400 })
+    const elapsed = Date.now() - t0
+    expect(elapsed).toBeLessThan(1500)
     expect(store.calls).toEqual([])
-    expect(r.injected_ids).toContain(ids[KEYWORD])
-    expect(r.injected_ids).toContain(ids[PINNED])
-  })
+    expect(r.mode).toBe('hybrid-degraded')
+    expect(r.degraded_reason).toBe('semantic_deadline')
+    await new Promise(res => setTimeout(res, 2600))
+  }, 15_000)
 
   it('passes scope, the permitted-scope allow-list and the visibility grants into the searches and the pinned read', async () => {
     const { plur, store } = await open(new SearchingStore())
@@ -297,24 +311,22 @@ describe('injection takes its candidates from the primary store\'s searches (#19
       ['a row without a vector', () => new IncompleteStore()],
       ['a failing meaning search', () => new FailingVectorStore()],
     ] as const) {
-      for (const mode of ['unified', 'legacy'] as const) {
-        it(`${label}, ${mode} selection: the meaning-only match is still injected`, async () => {
-          const { plur, store, ids } = await open(make())
-          // The meaning-only memory is learned last, after more unrelated
-          // ones: without a meaning signal it loses every tie to them.
-          for (const f of ['Parcels are collected at noon', 'The lift is serviced on Fridays', 'Visitors sign in at reception']) await plur.learn(f, { scope: 'global' })
-          await plur.forget(ids[MEANING])
-          ids[MEANING] = (await plur.learn(MEANING + ' again', { scope: 'global' })).id
-          store.meaningAnswer = [ids[MEANING]]
-          store.reset()
-          const r = await plur.injectHybrid(TASK, { budget: 120, mode })
-          expect(r.injected_ids).toContain(ids[KEYWORD])
-          // Room for three: the pinned memory, the keyword match and one more.
-          expect(r.injected_ids).toContain(ids[MEANING])
-          if (mode === 'unified') expect(r.relevance?.top_cosine).toBeGreaterThan(0)
-          expect(r.mode).toBe('hybrid')
-        })
-      }
+      it(`${label}, unified selection: the meaning-only match is still injected`, async () => {
+        const { plur, store, ids } = await open(make())
+        // The meaning-only memory is learned last, after more unrelated
+        // ones: without a meaning signal it loses every tie to them.
+        for (const f of ['Parcels are collected at noon', 'The lift is serviced on Fridays', 'Visitors sign in at reception']) await plur.learn(f, { scope: 'global' })
+        await plur.forget(ids[MEANING])
+        ids[MEANING] = (await plur.learn(MEANING + ' again', { scope: 'global' })).id
+        store.meaningAnswer = [ids[MEANING]]
+        store.reset()
+        const r = await plur.injectHybrid(TASK, { budget: 120, mode: 'unified' })
+        expect(r.injected_ids).toContain(ids[KEYWORD])
+        // Room for three: the pinned memory, the keyword match and one more.
+        expect(r.injected_ids).toContain(ids[MEANING])
+        expect(r.relevance?.top_cosine).toBeGreaterThan(0)
+        expect(r.mode).toBe('hybrid')
+      })
     }
   })
 

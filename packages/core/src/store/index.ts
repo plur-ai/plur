@@ -1,6 +1,5 @@
 export { withAsyncLock, type AsyncLockOptions } from './async-lock.js'
-export { asyncAtomicWrite } from './async-fs.js'
-export type { PrimaryStore, AsyncPrimaryStore, PrimaryStoreKind } from './primary-store.js'
+export type { PrimaryStore, PrimaryStoreKind } from './primary-store.js'
 export { YamlPrimaryStore } from './yaml-primary-store.js'
 export { MemoryPrimaryStore } from './memory-primary-store.js'
 export { ReadonlyStoreGuard, ReadonlyStoreError } from './readonly-store-guard.js'

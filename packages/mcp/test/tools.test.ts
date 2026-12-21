@@ -1031,7 +1031,7 @@ describe('MCP tools', () => {
     afterEach(() => { rmSync(floorDir, { recursive: true, force: true }) })
 
     it('suppresses a lone-keyword candidate by default and reports the floor', async () => {
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'we briefly mentioned benchmarking at lunch',
       }) as any
       expect(result.count).toBe(0)
@@ -1039,7 +1039,7 @@ describe('MCP tools', () => {
     })
 
     it('min_confidence: 0 restores the unfiltered list', async () => {
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'we briefly mentioned benchmarking at lunch',
         min_confidence: 0,
       }) as any
@@ -1048,7 +1048,7 @@ describe('MCP tools', () => {
     })
 
     it('a domain match clears the default floor', async () => {
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'storage layer notes', domain: 'acme.engineering.storage',
       }) as any
       expect(result.count).toBeGreaterThan(0)
@@ -1069,7 +1069,7 @@ describe('MCP tools', () => {
         `    covers: ['acme.engineering', 'benchmarking', 'kubernetes']\n`,
       )
       floorPlur = new Plur({ path: floorDir })
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'we briefly mentioned benchmarking at lunch',
       }) as any
       expect(result.min_confidence).toBe(0)
@@ -1079,12 +1079,12 @@ describe('MCP tools', () => {
     it('out-of-range arg is clamped to [0,1], not applied raw (#670 review)', async () => {
       // min_confidence: 2 previously suppressed EVERY candidate (including a
       // perfect domain match) indistinguishably from "no scope matched".
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'storage layer notes', domain: 'acme.engineering.storage',
         min_confidence: 2,
       }) as any
       expect(result.min_confidence).toBe(1)
-      const negative = await floorCall('plur_suggest_scope', {
+      const negative = await floorCall('plur_scopes_suggest', {
         statement: 'we briefly mentioned benchmarking at lunch',
         min_confidence: -5,
       }) as any
@@ -1095,7 +1095,7 @@ describe('MCP tools', () => {
     it('a non-finite arg falls through to the display default instead of disabling the floor (#670 review)', async () => {
       // NaN passes `typeof === 'number'`; without the isFinite guard it would
       // silently disable filtering and echo null in JSON.
-      const result = await floorCall('plur_suggest_scope', {
+      const result = await floorCall('plur_scopes_suggest', {
         statement: 'we briefly mentioned benchmarking at lunch',
         min_confidence: NaN,
       }) as any

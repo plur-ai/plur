@@ -103,7 +103,7 @@ describe('#1532 review round (core)', () => {
     await expect(p.forget(id, 'test', { force: true })).rejects.toThrow(/--scope primary/)
     expect(yaml()).not.toMatch(/status: retired/)
     // The escape hatch still works.
-    await p.forget(id, 'test', { force: true, scope: 'primary' })
+    await p.forget(id, 'test', { force: true, store: 'primary' })
     expect(yaml()).toMatch(/status: retired/)
   }, 60_000)
 

@@ -12,16 +12,16 @@
  *  3. `saveEngrams` keeps a quarantined (schema-invalid) entry whose id matches
  *     a valid engram's, under a fresh id, recorded in history. It used to drop it.
  */
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'fs'
 import { execSync } from 'child_process'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { sync } from '../src/sync.js'
-import { loadEngrams, saveEngrams, getQuarantinedEntries } from '../src/engrams.js'
+import { loadEngrams, saveEngrams, getQuarantinedEntries, resolveDuplicateIds } from '../src/engrams.js'
 import { listHistoryMonths, readHistory } from '../src/history.js'
-import { PostgresAdapter } from '../src/storage-postgres.js'
+import { MemoryPrimaryStore } from '../src/store/memory-primary-store.js'
 import { Plur } from '../src/index.js'
 import { isolateGitConfig } from './helpers/git-isolation.js'
 import type { Engram } from '../src/schemas/engram.js'
@@ -127,39 +127,48 @@ describe('follow-up 3: a quarantined entry sharing a valid engram\'s id is kept,
   })
 })
 
-const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
+class RenamingMemoryStore extends MemoryPrimaryStore {
+  private listeners = new Set<(renames: readonly { from: string; to: string }[]) => void>()
 
-describe.skipIf(!PG_URL)('follow-up 2: Postgres save renames reach the Plur instance\'s history', () => {
-  let adapter: PostgresAdapter
-  let dir: string
-  beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), 'plur-fu2-'))
-    adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: 'plur_formal_r2_apply_fu2', vectorIndex: 'exact' })
-    await adapter.save([])
-  }, 120_000)
-  afterAll(async () => {
-    await adapter?.dropSchema().catch(() => {})
-    await adapter?.close().catch(() => {})
-    rmSync(dir, { recursive: true, force: true })
-  }, 120_000)
+  addRenameListener(fn: (renames: readonly { from: string; to: string }[]) => void): () => void {
+    this.listeners.add(fn)
+    return () => { this.listeners.delete(fn) }
+  }
 
+  override async save(engrams: Engram[]): Promise<void> {
+    const resolved = resolveDuplicateIds(engrams)
+    await super.save(resolved.engrams)
+    if (resolved.renames.length > 0) {
+      for (const fn of this.listeners) fn(resolved.renames)
+    }
+  }
+}
+
+describe('follow-up 2: custom store save renames reach the Plur instance\'s history', () => {
   it('a batch with a clashing id is stored under two ids and the rename is an engram_rekeyed event', async () => {
-    const plur = new Plur({ path: dir, store: adapter })
-    await adapter.save([e('ENG-PG-1', 'first'), e('ENG-PG-1', 'second')])
-    plur.close()
-    const rows = await adapter.load()
-    const second = rows.find(r => r.statement === 'second')!
-    expect(second.id).not.toBe('ENG-PG-1')
-    const ev = rekeyed(dir)
-    expect(ev).toHaveLength(1)
-    expect(ev[0].engram_id).toBe(second.id)
-    expect(ev[0].data).toMatchObject({ from: 'ENG-PG-1', to: second.id })
-  }, 120_000)
+    const dir = mkdtempSync(join(tmpdir(), 'plur-fu2-'))
+    try {
+      const adapter = new RenamingMemoryStore()
+      const plur = new Plur({ path: dir, store: adapter })
+      await adapter.save([e('ENG-PG-1', 'first'), e('ENG-PG-1', 'second')])
+      plur.close()
+      const rows = await adapter.load()
+      const second = rows.find(r => r.statement === 'second')!
+      expect(second.id).not.toBe('ENG-PG-1')
+      const ev = rekeyed(dir)
+      expect(ev).toHaveLength(1)
+      expect(ev[0].engram_id).toBe(second.id)
+      expect(ev[0].data).toMatchObject({ from: 'ENG-PG-1', to: second.id })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('several Plur instances on one adapter all record the rename; a closed one stops', async () => {
     const dirA = mkdtempSync(join(tmpdir(), 'plur-fu2a-'))
     const dirB = mkdtempSync(join(tmpdir(), 'plur-fu2b-'))
     try {
+      const adapter = new RenamingMemoryStore()
       const a = new Plur({ path: dirA, store: adapter })
       const b = new Plur({ path: dirB, store: adapter })
       await adapter.save([e('ENG-PG-2', 'one'), e('ENG-PG-2', 'two')])
@@ -178,5 +187,5 @@ describe.skipIf(!PG_URL)('follow-up 2: Postgres save renames reach the Plur inst
       rmSync(dirA, { recursive: true, force: true })
       rmSync(dirB, { recursive: true, force: true })
     }
-  }, 120_000)
+  })
 })

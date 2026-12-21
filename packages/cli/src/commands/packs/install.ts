@@ -4,10 +4,25 @@ import { exit, outputInfo, outputJson, outputText, shouldOutputJson } from '../.
 
 type InstallResult = Awaited<ReturnType<Plur['installPack']>>
 
+function printInstallScopeAndVersion(result: InstallResult, flags: GlobalFlags): void {
+  if (result.target_scope) {
+    outputInfo(`  Scope:     ${result.target_scope}`, flags)
+  } else if (result.projection) {
+    outputInfo('  Scope:     pack defaults (global accepted)', flags)
+  }
+  if (result.flattened_scopes && result.flattened_scopes.length > 0 && result.target_scope) {
+    outputInfo(`  Flattened: ${result.flattened_scopes.join(', ')} → ${result.target_scope}`, flags)
+  }
+  if (result.downgraded && result.previous_version && result.version) {
+    outputText(`  ⚠ Downgraded ${result.previous_version} → ${result.version} (--allow-downgrade)`)
+  }
+}
+
 function printInstallHeader(result: InstallResult, flags: GlobalFlags): void {
   // Install confirmation → suppressed by --quiet; security warnings and
   // conflicts below stay loud.
   outputInfo(`Installed pack "${result.name}": ${result.installed} engrams`, flags)
+  printInstallScopeAndVersion(result, flags)
   // Say what was CHECKED, with a verb. A bare "Integrity: sha256:…" reads
   // as certification of the pack; the caveat must reach text output too,
   // not only the piped JSON.
@@ -76,26 +91,43 @@ function printInstallFindings(result: InstallResult): void {
   }
 }
 
+export interface PacksInstallCliOptions {
+  force: boolean
+  scope?: string
+  acceptGlobal?: boolean
+  allowDowngrade?: boolean
+}
+
 export async function runPacksInstall(
   plur: Plur,
   source: string | undefined,
-  force: boolean,
+  opts: PacksInstallCliOptions,
   flags: GlobalFlags,
 ): Promise<void> {
   if (!source) {
-    exit(1, 'Usage: plur packs install <source> [--force]\n\n'
-      + '  --force  install a pack whose contents no longer match the integrity value\n'
-      + '           it shipped, or that shipped none — for a pack you corrected or made\n'
-      + '           yourself. It does NOT install\n'
-      + '           secrets, declared-private engrams, or files the scan could not read.')
+    exit(1, 'Usage: plur packs install <source> [--scope <scope>] [--accept-global] [--allow-downgrade] [--force]\n\n'
+      + '  --scope <scope>    target scope for every engram in the pack (e.g. group:acme/engineering, project:myapp)\n'
+      + '  --accept-global    explicitly allow a pack shipping global-scoped engrams into your personal namespace\n'
+      + '  --allow-downgrade  allow installing an older SemVer version over a newer installed version\n'
+      + '  --force            install a pack whose contents no longer match the integrity value\n'
+      + '                     it shipped, or that shipped none — for a pack you corrected or made\n'
+      + '                     yourself. It does NOT install\n'
+      + '                     secrets, declared-private engrams, or files the scan could not read.')
   }
   // `--force` accepts a pack whose contents no longer match its shipped hash,
   // but never overrides non-overridable §5.6.1 refusals (secrets, private rows, unreadable files).
-  if (force) {
+  if (opts.force) {
     outputText('⚠ --force: an integrity mismatch will not block this install.')
     outputText('  Secrets, declared-private engrams and unreadable files still refuse (§5.6.1 step 2).')
   }
-  const result = await plur.installPack(source, { requireIntegrity: true, ...(force ? { allowModified: true } : {}) })
+  const result = await plur.installPack(source, {
+    requireIntegrity: true,
+    requireScope: true,
+    ...(opts.scope !== undefined ? { scope: opts.scope } : {}),
+    ...(opts.acceptGlobal ? { acceptGlobal: true } : {}),
+    ...(opts.allowDowngrade ? { allowDowngrade: true } : {}),
+    ...(opts.force ? { allowModified: true } : {}),
+  })
   if (shouldOutputJson(flags)) {
     outputJson(result)
   } else {

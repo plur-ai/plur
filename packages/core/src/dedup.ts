@@ -63,39 +63,6 @@ REASON: <one sentence explanation>`
 }
 
 /**
- * Build a batch dedup prompt for multiple candidates at once (learnBatch).
- *
- * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
- */
-export function buildBatchDedupPrompt(
-  statements: string[],
-  existingEngrams: Array<{ id: string; statement: string; type: string; domain?: string }>,
-): string {
-  const stmtList = statements.map((s, i) => `${i + 1}. "${s}"`).join('\n')
-  const engramList = existingEngrams.map((e, i) =>
-    `${i + 1}. [${e.id}] (${e.type}${e.domain ? ', domain: ' + e.domain : ''})\n   "${e.statement}"`
-  ).join('\n')
-
-  return `You are the duplicate checker of a memory store. Compare each NEW statement with the existing engrams and decide what happens to it.
-
-NEW STATEMENTS:
-${stmtList}
-
-EXISTING ENGRAMS:
-${engramList}
-
-${DEDUP_DECISION_GUIDE}
-
-Respond with one block per new statement:
-STATEMENT_1:
-DECISION: <ADD|UPDATE|MERGE|NOOP>
-TARGET: <engram ID or "none">
-
-STATEMENT_2:
-...`
-}
-
-/**
  * Parse the LLM response from a dedup prompt.
  */
 export function parseDedupResponse(response: string): {
@@ -115,34 +82,4 @@ export function parseDedupResponse(response: string): {
   const reason = reasonMatch?.[1]?.trim() ?? ''
 
   return { decision, target_id, reason }
-}
-
-/**
- * Parse a batch dedup response.
- *
- * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
- */
-export function parseBatchDedupResponse(response: string, count: number): Array<{
-  decision: DedupDecision
-  target_id: string | null
-}> {
-  const results: Array<{ decision: DedupDecision; target_id: string | null }> = []
-
-  for (let i = 1; i <= count; i++) {
-    const blockPattern = new RegExp(`STATEMENT_${i}:[\\s\\S]*?DECISION:\\s*(ADD|UPDATE|MERGE|NOOP)[\\s\\S]*?TARGET:\\s*([^\\n]+)`, 'i')
-    const match = response.match(blockPattern)
-
-    if (match) {
-      const decision = (match[1].toUpperCase()) as DedupDecision
-      const targetRaw = match[2].trim()
-      results.push({
-        decision,
-        target_id: targetRaw === 'none' ? null : targetRaw.replace(/[^A-Za-z0-9-]/g, ''),
-      })
-    } else {
-      results.push({ decision: 'ADD', target_id: null })
-    }
-  }
-
-  return results
 }

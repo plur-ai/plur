@@ -80,6 +80,7 @@ function registerEventHooks(api: OpenClawPluginApi, path: string, workspacePath:
     const injection = await e.plur.inject(task, {
       budget: e.plur.injectionBudget(),
       include_pinned: true,
+      trigger: 'hook:prompt', // #2048
       requester: requesterOf(ctx?.sessionKey),
     })
     maybeFlushAfter(recordEvent('recall'))

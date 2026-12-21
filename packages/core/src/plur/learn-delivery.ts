@@ -4,9 +4,11 @@
  */
 import { computeContentHash } from '../content-hash.js'
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
+import { knownExtensionNames } from '../extensions/slots.js'
+import { validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry.js'
 import type { GitScopeOutcome } from '../git-origin.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import {
   internalMetaOf,
   isFromRemoteStore,
@@ -217,7 +219,9 @@ export function buildEngramShape(
 ): Engram {
   const type = context?.type ?? 'behavioral'
   const cogLevel = (TYPE_TO_COGNITIVE[type] ?? 'remember') as CognitiveLevel
-  const structured = validateLearnStructuredData(context?.structured_data)
+  const structured = validateLearnStructuredData(context?.structured_data, {
+    extraReservedKeys: knownExtensionNames(plur.paths.root),
+  })
   const memoryClass = context?.memory_class
     ?? (structured?.kind ? KIND_TO_MEMORY_CLASS[structured.kind] : undefined)
     ?? TYPE_TO_MEMORY_CLASS[type] ?? 'semantic'
@@ -283,6 +287,9 @@ export function buildEngramShape(
     pinned_tier: pinRequested ? undefined : context?.pin_tier,
     pinned_priority: pinRequested ? undefined : context?.pinned_priority,
     measured_under: plur._validatedMeasuredUnder(context),
+    verticals: validateVerticals(context?.verticals),
+    epistemic: validateEpistemic(context?.epistemic),
+    reconsider_when: validateReconsiderWhen(context?.reconsider_when),
   }
   setInternalMeta(shape, {
     ...(structured ?? {}),

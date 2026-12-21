@@ -51,6 +51,27 @@ export function quoted(scopes: string[]): string {
   return scopes.map(s => `"${s}"`).join(', ')
 }
 
+function readPathStoreRows(path: string): { rows: unknown[] } | { why: string } {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    return { why: code ? `could not be read (${code})` : 'could not be read' }
+  }
+  try {
+    const doc = yaml.load(text) as { engrams?: unknown } | null
+    if (doc !== null && doc !== undefined && typeof doc !== 'object') {
+      return { why: 'is not a valid YAML mapping' }
+    }
+    return { rows: Array.isArray(doc?.engrams) ? doc.engrams : [] }
+  } catch (err) {
+    const e = err as { reason?: unknown; mark?: { line?: unknown } }
+    const line = typeof e?.mark?.line === 'number' ? ` at line ${e.mark.line + 1}` : ''
+    return { why: `is not valid YAML${line}` }
+  }
+}
+
 /** Absent when the store is not a YAML file here, or the report could not be made. */
 export function readUpkeep(flags: GlobalFlags): DoctorReport['upkeep'] {
   try {
@@ -339,11 +360,16 @@ export function findStoreProblems(rawStores: unknown[], opts: {
       continue
     }
     if (opts.primaryPath && resolve(path) === resolve(opts.primaryPath)) continue
-    let rows: unknown[] = []
-    try {
-      const doc = yaml.load(readFileSync(path, 'utf8')) as { engrams?: unknown } | null
-      rows = Array.isArray(doc?.engrams) ? doc.engrams : []
-    } catch { continue }
+    const loaded = readPathStoreRows(path)
+    if ('why' in loaded) {
+      out.push({
+        kind: 'path-unreadable', scope, path,
+        detail: `Store "${scope}" (${path}) could not be checked because the file ${loaded.why}.`,
+        fix: `Check permissions and YAML syntax in ${path} so PLUR can verify its memories.`,
+      })
+      continue
+    }
+    const rows = loaded.rows
     const skipped = rows.filter(isObj).map(r => (typeof r.scope === 'string' ? r.scope : 'global'))
       .filter(s => s !== 'global' && !isScopeWithin(s, scope))
     if (!skipped.length) continue
@@ -423,9 +449,11 @@ export function invalidConfigKeyLines(keys: string[], error?: string): string[] 
   const lines: string[] = []
   if (error) lines.push(`⚠  could not read config.yaml to check its values: ${error}`)
   if (keys.length === 0) return lines
-  const named = keys.map(k => `${k} (${INVALID_KEY_EFFECT[k] ?? 'the default applies'})`)
+  const effectOf = (k: string) =>
+    INVALID_KEY_EFFECT[k] ?? (k.startsWith('pinning.') ? '"request" applies, the safe fallback for an unknown pinning key' : 'the default applies')
+  const named = keys.map(k => `${k} (${effectOf(k)})`)
   lines.push(
-    `⚠  config.yaml has ${keys.length} invalid value${keys.length === 1 ? '' : 's'}, ignored: ${named.join(', ')}`,
+    `⚠  config.yaml has ${keys.length} invalid or unknown key${keys.length === 1 ? '' : 's'}, ignored: ${named.join(', ')}`,
     '   Fix the value or remove the key; the rest of config.yaml is in effect.',
   )
   return lines

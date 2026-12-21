@@ -11,7 +11,7 @@ import {
   appendHistoryStamped,
   canonicalEventBytes,
   type HistoryEvent,
-} from './history.js'
+} from './history-core.js'
 
 /** Number of memory groups a checkpoint fingerprints separately. */
 export const STORE_BUCKETS = 64
@@ -193,23 +193,6 @@ function countActive(doc: unknown, engramsPath: string): number {
 /** Canonical UTF-8 JSON bytes of any parsed value. */
 function canonicalBytesOf(value: unknown): Buffer {
   return Buffer.from(JSON.stringify(sortKeysDeep(value)), 'utf8')
-}
-
-/**
- * Count the active engrams in a store.
- *
- * Thin wrapper over {@link attestStore}. Prefer `attestStore` when you also
- * need the hash: calling this AND `hashEngramsFile` reads the file twice and
- * reopens the window where the two disagree.
- *
- * @param engramsPath - absolute path to engrams.yaml.
- * @returns the number of active engrams.
- * @throws if the store cannot be read or parsed.
- *
- * @deprecated Since 0.25.0, nothing in PLUR uses it; removed in 0.26.
- */
-export function countEngramsInStore(engramsPath: string): number {
-  return attestStore(engramsPath).engram_count
 }
 
 /**

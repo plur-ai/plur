@@ -165,9 +165,22 @@ function caughtValues(base: string, schema: z.ZodType, value: unknown): ConfigIs
   return out
 }
 
+/** Record unknown keys inside `pinning` so typos like `agent: deny` surface and fail safe (#1943). */
+function pinningUnknownKeyIssues(value: unknown, issues: ConfigIssue[]): void {
+  if (!isMapping(value)) return
+  const effect = value.agents === 'deny'
+    ? 'this setting is ignored; pinning.agents remains deny'
+    : 'pinning.agents is request until this is fixed'
+  for (const k of Object.keys(value)) {
+    if (k === 'agents') continue
+    issues.push({ key: `pinning.${k}`, reason: 'unknown setting', value_type: typeName(value[k]), effect })
+  }
+}
+
 /** One top-level block, parsed on its own. `undefined` leaves the key absent, so its default applies. */
 function parseBlock(key: string, schema: z.ZodType, value: unknown, issues: ConfigIssue[]): unknown {
   issues.push(...caughtValues(key, schema, value))
+  if (key === 'pinning') pinningUnknownKeyIssues(value, issues)
   const whole = schema.safeParse(value)
   if (whole.success) return whole.data
   const record = (effect: string): void => {

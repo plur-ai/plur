@@ -5,6 +5,12 @@
 import { isPlainObject } from '../canonical-json.js'
 import { z } from 'zod'
 import { ActivationSchema, type Engram } from '../schemas/engram.js'
+import {
+  validateEpistemic,
+  validateMeasuredUnder,
+  validateReconsiderWhen,
+  validateVerticals,
+} from '../verticals.js'
 import { logger } from '../logger.js'
 import { normalizeEngramInput } from '../normalize-engram.js'
 import { isScopeWithin } from '../scope-util.js'
@@ -20,6 +26,15 @@ import {
  * `.passthrough()` keeps unmodeled fields. Exported so remote-recall.ts validates
  * /api/v1/recall rows through the SAME schema — one trust boundary.
  */
+const validOrNullish = <T>(fn: (raw: unknown) => T) =>
+  z.unknown().transform((v, ctx) => {
+    if (v === undefined || v === null) return v
+    try { return fn(v) } catch {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'invalid metadata field' })
+      return z.NEVER
+    }
+  }).optional()
+
 export const RemoteRowSchema = z.object({
   id: z.string().regex(/^(ENG|ABS|META)-[A-Za-z0-9-]+$/),
   scope: z.string().min(1),
@@ -34,6 +49,10 @@ export const RemoteRowSchema = z.object({
   summary: z.string().nullish(),
   domain: z.string().nullish(),
   contraindications: z.array(z.string()).nullish(),
+  epistemic: validOrNullish(validateEpistemic),
+  verticals: validOrNullish(validateVerticals),
+  reconsider_when: validOrNullish(validateReconsiderWhen),
+  measured_under: validOrNullish(validateMeasuredUnder),
 }).passthrough()
 
 /** Timeout for each page fetch inside load() when a degraded network never delivers headers. */
@@ -125,7 +144,7 @@ function withoutLoaderMarkers(candidate: Record<string, unknown>): Record<string
 const optString = (o: Record<string, unknown>, k: string): boolean => o[k] === undefined || typeof o[k] === 'string'
 
 /** Nested fields of a remote row whose items downstream code iterates as strings. */
-const STRING_ARRAY_FIELDS = ['tags', 'contraindications', 'source_patterns', 'episode_ids'] as const
+const STRING_ARRAY_FIELDS = ['tags', 'contraindications', 'source_patterns', 'episode_ids', 'reconsider_when'] as const
 
 /** Nested fields whose items downstream code dereferences, with the shape each item must have. */
 const OBJECT_ARRAY_FIELDS: Record<string, (item: Record<string, unknown>) => boolean> = {
@@ -138,7 +157,8 @@ const OBJECT_ARRAY_FIELDS: Record<string, (item: Record<string, unknown>) => boo
 /** Nested fields downstream code reads as objects. */
 const OBJECT_FIELDS = [
   'relations', 'feedback_signals', 'structured_data', 'temporal', 'dual_coding', 'provenance', 'attribution',
-  'knowledge_type', 'usage', 'episodic', 'exchange', 'insight', 'measured_under', 'previous_version_ref',
+  'knowledge_type', 'usage', 'episodic', 'exchange', 'insight', 'measured_under', 'verticals', 'epistemic',
+  'previous_version_ref',
 ] as const
 
 /**

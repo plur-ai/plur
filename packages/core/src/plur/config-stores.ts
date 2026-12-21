@@ -2,7 +2,7 @@ import * as fs from 'fs'
 import { dirname } from 'path'
 import { configFileStamp, describeConfigIssue, readConfig, storeEntryForDisk, updateConfigFile, type ConfigIssue, type ConfigStatus } from '../config.js'
 import { initFilesystemStore, storePrefix } from '../engrams.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'
 import { MAX_TOKEN_CHARS, containsToken, redactToken } from '../redact-token.js'
@@ -80,6 +80,17 @@ export interface ConfigStoresMethods {
 
   /** @internal */
   _materializeLocalStore(storePath: string): void
+}
+
+function stableConfigLoad(plur: Plur): { stamp: string; config: PlurConfig } | null {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = configFileStamp(plur.paths.config)
+    if (before === '' || before === plur.configStamp) return null
+    const config = plur._loadConfig()
+    const after = configFileStamp(plur.paths.config)
+    if (after !== '' && after === before) return { stamp: after, config }
+  }
+  return null
 }
 
 export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
@@ -165,10 +176,17 @@ export const configStoresMethods: ConfigStoresMethods & ThisType<Plur> = {
   },
 
   reloadConfigIfChanged(): boolean {
-    const stamp = configFileStamp(this.paths.config)
-    if (stamp === '' || stamp === this.configStamp) return false
-    this.config = this._loadConfig()
-    this.configStamp = stamp
+    const prevPinAgents = this.config.pinning?.agents
+    const loaded = stableConfigLoad(this)
+    if (!loaded) return false
+    // A 0-byte read mid-rewrite after a restrictive pin policy fails safe and skips caching the stamp (#1945).
+    const emptyFile = loaded.stamp.split(':')[1] === '0'
+    if (emptyFile && (prevPinAgents === 'request' || prevPinAgents === 'deny') && loaded.config.pinning?.agents !== 'deny') {
+      this.config = { ...loaded.config, pinning: { ...(loaded.config.pinning ?? {}), agents: prevPinAgents } }
+      return false
+    }
+    this.config = loaded.config
+    this.configStamp = loaded.stamp
     // `config.index` is `undefined` on a default install (the `.partial()`
     // schema neutralises its default, as in the constructor), so a bare truthy
     // check would skip the refresh this method exists for (a store added by

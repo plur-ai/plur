@@ -19,9 +19,9 @@ afterEach(async () => { plur.close(); await stub.stop(); rmSync(root, { recursiv
 
 it('forget with a writable scope leaves a row of the read-only one alone', async () => {
   for (const [id, scope] of [['ENG-SRV-001', 'group:theirs'], ['ENG-SRV-002', TEAM]]) stub.seedEngram({ id, scope, status: 'active', data: { statement: `In ${scope}` } })
-  await expect(plur.forget('ENG-SRV-001', 'x', { scope: TEAM })).rejects.toThrow(/not found in store "group:mine"/)
+  await expect(plur.forget('ENG-SRV-001', 'x', { store: TEAM })).rejects.toThrow(/not found in store "group:mine"/)
   expect(stub.getEngram('ENG-SRV-001')?.status).toBe('active')
-  await plur.forget('ENG-SRV-002', 'x', { scope: TEAM })
+  await plur.forget('ENG-SRV-002', 'x', { store: TEAM })
   expect(stub.getEngram('ENG-SRV-002')?.status).toBe('retired')
 })
 

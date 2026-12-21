@@ -38,6 +38,10 @@
           "type": "string",
           "description": "Stable machine identifier for the pack."
         },
+        "version": {
+          "type": "string",
+          "description": "Pack version under metadata (Agent Skills specification; preferred over top-level version)."
+        },
         "injection_policy": {
           "type": "string",
           "enum": [

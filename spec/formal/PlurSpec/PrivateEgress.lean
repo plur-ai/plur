@@ -41,6 +41,12 @@ into `store/remote-pagination.ts` and replaced `any` casts in `buildWireBody`/`a
 with typed accessors; `assertMaySend`, `staysHere`, and every visibility check before POST/PATCH
 are unchanged.
 
+Checked against 0.26.0 (2026-12-21): still holds. `store/remote-store.ts` added optional
+v2.1 fields (`verticals`, `epistemic`, `reconsider_when`) to `buildWireBody` after `assertMaySend`;
+`sync.ts` added personal-only (`!rules.shared`) 3-way merge of `packs/projected-engrams.yaml`
+through `mergeStore` (applying `pushKeep`) and re-exported `storeFileMode` from `store-access.ts`.
+Every visibility / `staysHere` / `assertMaySend` egress gate is unchanged.
+
 How the model reads the code:
 * visibility is stored only when stated. `none` goes to the team server of its scope, and counts
   as private for a shared repository and a pack (`effectiveVisibility`);

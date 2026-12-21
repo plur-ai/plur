@@ -4,13 +4,22 @@ import { dropForgottenQuotes } from '../forgotten-quotes.js'
 import { knownExtensionNames } from '../extensions/slots.js'
 import * as fs from 'fs'
 import { getEmbedder, resolveEmbedderName } from '../embedders/index.js'
-import { loadPack, matchLegacyPackId, packEngramId } from '../engrams.js'
 import { captureEpisode, queryTimeline } from '../episodes.js'
-import { applyFeedbackSignal, type FeedbackSource } from '../feedback.js'
-import { Plur } from '../index.js'
+import { type FeedbackSource } from '../feedback.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
-import type { ExportOptions } from '../packs.js'
+import type { ExportOptions, InstallOptions } from '../packs.js'
 import { exportPack, installPack, listPacks, migratePackIntegrity, previewPack, uninstallPack } from '../packs.js'
+import {
+  type PackProjectionMigrationReport,
+  type UpdatePackOptions,
+  type UpdatePackResult,
+  feedbackPackWithoutMutatingArtifact,
+  migrateUnprojectedPacks,
+  projectInstalledPack,
+  retireUninstalledPackSync,
+  updateInstalledPack,
+} from './pack-projection.js'
 import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import type { Engram } from '../schemas/engram.js'
 import type { Episode } from '../schemas/episode.js'
@@ -75,11 +84,17 @@ export interface MaintenanceMethods {
   /** Preview a pack before installing (manifest, engrams, security scan). */
   previewPack(source: string): ReturnType<typeof previewPack>
 
-  /** Install a pack after security scanning, host-field clamping, and conflict checks. */
-  installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>>
+  /** Install a pack after security scanning, host-field clamping, scope gating, and primary-store projection. */
+  installPack(source: string, opts?: InstallOptions): Promise<ReturnType<typeof installPack>>
 
-  /** Uninstall a pack by name. */
+  /** Update an installed pack from its recorded or supplied source, preserving feedback and reporting changes (#1026). */
+  updatePack(name: string, opts?: UpdatePackOptions): Promise<UpdatePackResult>
+
+  /** Uninstall a pack by name, removing its artifact and retiring projected engrams via tombstone (#1023). */
   uninstallPack(name: string): ReturnType<typeof uninstallPack>
+
+  /** Project pre-existing unprojected packs into the primary store without mutating artifacts (#1023). */
+  migratePackProjections(): Promise<PackProjectionMigrationReport>
 
   /** Export engrams as a shareable pack with privacy scanning and integrity hash (requires a licence). */
   exportPack(engrams: Engram[], outputDir: string, manifest: ExportOptions): ReturnType<typeof exportPack>
@@ -205,8 +220,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         logger.debug(`[plur] auto-embed skip: active embedder dim differs from indexed column (${indexedDim}). Run 'plur sync --reembed --full' to migrate.`)
         return
       }
-      // A queued remote-only save is never embedded.
-      const active = (await this._loadAllEngrams()).filter(e => e.status === 'active' && !(e as any)._originalId && !(e as any)._pack && !isRemoteOnlyQueued(e))
+      // A queued remote-only save is never embedded; projected pack rows ARE embedded.
+      const active = (await this._loadAllEngrams()).filter(
+        e => e.status === 'active' && !(e as any)._originalId && (!(e as any)._pack || (e as any)._projected_pack === true) && !isRemoteOnlyQueued(e),
+      )
       if (active.length === 0) return
       const { engramSearchText, embeddingContentHash } = await import('../fts.js')
       for (const engram of active) {
@@ -391,60 +408,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     }
   },
 
+  // Rating a pack memory that is not found never claims absence when a store
+  // could not be reached; the message names the unreached store.
   async _feedbackPack(id: string, signal: 'positive' | 'negative' | 'neutral', unreachedStores: string[] = [], applyOpts: { source?: FeedbackSource } = {}): Promise<void> {
-    if (!fs.existsSync(this.paths.packs)) throw new Error(`Engram not found: ${id}`)
-
-    // A pack id of the older form (from before the pack-id digest)
-    // is rated as the one pack row it names; ambiguous, it names none.
-    {
-      const rows = this._loadInstalledPacks().flatMap(p => p.engrams.map(row => ({ row, pack: p.manifest.name })))
-      const legacy = matchLegacyPackId(rows, id)
-      if (legacy) id = legacy.id
-    }
-
-    for (const entry of fs.readdirSync(this.paths.packs)) {
-      const packDir = `${this.paths.packs}/${entry}`
-      if (!fs.statSync(packDir).isDirectory()) continue
-      const engramsPath = `${packDir}/engrams.yaml`
-      if (!fs.existsSync(engramsPath)) continue
-
-      // Under the PACK file's own lock, load included. `save()` replaces the
-      // whole pack file, and packs are shared by every agent on the machine,
-      // so an unlocked read-modify-write would let two processes rating
-      // different engrams in one pack drop each other's changes.
-      //
-      // Keyed on the pack's own path, so it cannot collide with the primary
-      // store's lock; the caller holds none.
-      const packStore = this._storeAt(engramsPath)
-      const handled = await this._withStoreLock(engramsPath, async () => {
-        const engrams = await packStore.load()
-        // A pack row answers to its pack id ({@link packEngramId}), the id
-        // every read path hands out. Its bare id still finds it: the caller
-        // reaches here only after no store of mine held `id`.
-        let packName: string | undefined
-        try { packName = loadPack(packDir).manifest.name } catch { packName = undefined }
-        const engram = engrams.find(e => packName !== undefined && packEngramId(e.id, packName) === id)
-          ?? engrams.find(e => e.id === id)
-        if (!engram) return false
-
-        applyFeedbackSignal(engram, signal, this._now().toISOString().slice(0, 10), applyOpts)
-
-        await packStore.save(engrams)
-        return true
-      })
-      if (handled) return
-    }
-
-    // "Not found" must not mean "did not look". If a store could not be
-    // reached, say which — the caller can retry or pass an explicit scope, and
-    // neither is actionable if the message claims a search that did not run.
-    throw new Error(
-      unreachedStores.length > 0
-        ? `Engram not found: ${id} — but ${unreachedStores.length} store(s) could not be reached `
-          + `(${unreachedStores.join(', ')}). This is "not found where I could look", not "does not exist". `
-          + `Retry, or pass scope explicitly to target a store directly.`
-        : `Engram not found: ${id}`,
-    )
+    await feedbackPackWithoutMutatingArtifact(this, id, signal, unreachedStores, applyOpts)
   },
 
   capture(summary: string, context?: CaptureContext): Episode {
@@ -533,15 +500,31 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
 
   // `allowModified` lets a corrected pack be installed after a false-positive
   // scan: correcting a pack moves the hash it shipped.
-  async installPack(source: string, opts?: { allowInjection?: boolean; allowModified?: boolean; requireIntegrity?: boolean }): Promise<ReturnType<typeof installPack>> {
+  async installPack(source: string, opts?: InstallOptions): Promise<ReturnType<typeof installPack>> {
     this._assertWritable()
+    this._remoteOnlyRefuseLocalStore('Installing a pack')
     const existing = await this._loadAllEngrams()
-    return installPack(this.paths.packs, source, existing, opts)
+    const result = await installPack(this.paths.packs, source, existing, opts)
+    const explicitScope = opts?.explicitScope ?? (opts?.scope !== undefined)
+    const projection = await projectInstalledPack(this, result, { explicitScope })
+    if (projection) result.projection = projection
+    return result
+  },
+
+  async updatePack(name: string, opts?: UpdatePackOptions): Promise<UpdatePackResult> {
+    return updateInstalledPack(this, name, opts)
   },
 
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
     this._assertWritable()
-    return uninstallPack(this.paths.packs, name)
+    this._remoteOnlyRefuseLocalStore('Uninstalling a pack')
+    const result = uninstallPack(this.paths.packs, name)
+    const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name, result.dir)
+    return { ...result, retired_engrams: retired }
+  },
+
+  async migratePackProjections(): Promise<PackProjectionMigrationReport> {
+    return migrateUnprojectedPacks(this)
   },
 
   exportPack(engrams: Engram[], outputDir: string, manifest: ExportOptions): ReturnType<typeof exportPack> {
@@ -559,7 +542,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   },
 
   migratePackIntegrity(opts: { dryRun?: boolean } = {}): ReturnType<typeof migratePackIntegrity> {
-    if (!opts.dryRun) this._assertWritable()
+    if (!opts.dryRun) {
+      this._assertWritable()
+      this._remoteOnlyRefuseLocalStore('Migrating pack integrity')
+    }
     return migratePackIntegrity(this.paths.packs, opts)
   },
 

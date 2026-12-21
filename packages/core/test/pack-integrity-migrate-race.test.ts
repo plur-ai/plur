@@ -31,7 +31,7 @@ const { join } = await import('path')
 const yaml = (await import('js-yaml')).default
 const { EngramSchema } = await import('../src/schemas/engram.js')
 const { exportPack, installPack, computePackHash, migratePackIntegrity, listPacks } = await import('../src/packs.js')
-const { loadAllPacks } = await import('../src/engrams.js')
+const { loadAllPacks } = await import('../src/packs/load.js')
 
 let tmp: string
 beforeEach(() => { tmp = mkdtempSync(join(tmpdir(), 'plur-integ-race-')) })

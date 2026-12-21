@@ -4,10 +4,12 @@ import {
   formatUpdateCheckFailure, generateProfile, getCachedUpdateCheck,
   getProfileForInjection, historyQuotes, listHistoryMonths,
   loadProfileCache, minorVersionsBehind, readHistory, renderProvenanceSummary,
-  selectModelForOperation, semanticSearchProblem, summariseProvenance,
+  semanticSearchProblem, summariseProvenance,
   updateCheckOffline, withoutForgottenText,
   type HistoryEvent, type Receipt,
 } from '@plur-ai/core'
+
+const DEFAULT_PROFILE_MODEL = 'claude-sonnet-4-20250514'
 import { VERSION } from '../version.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import { HINTS_INPUT, llmEndpointProps } from './schemas.js'
@@ -389,7 +391,7 @@ const DIAGNOSTICS_TOOLS: RegisteredToolDefinition[] = [
         if (cached) return { profile: cached, source: 'stale_cache' }
         return { profile: null, error: 'No cached profile. Provide llm_base_url and llm_api_key.' }
       }
-      const model = args.llm_model ?? selectModelForOperation('profile', status.config?.llm)
+      const model = args.llm_model ?? DEFAULT_PROFILE_MODEL
       const llm = makeAgentLlm(plur, args.llm_base_url, args.llm_api_key, model)
       const engrams = await plur.withoutWithheld(await plur.list({ scope: args.scope, include_replaced: false }))
       const profile = await generateProfile(engrams, llm, storagePath, status.config?.profile?.cache_ttl_hours ?? 24)

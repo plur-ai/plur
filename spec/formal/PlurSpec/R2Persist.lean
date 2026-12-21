@@ -25,6 +25,12 @@ Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `store/asy
 `engrams.ts`, and `sync-held.ts` changed only their custom error classes to extend
 `PlurError`; lock, duplicate-id, load/save, and held-record recovery logic is unchanged.
 
+Checked against 0.26.0 (2026-12-21): still holds. `store/async-lock.ts` removed unused
+`publishLockFileSync`; `engrams.ts` updated its `recordLastWritten` import to `backup-marker.ts`;
+`backup.ts` extracted `backup-marker.ts`, switched `doneThisProcess` delimiter to `\0`, and
+added best-effort `snapshotProjectedPacks`/`rotateProjectedPacks` after `engrams.yaml` backup
+commits. Guard, duplicate-id, and backup validity-gate invariants are unchanged.
+
 Checked against commit af693450 (2026-09-27): storage-postgres.ts changed only `initSchema`'s
 unlock failure path (the init advisory lock; modelled by `Persistence.PgLock`). The save/dup-id
 paths these sections model (`resolveSaveBatch`, rename listeners) are untouched, so every

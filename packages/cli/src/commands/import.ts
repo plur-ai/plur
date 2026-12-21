@@ -9,7 +9,7 @@
  */
 import { readFileSync } from 'fs'
 import { basename } from 'path'
-import { getImportSource, runImport, listImportSources, type FieldMapping, type ImportRecord, type MigrationReport } from '@plur-ai/core'
+import { getImportSource, runImport, listImportSources, type FieldMapping, type ImportRecord, type MigrationReport } from '@plur-ai/ext-importers'
 import { askPinPolicyConfirmation } from '../lib/pin-confirm.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { importStore } from '../lib/command-access.js'

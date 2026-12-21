@@ -20,7 +20,7 @@ import { mergeQueueSnapshot, queueKeys, readQueueSnapshot, type QueueSnapshotEnt
 import { markProfileDirty } from './profile.js'
 import { IndexedStorage } from './storage-indexed.js'
 import { migrationsWouldChange } from './store-upkeep.js'
-import { storeFileMode } from './sync.js'
+import { storeFileMode } from './store-access.js'
 
 /** A memory that is gone from the current store and active in the snapshot. */
 export interface ForgottenMemory {
@@ -239,6 +239,90 @@ function restoredBytes(s: Snapshot, bringBack: ReadonlySet<string>): Buffer {
   return Buffer.from(yaml.dump(doc, { lineWidth: 120, noRefs: true, quotingType: '"' }))
 }
 
+function verifyProjectedSnapshot(projSnap: string, force: boolean | undefined): Buffer | null {
+  if (!fs.existsSync(projSnap)) return null
+  const bytes = fs.readFileSync(projSnap)
+  if (force) return bytes
+  const validity = validateStoreBytes(bytes)
+  const sidecarPath = `${projSnap}.sha256`
+  const hasSidecar = fs.existsSync(sidecarPath)
+  const shaOk = hasSidecar && fs.readFileSync(sidecarPath, 'utf8').split(/\s+/)[0] === sha256(bytes)
+  if (!validity.ok || !shaOk) {
+    const shaReason = hasSidecar
+      ? 'sha256 does not match the sidecar'
+      : 'no sha256 sidecar — cannot verify the backup is intact'
+    const why = [...validity.reasons, ...(shaOk ? [] : [shaReason])].join('; ')
+    throw new Error(`[plur] refusing to restore ${projSnap}: ${why}. Pass force to override if you have inspected the file yourself.`)
+  }
+  return bytes
+}
+
+function readLiveProjectedRows(projLive: string): { rows: Row[]; byId: Map<string, Row> } {
+  const rows = fs.existsSync(projLive) ? (rowsOf(fs.readFileSync(projLive)) ?? []) : []
+  const byId = new Map<string, Row>()
+  for (const r of rows) {
+    if (typeof r?.id === 'string') byId.set(r.id, r)
+  }
+  return { rows, byId }
+}
+
+function filterRestoredProjectedBytes(
+  projBytes: Buffer,
+  projLive: string,
+  past: Past,
+  bringBack: ReadonlySet<string>,
+): Buffer {
+  const doc = yaml.load(projBytes.toString('utf8')) as { engrams?: Row[] }
+  if (!doc || !Array.isArray(doc.engrams)) return projBytes
+  const { rows: liveRows, byId: liveById } = readLiveProjectedRows(projLive)
+  const snapIds = new Set<string>()
+  let changed = false
+  doc.engrams = doc.engrams.map(r => {
+    const id = typeof r?.id === 'string' ? r.id : undefined
+    if (!id) return r
+    snapIds.add(id)
+    if (bringBack.has(id) || r.status === 'retired') return r
+    const cur = liveById.get(id)
+    const retiredLive = cur?.status === 'retired'
+    if (!retiredLive && !past.forgottenAt.has(id)) return r
+    changed = true
+    return retiredLive ? cur : { ...r, status: 'retired' }
+  })
+  // Preserve live projected rows added after this snapshot (e.g. post-backup pack
+  // installs, --scope narrowings, and tombstones) so raw disk fallback never
+  // resurrects forgets or silently widens --scope back to global.
+  for (const liveRow of liveRows) {
+    const id = typeof liveRow?.id === 'string' ? liveRow.id : undefined
+    if (id && !snapIds.has(id)) {
+      doc.engrams.push(liveRow)
+      changed = true
+    }
+  }
+  return changed ? Buffer.from(yaml.dump(doc, { lineWidth: 120, noRefs: true, quotingType: '"' })) : projBytes
+}
+
+function restoreProjectedPacks(
+  root: string,
+  storePath: string,
+  stamp: string,
+  projBytes: Buffer,
+  supersededSuffix: string,
+  bringBack: ReadonlySet<string>,
+): void {
+  const projLive = path.join(path.dirname(storePath), 'packs', 'projected-engrams.yaml')
+  fs.mkdirSync(path.dirname(projLive), { recursive: true, mode: 0o700 })
+  const since = listBackups(root).find(b => b.stamp === stamp)?.takenAt ?? `${stamp}T23:59:59.999Z`
+  const past = readPast(root, since)
+  withLock(projLive, () => {
+    const mode = storeFileMode(storePath)
+    if (fs.existsSync(projLive)) {
+      atomicWrite(`${projLive}.superseded-${supersededSuffix}`, fs.readFileSync(projLive), { mode })
+    }
+    const out = filterRestoredProjectedBytes(projBytes, projLive, past, bringBack)
+    atomicWrite(projLive, out, { mode })
+  })
+}
+
 /**
  * Restore a snapshot over the live store.
  *
@@ -258,7 +342,8 @@ export function restoreBackup(root: string, storePath: string, opts: RestoreOpti
   // checks run inside the lock too, against the exact corpus being replaced.
   let plan!: RestorePlan
   let requeued = 0
-  const superseded = `${storePath}.superseded-${Date.now()}-${randomUUID()}`
+  const supersededSuffix = `${Date.now()}-${randomUUID()}`
+  const superseded = `${storePath}.superseded-${supersededSuffix}`
   withLock(storePath, () => {
     const snapshot = readRestoreSnapshot(root, storePath, opts.stamp)
     plan = snapshot.plan
@@ -281,7 +366,10 @@ export function restoreBackup(root: string, storePath: string, opts: RestoreOpti
         )
       }
     }
-    const bytes = restoredBytes(snapshot, new Set(opts.bringBack ?? []))
+    const projSnap = path.join(root, BACKUP_DIR, `projected-engrams-${plan.backup.stamp}.yaml`)
+    const projBytes = verifyProjectedSnapshot(projSnap, opts.force)
+    const bringBack = new Set(opts.bringBack ?? [])
+    const bytes = restoredBytes(snapshot, bringBack)
     const records = fs.existsSync(path.join(root, 'history')) ? storeRecordMap(storePath) ?? new Map<string, string>() : null
     if (fs.existsSync(storePath)) {
       // Same mode as the store it copies: it holds the whole corpus,
@@ -293,6 +381,9 @@ export function restoreBackup(root: string, storePath: string, opts: RestoreOpti
     if (opts.queue) requeued = mergeQueueSnapshot(storePath, snapshot.queue)
     // tmp + fsync + rename, rather than truncating the live file in place.
     atomicWrite(storePath, bytes)
+    if (projBytes) {
+      restoreProjectedPacks(root, storePath, plan.backup.stamp, projBytes, supersededSuffix, bringBack)
+    }
     // A restore is a PLUR write: record its count so the backup gate does not
     // read the (often smaller) restored corpus as a truncation.
     const count = rowsOf(bytes)?.length ?? plan.validity.count

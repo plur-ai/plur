@@ -9,7 +9,7 @@
  * the loader, the PGLite index, the Postgres writer, the backup gate. An exact
  * duplicate (the same record twice) is not a clash: one copy is kept.
  */
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -17,7 +17,6 @@ import yaml from 'js-yaml'
 import { loadEngrams, saveEngrams, resolveDuplicateIds } from '../src/engrams.js'
 import { readHistoryForEngram, listHistoryMonths, readHistory } from '../src/history.js'
 import { validateStore } from '../src/backup.js'
-import { PostgresAdapter } from '../src/storage-postgres.js'
 import type { Engram } from '../src/schemas/engram.js'
 
 function e(id: string, statement: string, scope = 'global'): Engram {
@@ -129,37 +128,4 @@ describe('the backup gate follows the same rule', () => {
     expect(v.failures).not.toContain('duplicate-ids')
     expect(v.ok).toBe(true)
   })
-})
-
-const PG_URL = process.env.PLUR_TEST_POSTGRES_URL
-const SCHEMA = 'plur_formal_r2_apply_p1'
-
-describe.skipIf(!PG_URL)('Postgres save keeps both copies under the same rule', () => {
-  let adapter: PostgresAdapter
-  beforeAll(async () => {
-    adapter = new PostgresAdapter({ connectionString: PG_URL!, schema: SCHEMA, vectorIndex: 'exact' })
-    await adapter.save([])
-  }, 120_000)
-  afterAll(async () => {
-    await adapter?.dropSchema().catch(() => {})
-    await adapter?.close().catch(() => {})
-  }, 120_000)
-
-  it('duplicates across chunks: both rows land, the later one renamed', async () => {
-    const list = [e('ENG-DUP', 'first copy')]
-    for (let i = 0; i < 499; i++) list.push(e(`ENG-F-${i}`, 'filler'))
-    list.push(e('ENG-DUP', 'second copy'))
-    await adapter.save(list)
-    const rows = await adapter.load()
-    expect(rows).toHaveLength(501)
-    const expected = resolveDuplicateIds(list).engrams[500].id
-    expect(rows.find(r => r.id === 'ENG-DUP')?.statement).toBe('first copy')
-    expect(rows.find(r => r.id === expected)?.statement).toBe('second copy')
-  }, 120_000)
-
-  it('duplicates in one chunk: the same outcome; an exact duplicate is kept once', async () => {
-    await adapter.save([e('ENG-DUP', 'a'), e('ENG-DUP', 'b'), e('ENG-SAME', 's'), e('ENG-SAME', 's')])
-    const rows = (await adapter.load()).map(r => r.statement).sort()
-    expect(rows).toEqual(['a', 'b', 's'])
-  }, 120_000)
 })

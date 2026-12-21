@@ -8,9 +8,6 @@ anchors:
     - packages/cli/test/private-not-sent.test.ts::--only cannot pull a private memory in without --include-private
     promises:
     - PRV-1
-  packages/cli/src/commands/audit.ts#detectEntityConflict:
-    kind: note
-    why: Describes how the conflict heuristic matches negation phrases; it states no rule the code must keep.
   packages/cli/src/commands/audit.ts#printText:
     kind: guarantee
     rule: With --quiet, plur audit still prints its findings; only the banner and hints are dropped.
@@ -729,10 +726,6 @@ anchors:
     kind: guarantee
     rule: If the socket did not bind to loopback, the folder-reveal route is refused.
     none: no test binds a loopback name that resolves off this machine
-  packages/cli/src/commands/ui.ts#openBrowser:
-    kind: guarantee
-    rule: A launched browser never writes into our output or holds our pipe open.
-    none: no test checks the browser process's stdio
   packages/cli/src/commands/ui.ts#plur:
     kind: guarantee
     rule: Browsing memory with plur ui never writes to the store.

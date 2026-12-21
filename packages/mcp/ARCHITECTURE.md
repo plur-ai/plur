@@ -80,14 +80,14 @@ Tool families (~40 tools total):
 | Family | Tools |
 |---|---|
 | Lifecycle | `plur_session_start`, `plur_session_end` |
-| Learning | `plur_learn`, `plur_learn_batch`, `plur_capture`, `plur_ingest`, `plur_extract_meta` |
+| Learning | `plur_learn`, `plur_learn_batch`, `plur_capture`, `plur_ingest`, `plur_meta_extract` |
 | Recall | `plur_recall`, `plur_get`, `plur_inject`, `plur_inject_hybrid`, `plur_similarity_search` |
-| Scopes | `plur_suggest_scope`, `plur_scopes_discover` |
+| Scopes | `plur_scopes_suggest`, `plur_scopes_discover` |
 | Lifecycle (engram) | `plur_forget`, `plur_pin`, `plur_promote`, `plur_feedback`, `plur_history` |
 | Multi-store | `plur_stores_add`, `plur_stores_list` |
 | Packs | `plur_packs_install`, `plur_packs_list`, `plur_packs_export`, `plur_packs_preview`, `plur_packs_uninstall` |
-| Diagnostics | `plur_status`, `plur_doctor`, `plur_profile`, `plur_timeline`, `plur_tensions`, `plur_tensions_purge`, `plur_meta_engrams` |
-| Sync / maintenance | `plur_sync`, `plur_sync_status`, `plur_validate_meta`, `plur_episode_to_engram`, `plur_report_failure` |
+| Diagnostics | `plur_status`, `plur_doctor`, `plur_profile`, `plur_timeline`, `plur_tensions`, `plur_tensions_purge`, `plur_meta_list` |
+| Sync / maintenance | `plur_sync`, `plur_sync_status`, `plur_meta_validate`, `plur_episodes_promote`, `plur_report_failure` |
 | Admin dispatch | `plur_admin` (lean profile umbrella — bundles less-common tools for clients with tool-count limits) |
 
 When adding a new tool: define it in `tools.ts`, write the Zod schema

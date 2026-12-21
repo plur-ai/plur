@@ -63,6 +63,8 @@ export interface FolderScopeContext {
    * call was not gated: reads then use resolve().
    */
   admitted?(): { scope: string | null; key: string; roots?: Array<{ root: string; scope: string | null }> } | null
+  /** Resolve an explicit `folder` hint inside the current workspace roots (#1980). Refuses paths outside the roots. */
+  resolveFolder?(folder: string): Promise<{ ok: true; scope: string | null; key: string; dir: string } | { ok: false; error: string }>
 }
 
 /**

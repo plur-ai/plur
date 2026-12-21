@@ -30,12 +30,7 @@ export const PGLITE_SUITES = [
   // Pack install with a local HTTP stub server plus embedding of the pack's
   // engrams; starved under the same load, failed the same way, passes alone.
   'test/packs-url.test.ts',
-  // Server-Postgres suite (ADR-0005). Same reason, one step further: it talks
-  // to a real database and boots PGLite alongside it for the cross-adapter
-  // parity check. Skips entirely unless PLUR_TEST_POSTGRES_URL is set.
-  'test/postgres-*.test.ts',
-  // The store contract kit (#1916): boots a fresh PGLite (and, with
-  // PLUR_TEST_POSTGRES_URL, a fresh Postgres schema) for every rule.
+  // The store contract kit (#1916): boots a fresh PGLite for every rule.
   'test/primary-store-contract-kit.test.ts',
 ]
 

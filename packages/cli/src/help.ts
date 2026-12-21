@@ -23,7 +23,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
     ["similarity-search <q>", "Search by cosine similarity with scores"],
     ["promote <id>", "Promote an engram to active"],
     ["tensions [--scan]", "List or scan for engram contradictions"],
-    ["audit [--source X]", "Audit working memory (claude-code|claw|hermes) for conflicts vs engrams"],
+    ["audit [--source X]", "Audit working memory (claude-code|hermes|cursor|all|engrams) vs engrams", "[--reconcile [--apply]] [--scope <s>] [--domain <d>] [--from-json <f>]"],
     ["pin <id> / unpin <id>", "Pin or unpin an engram (the owner's pin; [--scope <s>])"],
     ["pin", "Pinned set: priority, cost, the pinned share, what does not fit,", "and pending pin requests [--budget N]"],
     ["pin priority <id> <n>", "Set a pin's priority (1-100, higher loads first)"],
@@ -60,6 +60,7 @@ const SECTIONS: ReadonlyArray<readonly [title: string, entries: readonly Entry[]
   ["Setup and health", [
     ["status", "System health check"],
     ["dashboard", "Open the memory dashboard in a browser (alias: ui)", "[--port N] [--host <addr>] [--allow-host <name>]... [--no-open]"],
+    ["graph [--out <file>]", "Your memories as a graph that grows over time, in one offline page", "[--anonymise] (no ids, text, scopes or domains, to share it) [--no-open]"],
     ["migrate [up|down|status]", "Run schema migrations"],
     ["reindex-tokens", "Re-derive BM25 tokens after a tokenizer change (Postgres only)"],
     ["reindex-hashes", "Repair engrams whose content_hash is stale or missing"],

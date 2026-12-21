@@ -12,6 +12,8 @@ it.each<[SaveDestinationInput, string]>([
   [{ delivery: 'local', scope: 'local', shared: false, folder: { kind: 'local', reason: 'no-remote' } }, 'saved on this laptop only — this repo has no origin remote'],
   [{ delivery: 'local', scope: 'local', shared: false, folder: { kind: 'local', reason: 'no-scope-for-project' } }, 'saved on this laptop only — this repo has no team scope'],
   [{ delivery: 'local', scope: 'local', shared: false, folder: { kind: 'local', reason: 'not-company-gitlab' } }, 'saved on this laptop only — this repo is not on the company GitLab'],
+  [{ delivery: 'local', scope: 'local', shared: false, folder: { kind: 'local', reason: 'not-company-host', host: 'github.com' } }, 'saved on this laptop only — github.com is not a configured code host'],
+  [{ delivery: 'local', scope: 'local', shared: false, folder: { kind: 'local', reason: 'not-company-host' } }, 'saved on this laptop only — this repo is not on a configured code host'],
   ...([
     ['git-unreadable', 'git could not be read'],
     ['scopes-unavailable', "the server's scope list is unavailable"],

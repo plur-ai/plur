@@ -26,12 +26,11 @@ export type {
 
 export { AsyncMutex, KeyedAsyncMutex } from './async-mutex.js'
 export { computeConfidence, computeMetaConfidence, confidenceBand } from './confidence.js'
-export * from './meta/index.js'
+export { givenRatings } from './feedback.js'
 export { classifyPolarity } from './polarity.js'
 export { canonicalize, findProjectConfigPath, readProjectConfig, readProjectConfigFromPath, type ProjectConfig } from './project-config.js'
 export { NO_SESSION, SessionScopeRegistry } from './session-scopes.js'
-export { SessionBreadcrumbs } from './session-state.js'
-export { pendingStoreLockOps, publishLockFileSync, takeOverLockSync, EMPTY_LOCK_GRACE_MS } from './store/async-lock.js'
+export { pendingStoreLockOps, takeOverLockSync, EMPTY_LOCK_GRACE_MS } from './store/async-lock.js'
 // The trust gate a project's REMOTE settings must pass before an adapter may
 // route prompt text to the host they name. Lives in core, not the CLI, so
 // out-of-package adapters (@plur-ai/opencode) take the capability and the gate
@@ -107,7 +106,6 @@ export {
   escapedText, isDefaultStore, isDisplaySafeText, plurCommand, scopeArg, shellArg, shellArgProblem, SCOPE_GRAMMAR,
   type PlurCommandArg, type PlurCommandOptions, type ShellArgProblem, type ShellOptions,
 } from './shell.js'
-export { generateGuardrails } from './guardrails.js'
 // Shared memory system-prompt renderer: one
 // implementation so @plur-ai/claw and @plur-ai/opencode render the PLUR
 // memory block byte-identically instead of each vendoring a copy.
@@ -135,20 +133,19 @@ export {
 export type { BackupEntry, BackupOutcome, StoreValidity } from './backup.js'
 export { planRestore, restoreBackup, type RestorePlan, type RestoreResult, restoreFolderRefusal, type ForgottenMemory, type RestoreOptions } from './restore.js'
 export { computeContentHash, sameContent, isHashable, normalizeStatement } from './content-hash.js'
-export { buildBatchDedupPrompt, buildDedupPrompt, parseDedupResponse } from './dedup.js'
+export { buildDedupPrompt, parseDedupResponse } from './dedup.js'
 export { bareEngramId, legacyStorePrefix, namespaceEngramId, parseNamespacedId, storePrefix } from './engrams.js'
 export { freshTailBoost } from './fresh-tail.js'
 export { type Clock, type ClockOption } from './clock.js'
 export { withoutForgottenText, historyQuotes } from './history.js'
-export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countEngramsInStore, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
+export { appendHistory, appendHistoryStamped, attestStore, canonicalEventBytes, clearChainHeadMemCache, computeEventHash, computeQueryHash, countInjectionEvents, emitCheckpoint, findLatestInjectionFor, generateEventId, generateInjectionId, hashEngramsFile, listHistoryMonths, readAssociationHistory, readChainHead, readCoInjections, readHistory, readHistoryForEngram, sortKeysDeep, tailSeekLastHash, type AssociationChange, type AssociationPoint, type AssociationSeries, type CheckpointData, type CheckpointSigningOptions, type CoInjectionData, type CoInjectionEvent, type CoInjectionReadResult, type HistoryEvent, type InjectionEventCounts, type InjectionSource } from './history.js'
 export { assignLayer, formatLayer1, formatLayer2, formatLayer3, formatWithLayer, type InjectionLayer } from './inject.js'
 export { selectUnified, buildUnifiedPool, buildInjectionQuery, rankForInjection, packUnified, type RelevanceSignals, type RelevanceSignalName, type UnifiedConfig, type UnifiedResult } from './inject-unified.js'
 export { estimateTokens, pinnedShareRatio, pinnedHardCap, effectivePinnedPriority } from './inject.js'
 export { scanForInversions, type InversionSuspect } from './inversion-scan.js'
 export { ALL_MIGRATIONS, CURRENT_SCHEMA_VERSION, getSchemaVersion, rollbackMigrations, runMigrations, setSchemaVersion, type Migration, type MigrationResult, type StoreMigration } from './migrations/index.js'
-export { resolveOperationTier, selectModel, selectModelForOperation, type LlmTierConfig, type ModelTier } from './model-routing.js'
 export {
-  classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, NEEDS_ACTION_STATUSES, OUTBOX_CLAIM_ERROR_PREFIX, statusFromErrorText, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost,
+  classifyOutboxFailure, credentialChanged, describeHeld, describeNeedsAction, describeOutboxForSession, flushAfterFailedSync, groupNeedsActionByReason, nextStepCommands, nextStepProse, type NeedsActionGroup, NEEDS_ACTION_RETRY_MS, OUTBOX_CLAIM_ERROR_PREFIX, summarizeOutbox, type OutboxFailureInput, type OutboxState, type OutboxSummary, type OutboxVerdict, type RemedyHost,
 } from './outbox-health.js'
 export { orderBySupersedes } from './outbox-order.js'
 export { dropProfileOf, generateProfile, getProfileForInjection, loadProfileCache, markProfileDirty, profileNeedsRegeneration, saveProfileCache, type ProfileCache } from './profile.js'
@@ -207,17 +204,13 @@ export { PGLiteAdapter, type PGLiteAdapterOptions, type VectorPrecision } from '
 export { classifyStoreDuplicates, removePrimaryStoreEntries, type IgnoredStoreEntry, type StoreDuplicateReport } from './store-duplicates.js'
 // Server-Postgres backend (ADR-0005): store AND index in one engine.
 export {
-  BACKEND_TIERS, PGLITE_MIN_ENGRAMS,
+  BACKEND_TIERS,
   POSTGRES_MIN_ENGRAMS, resolveBackendTier, SQLITE_MIN_ENGRAMS, type BackendSelection,
   type BackendSelectionInput,
   type BackendSelectionReason, type BackendTier,
 } from './backend-selection.js'
 export { exportPgliteEmbeddingsToCache, type PgliteEmbeddingsExportReport } from './pglite-embeddings-export.js'
-export {
-  DEFAULT_POSTGRES_SCHEMA, HNSW_DEFAULT_EF_CONSTRUCTION, HNSW_DEFAULT_M, HNSW_MIN_ROWS, HNSW_RECALL_TARGET, PostgresAdapter, redactDsn, type PostgresAdapterOptions,
-  type PostgresVectorIndexMode,
-} from './storage-postgres.js'
-export { asyncAtomicWrite, MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStoreGuard, withAsyncLock, YamlPrimaryStore, type AsyncPrimaryStore, type PrimaryStore, type PrimaryStoreKind } from './store/index.js'
+export { MemoryPrimaryStore, ReadonlyStoreError, ReadonlyStoreGuard, withAsyncLock, YamlPrimaryStore, type PrimaryStore, type PrimaryStoreKind } from './store/index.js'
 // Embedding primitive — public so alternative store backends can compute
 // vectors identically to core's hybrid search (same model + EMBED_DIM). The
 // model identity and EMBED_DIM are a stable contract; changing them is breaking
@@ -260,7 +253,8 @@ export type {
 // Installing, approving and looking at extensions: what `plur extensions` is
 // built from. No MCP tool uses the ones that change anything.
 export { MemoryAppendLog, FileAppendLog, type AppendLog, type LogRecord } from './append-log.js'
-export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, perSaveRecordsProblem, type ExtensionInspection, type ExtensionState } from './extensions/loader.js'
+export { EXTENSIONS_ENV, extensionsSwitchedOff, inspectExtensions, loadApprovedExtension, perSaveRecordsProblem, type ApprovedExtensionTarget, type ExtensionInspection, type ExtensionState, type LoadApprovedExtensionOptions } from './extensions/loader.js'
+export { policesOf, policyStandIn, type Polices } from './extensions/policy-fallback.js'
 export {
   approvalRequest, approveExtension, configureExtension, extensionInUse, purgeRecords, recordsFolder, removeExtension, setExtensionEnabled, type ApprovalRequest,
 } from './extensions/manage.js'
@@ -272,7 +266,6 @@ export { ExtensionNotAllowedError } from './extensions/memory.js'
 export { ExtensionLlmError } from './extensions/llm.js'
 export type { ExtensionDescription, ExtensionJobResult, HeldDraft } from './plur/extensions.js'
 export { heldBy } from './plur/write-pass.js'
-export { namedStore } from './plur/feedback-pin.js'
 export type { FeedbackOptions, StoreOption } from './plur/feedback-pin.js'
 export type { ForgetOptions } from './plur/forget-rescope.js'
 export type { KeywordRecallResult } from './plur/recall.js'
@@ -296,16 +289,13 @@ export { npmLatest, resolveNpmCli, type NpmLatestResult } from './npm-latest.js'
 // Tension lifecycle persistence
 export { TensionCategorySchema, TensionRecordSchema, TensionStatusSchema, type TensionCategory, type TensionRecord, type TensionStatus } from './schemas/tension.js'
 export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensionPairKey } from './tension-store.js'
-// Migration importers — `plur import --from <source> --file <file>`.
+// Capability canary & .plur capsules
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
-export {
-  getImportSource, IMPORT_SOURCES, importFrom, listImportSources, normalizeConfidence, normalizeImportType, normalizeTags, normalizeTimestamp, parseCsv, parseGenericContent, parseGpEngramDb, parseMem0Content, runImport, type FieldMapping, type ImportEngramType, type ImportFromOptions, type ImportInput, type ImportRecord, type ImportRecordResult, type ImportSource, type MappableField, type MigrationReport,
-  type RunImportOptions,
-} from './importers/index.js'
-export { isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
-export type { InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PreviewResult, PrivacyIssue, PrivacyScanResult, RegistryEntry } from './packs.js'
+export { checkPackGlobalScopeGate, comparePackVersions, isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
+export type { InstallOptions, InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PackScopeGateResult, PreviewResult, PrivacyIssue, PrivacyScanResult, ProjectionDiff, RegistryEntry } from './packs.js'
+export type { PackProjectionMigrationReport, UpdatePackOptions, UpdatePackResult } from './plur/pack-projection.js'
 export {
   CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,
   CAPSULE_MAGIC_HEX, CAPSULE_SIZE_LIMITS, CapsuleHeaderSchema, ED25519_SIG_LEN, FORMAT_VERSION_V1, hasFlag, ManifestSummarySchema, parseCapsulePreamble, PayloadDescriptorSchema, PREAMBLE_LEN, ProducerSchema, serializeCapsulePreamble, SignerSchema, SUPPORTED_FORMAT_VERSIONS,
@@ -327,16 +317,32 @@ export {
   nightlySeed, seededSample, seededRandom, buildConsolidationPrompt, parseConsolidationResponse,
   mergeEngrams, retireInto, remapReferences, assertConsolidationPlan, approvalStatementHash, approvalCovers,
   ConsolidateError, ConsolidateApplyDisabledError, ConsolidateTrialRequiredError, ConsolidatePlanInvalidError,
-  CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_STATE_FILE, CONSOLIDATE_CHANGE_KIND, CONSOLIDATION_PLAN_KIND, PARAPHRASE_QUEUE_THRESHOLD,
+  CONSOLIDATE_QUEUE_FILE, CONSOLIDATE_STATE_FILE, CONSOLIDATE_QUEUE_MAX_BYTES, CONSOLIDATE_QUEUE_KEEP_ENTRIES,
+  CONSOLIDATE_CHANGE_KIND, CONSOLIDATION_PLAN_KIND, PARAPHRASE_QUEUE_THRESHOLD,
   type ConsolidationPlan, type PlanCluster, type PlanMember, type ConsolidationItem, type NeighbourPair, type Cluster,
   type ClusterDecision, type ProtectedReason,
   type ConsolidatePlanOptions, type ConsolidateApplyOptions, type ConsolidateApplyResult, type StoreHealth, type ConsolidateSkipReason,
 } from './consolidate.js'
 export {
+  hashSeed, mulberry32, groupBy,
+} from './prng.js'
+export { DEDUP_DECISION_GUIDE } from './dedup.js'
+export { collapseLineTerminators } from './sanitize.js'
+export { readersKey } from './readers.js'
+export { engramVectors } from './embeddings.js'
+export { generateEngramId } from './engrams.js'
+export { logger } from './logger.js'
+export {
   ENRICH_KINDS, KIND_TO_MEMORY_CLASS, TASK_FAMILIES, OUTCOMES, ENRICHER_VERSION, MAX_STRUCTURED_BODY_CHARS,
+  MAX_CUSTOM_STRUCTURED_KEY_BYTES, MAX_CUSTOM_STRUCTURED_DEPTH, RESERVED_STRUCTURED_DATA_KEYS,
   validateLearnStructuredData, StructuredDataError, buildEnrichPrompt, parseEnrichReply, isEnriched, enrichRow,
   type EngramKind, type TaskFamily, type Outcome, type LearnStructuredData, type EnrichLabel, type EnrichmentBlock,
 } from './enrich.js'
+export {
+  FORBIDDEN_NESTED_KEYS, MAX_JSON_EXTENSION_DEPTH, MAX_RECONSIDER_WHEN_ITEM_CHARS, MAX_RECONSIDER_WHEN_ITEMS,
+  MAX_VERTICAL_NAMESPACE_BYTES, deepJsonEqual, sanitizeBoundedJsonValue,
+  validateEpistemic, validateReconsiderWhen, validateVerticals,
+} from './verticals.js'
 export {
   pinDecision, pinRequestOf, buildPinRequest, asPinRequested, withoutPinRequest, isPinTransition, isPinEscalation, pinEscalationDenied,
   computePinFitReport, formatPinOverflowLine, formatPendingPinRequestsLine, comparePinTiebreak, isProhibition,
@@ -349,8 +355,15 @@ export {
   type PinAuditProposal, type PinAuditItem, type PinAuditClass, type PinApplyOutcome,
 } from './pin-audit.js'
 export type { PlurConfig, ScopeRoutingConfig, StoreEntry } from './schemas/config.js'
-export { ExtractionProvenanceSchema, getExtractionProvenance, MeasuredUnderSchema, type ExtractionProvenance } from './schemas/engram.js'
-export type { Engram, MeasuredUnder, PreviousVersionRef } from './schemas/engram.js'
+export {
+  EpistemicFailureCauseSchema, EpistemicSchema, EpistemicStatusSchema,
+  ExtractionProvenanceSchema, getExtractionProvenance, MeasuredUnderSchema,
+  VERTICAL_NAMESPACE_RE, VerticalsSchema,
+  type ExtractionProvenance,
+} from './schemas/engram.js'
+export type {
+  Engram, Epistemic, EpistemicFailureCause, EpistemicStatus, MeasuredUnder, PreviousVersionRef, Verticals,
+} from './schemas/engram.js'
 export type { Episode } from './schemas/episode.js'
 export type { PackManifest } from './schemas/pack.js'
 
@@ -371,12 +384,13 @@ export {
  * Engine primitives — the retrieval and mutation rules, without the file-backed
  * single-user machinery that wraps them in `Plur`.
  */
-export { rrfMergeEngrams } from './hybrid-search.js'
+export { rrfMergeEngrams, type HybridRecallTimings, type HybridSearchResult } from './hybrid-search.js'
 export {
   applyFeedbackSignal, NEGATIVE_STRENGTH_DELTA, nextCommitment,
   POSITIVE_STRENGTH_DELTA, type ApplyFeedbackOptions, type FeedbackSignal, type FeedbackSource,
 } from './feedback.js'
 export { BREAKER_COOLDOWN_MS, BREAKER_FAILURE_THRESHOLD, BREAKER_HALF_OPEN_AFTER_MS, BUDGET_TICK_MS, buildRecallRemoteReport, claimHookDegradationLines, DEFAULT_RECALL_DEADLINE_MS, DEFAULT_REMOTE_RECALL_TIMEOUT_MS, WARM_REMOTE_RECALL_TIMEOUT_MS, doctorRemoteRemediation, HOOK_HEADER_REPEAT_MS, hookRemoteHeaderLine, isRemoteRecallDisabled, MAX_REMOTE_QUERY_CHARS, MAX_REMOTE_RESPONSE_BYTES, MAX_STARVATION_CREDIT_MS, mcpRemoteWarningLine, PROBE_CLEARABLE_STATES, readRemoteHealth, RECALL_BOOKKEEPING_LOCK_WAIT_MS, REMOTE_STATUS_TTL_MS, remoteHealthPath, remoteRecall, resolveRecallDeadlineMs, resolveRemoteRecallTimeoutMs, scopeOrg, startBudgetTimer, UNSUPPORTED_TTL_MS, type BudgetExpiry, type HostRecallOutcome, type RecallRemoteHostReport, type RecallRemoteSkip, type RecallRemoteReport, type RemoteHostState, type RemoteRecallHost, type RemoteRecallOptions, type RemoteRecallResult, type RemoteStoreStatusEntry } from './remote-recall.js'
+export { CLIENT_HEADER, isRequestTrigger, REQUEST_TRIGGER_HEADER, REQUEST_TRIGGERS, requestTriggerHeaders, type RequestTrigger } from './request-trigger.js'
 export { AUTO_FEEDBACK_MIN_CONFIDENCE, detectInjectionSignal, rateInjectedEngrams, type InjectionSignal, type InjectionSignalResult, type RatedEngram } from './injection-signal.js'
 export { decodeJwtExpiry, decodeJwtPayload, type JwtExpiry } from './jwt.js'
 export { containsToken, redactToken, redactTokenDeep, tokenForms } from './redact-token.js'

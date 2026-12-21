@@ -36,7 +36,7 @@ beforeEach(async () => {
       const path = (req.url ?? '').split('?')[0]
       if (req.method === 'POST' && path === '/api/v1/auth/device') {
         deviceRequests++
-        const dc = `dc-${deviceRequests}`
+        const dc = `dc_test_device_code_${deviceRequests}`
         polls.set(dc, 0)
         return json(res, 200, { device_code: dc, user_code: 'WDJB-MJHT', verification_uri: `${url}/me/device`, interval: 1, expires_in: 600 })
       }

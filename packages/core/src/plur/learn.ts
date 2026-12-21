@@ -5,7 +5,7 @@ import { resolveValidity, type ResolvedValidity } from '../expiry.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { closestByWords } from '../fts.js'
 import type { GitScopeOutcome } from '../git-origin.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { isHardPinned } from '../inject.js'
 import { isPackRow, patchInternalMeta, storeScopeOf } from '../internal-meta.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
@@ -39,6 +39,7 @@ import {
   stampLearnMarkers,
 } from './learn-delivery.js'
 import { OWN_READ } from './serve-pass.js'
+import { loadProjectedAndSecondary } from './pack-projection.js'
 import type {
   DeliveryDetails,
   DeliveryInfo,
@@ -167,7 +168,7 @@ async function executeLockedLearn(
   const allEngrams = plur._remoteOnly
     ? await plur._writeDedupCorpus(scope)
     : canDelegate
-      ? await plur._loadSecondaryAndPacks()
+      ? await loadProjectedAndSecondary(plur)
       : await plur._loadAllEngrams()
 
   if (context?.supersedes?.length && !context.supersedes_unless_locked) {
@@ -188,8 +189,9 @@ async function executeLockedLearn(
   const writer = extensionWriter(plur)
   const match = readers ? { hit: null, foreign: null } : await plur._crossScopeMatch(statement, allEngrams, scope, { inferred, heldBack: plur._heldBack(context) })
   const cross = writer ? { hit: null, foreign: null } : match
-  if (cross.hit && inferred) return cross.hit
-  if (cross.hit && !plur._isTeamValidation(scope, cross.hit)) {
+  const crossHasNew = cross.hit !== null && plur._incomingCarriesNewContent(cross.hit, context)
+  if (cross.hit && !crossHasNew && inferred) return cross.hit
+  if (cross.hit && !crossHasNew && !plur._isTeamValidation(scope, cross.hit)) {
     return await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
   }
   if (cross.hit) await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
@@ -671,6 +673,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       hashDedup: async (statement: string, scope?: string, context?: LearnContext) => (await this._firstPersistableHit(
         await this._writeDedupCorpus(scope ?? ''), this._hashDedupPredicate(statement, scope, this._readersKeyOf(context)), scope,
       )).hit,
+      hasNewContent: (hit: Engram, context?: LearnContext) => this._incomingCarriesNewContent(hit, context),
       recallHybrid: async (query: string, options?: { limit?: number }) =>
         this._persistableCandidates(await this.withoutWithheld(await this.recallHybrid(query, { ...options, remote: false, include_replaced: true, [OWN_READ]: true } as RecallOptions))),
       recall: async (query: string, options?: { limit?: number }) =>
@@ -694,6 +697,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
       syncIndex: () => this._syncIndex(),
       offendingHitsForScope: (statement: string, scope: string) => this._offendingHitsForScope(statement, scope),
       admit: (statement: string, context?: LearnAsyncContext) => {
+        this._validateLearnMetadata(context)
         const content = learnContextContent(context)
         const admitted = this._admitWrite({
           operation: 'learn', caller: 'plur.learnAsync', statement, fields: content, visibility: context?.visibility,

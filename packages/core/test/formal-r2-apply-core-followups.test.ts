@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { readHistoryForEngram } from '../src/history.js'
-import { runImport } from '../src/importers/engine.js'
+import { runImport } from '../../ext-importers/src/index.js'
 import type { Engram } from '../src/schemas/engram.js'
 
 const dirs: string[] = []
