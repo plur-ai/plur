@@ -48,6 +48,9 @@ const statsOp: ExtensionOperationDefinition = {
 const renderOp: ExtensionOperationDefinition = {
   description: 'Render the store as a standalone offline HTML graph file in an isolated temp directory',
   async run(args, ctx) {
+    if (ctx.remoteOnly) {
+      throw new Error('plur-graph: rendering to local disk is disabled in remote-only folders')
+    }
     if (args.out !== undefined) {
       throw new Error('plur-graph: arbitrary "out" paths are not allowed via extension operations; use "plur graph --out <path>" from the CLI, or omit "out" to write into an isolated temp directory')
     }

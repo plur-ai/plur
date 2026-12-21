@@ -20,7 +20,7 @@
  * and HOME only.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync, statSync, chmodSync } from 'fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, realpathSync, existsSync, statSync, chmodSync, symlinkSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
@@ -599,5 +599,72 @@ describe('decision 4: no session timeline in a remote-only folder', () => {
     expect(existsSync(episodes) ? readFileSync(episodes, 'utf8') : '').not.toContain('client session summary')
     plur.bindFolder(personal)
     expect(plur.capture('a personal session summary').summary).toBe('a personal session summary')
+  })
+})
+
+describe('Round 3 remote-only pack hardening (R3-01, R3-02, R3-DL-03, R3-05, R3-GE-02, R3-GE-05)', () => {
+  it('refuses pack install/update/uninstall/feedback in remote-only, filters projected packs by remoteOnlyScope, and blocks symlinked projected-engrams.yaml', async () => {
+    const makePackSrc = (dirName: string, name: string, id: string, statement: string, scope = 'global') => {
+      const dir = join(home, 'pack-src', dirName)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n`)
+      writeFileSync(
+        join(dir, 'engrams.yaml'),
+        yaml.dump({
+          engrams: [{
+            id, version: 2, status: 'active', type: 'behavioral', scope, statement, tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          }],
+        }),
+      )
+      return dir
+    }
+
+    const srcGlobal = makePackSrc('p-global', 'Global Pack', 'ENG-2026-0101-901', 'Allowed GLOBALFALCON rule')
+    const srcTeam = makePackSrc('p-team', 'Team Pack', 'ENG-2026-0101-902', 'Allowed TEAMOSPREY rule')
+    const srcOther = makePackSrc('p-other', 'Other Pack', 'ENG-2026-0101-903', 'Forbidden OTHERRAVEN rule')
+    const srcLocal = makePackSrc('p-local', 'Local Pack', 'ENG-2026-0101-904', 'Forbidden LOCALBADGER rule')
+
+    // Install packs from normal personal folder first
+    const setup = new Plur({ path: root })
+    setup.bindFolder(personal)
+    await setup.learn('Top secret PERSONALWOLF primary engram', { scope: 'local', domain: 'private' })
+    await setup.installPack(srcGlobal, { acceptGlobal: true })
+    await setup.installPack(srcTeam, { scope: TEAM })
+    await setup.installPack(srcOther, { scope: OTHER })
+    await setup.installPack(srcLocal, { scope: 'local', acceptGlobal: true })
+    const globalId = (await setup.list()).find(e => e.statement.includes('GLOBALFALCON'))!.id
+    setup.close()
+
+    mapRemoteOnly(work)
+    const ro = new Plur({ path: root })
+    ro.bindFolder(work)
+
+    // R3-DL-03 / R3-05 / R3-GE-05: pack mutations & pack feedback refuse with RemoteOnlyWriteError
+    await expect(ro.installPack(srcGlobal, { acceptGlobal: true })).rejects.toThrow(RemoteOnlyWriteError)
+    await expect(ro.updatePack('Global Pack')).rejects.toThrow(RemoteOnlyWriteError)
+    expect(() => ro.uninstallPack('Global Pack')).toThrow(RemoteOnlyWriteError)
+    await expect(ro.feedback(globalId, 'positive')).rejects.toThrow(RemoteOnlyWriteError)
+
+    // R3-02 / R3-GE-02: remote-only only surfaces global + TEAM packs, never OTHER or local
+    const listed = await ro.list()
+    expect(listed.some(e => e.statement.includes('GLOBALFALCON'))).toBe(true)
+    expect(listed.some(e => e.statement.includes('TEAMOSPREY'))).toBe(true)
+    expect(listed.some(e => e.statement.includes('OTHERRAVEN'))).toBe(false)
+    expect(listed.some(e => e.statement.includes('LOCALBADGER'))).toBe(false)
+    expect(await ro.recall('OTHERRAVEN', { scope: TEAM })).toHaveLength(0)
+    expect(await ro.recall('LOCALBADGER', { scope: TEAM })).toHaveLength(0)
+    ro.close()
+
+    // R3-01: symlinked packs/projected-engrams.yaml -> ../engrams.yaml must never leak personal store
+    const projPath = join(root, 'packs', 'projected-engrams.yaml')
+    unlinkSync(projPath)
+    symlinkSync(join(root, 'engrams.yaml'), projPath)
+    const roSym = new Plur({ path: root })
+    roSym.bindFolder(work)
+    expect((await roSym.list()).some(e => e.statement.includes('PERSONALWOLF'))).toBe(false)
+    expect(await roSym.recall('PERSONALWOLF')).toHaveLength(0)
+    roSym.close()
   })
 })

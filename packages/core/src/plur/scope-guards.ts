@@ -21,6 +21,7 @@ import { hasRestrictedReaders, readersForSave, readersKey, type Readers } from '
 import { carriedTexts } from '../suppression-store.js'
 import { liftCommand } from './forget-matching.js'
 import { buildAttribution, VALID_ENGRAM_TYPES } from './helpers.js'
+import { loadProjectedAndSecondary } from './pack-projection.js'
 
 import { knownExtensionNames } from '../extensions/slots.js'
 import { PinDeniedError } from '../pin-policy.js'
@@ -603,7 +604,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     const canDelegate = this._learnCanDelegate() && !this._remoteOnly
     const allEngrams = this._remoteOnly
       ? await this._writeDedupCorpus(scope)
-      : canDelegate ? await this._loadSecondaryAndPacks() : await this._loadAllEngrams()
+      : canDelegate ? await loadProjectedAndSecondary(this) : await this._loadAllEngrams()
     const { hashMatch } = await this._learnHashMatch(statement, scope, canDelegate, allEngrams, this._readersKeyOf(context))
     if (hashMatch) return hashMatch.id
     if (this._readersKeyOf(context)) return null

@@ -68,6 +68,9 @@ export function loadPack(packDir: string): LoadedPack {
   }
 
   const manifest = result.data
+  if (fs.existsSync(engramsPath) && fs.lstatSync(engramsPath).isSymbolicLink()) {
+    throw new Error(`Refusing to load symlinked engrams.yaml in pack ${packDir}`)
+  }
   const engrams = loadEngrams(engramsPath)
   return { manifest, engrams, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
 }

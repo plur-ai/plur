@@ -92,6 +92,9 @@ function validateProvidedEntries(raw: unknown): MemoryEntry[] | null {
 }
 
 async function runAuditOperation(args: Record<string, unknown>, ctx: JobContext): Promise<AuditReport> {
+  if (ctx.remoteOnly) {
+    throw new Error('plur-tensions: local harness audit is disabled in remote-only folders')
+  }
   if (args.cwd !== undefined) {
     throw new Error('plur-tensions: arbitrary "cwd" path is not allowed via extension operations; omit "cwd" to audit the workspace root or pass explicit "entries"')
   }
@@ -156,6 +159,7 @@ export const plurTensionsExtension: PlurExtension = {
   apiVersion: 1,
   name: 'plur-tensions',
   version: VERSION,
+  needsLocalRecords: true,
   operations: {
     scan: scanOp,
     audit: auditOp,
@@ -178,7 +182,10 @@ export const plurTensionsExtension: PlurExtension = {
   checks: [
     {
       name: 'harness-consistency',
-      async run() {
+      async run(ctx) {
+        if (ctx.remoteOnly) {
+          return { status: 'ok', detail: 'skipped in remote-only folder' }
+        }
         const { entries, harnesses } = loadAllHarnessMemories()
         const parts = Object.entries(harnesses).map(([k, v]) => `${k}=${v}`).join(', ')
         return {

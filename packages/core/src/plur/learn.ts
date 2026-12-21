@@ -39,6 +39,7 @@ import {
   stampLearnMarkers,
 } from './learn-delivery.js'
 import { OWN_READ } from './serve-pass.js'
+import { loadProjectedAndSecondary } from './pack-projection.js'
 import type {
   DeliveryDetails,
   DeliveryInfo,
@@ -167,7 +168,7 @@ async function executeLockedLearn(
   const allEngrams = plur._remoteOnly
     ? await plur._writeDedupCorpus(scope)
     : canDelegate
-      ? await plur._loadSecondaryAndPacks()
+      ? await loadProjectedAndSecondary(plur)
       : await plur._loadAllEngrams()
 
   if (context?.supersedes?.length && !context.supersedes_unless_locked) {
@@ -188,8 +189,9 @@ async function executeLockedLearn(
   const writer = extensionWriter(plur)
   const match = readers ? { hit: null, foreign: null } : await plur._crossScopeMatch(statement, allEngrams, scope, { inferred, heldBack: plur._heldBack(context) })
   const cross = writer ? { hit: null, foreign: null } : match
-  if (cross.hit && inferred) return cross.hit
-  if (cross.hit && !plur._isTeamValidation(scope, cross.hit)) {
+  const crossHasNew = cross.hit !== null && plur._incomingCarriesNewContent(cross.hit, context)
+  if (cross.hit && !crossHasNew && inferred) return cross.hit
+  if (cross.hit && !crossHasNew && !plur._isTeamValidation(scope, cross.hit)) {
     return await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
   }
   if (cross.hit) await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)

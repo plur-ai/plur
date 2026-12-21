@@ -214,7 +214,6 @@ describe('every public Plur method in a remote-only folder', () => {
       callExtension: /not running here/, // no extension is installed in this fixture
       liftSuppression: /No active suppression/,
       notNowFolder: /nonce/i, // no such nonce was issued: refused before anything is written
-      updatePack: /Pack not found/, // pack-src is not installed in this fixture; refuses before writing
     }
     // These must be REFUSED in the folder (with the arguments above: a personal
     // id, a local scope, or a personal-store operation). Every other method
@@ -240,8 +239,8 @@ describe('every public Plur method in a remote-only folder', () => {
       'countExtensionSlots', 'purgeExtensionSlots',
       // Reads and retires personal rows.
       'forgetMatching',
-      // Migrates legacy disk packs into the local projected-engrams store.
-      'migratePackProjections',
+      // Mutating local ~/.plur/packs/ and projected-engrams.yaml is refused in remote-only folders.
+      'installPack', 'updatePack', 'uninstallPack', 'migratePackProjections',
     ])
     const unexpected: string[] = []
     const leaks: string[] = []

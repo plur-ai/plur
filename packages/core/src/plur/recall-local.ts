@@ -410,13 +410,16 @@ export async function filterEngramsForRead(
 ): Promise<Engram[]> {
   let engrams: Engram[]
   if (plur.indexedStorage && !plur._remoteOnly) {
-    engrams = await plur.indexedStorage.loadFiltered({
+    const indexed = await plur.indexedStorage.loadFiltered({
       status: 'active',
       scope: options?.scope,
       scopes: options?.scopes,
       visibilityGrants: plur._grantedScopes(),
       domain: options?.domain,
     })
+    const seen = new Set(indexed.map(e => e.id))
+    const outsiders = (await plur._engramsOutsidePrimaryStore(options)).filter(e => !seen.has(e.id))
+    engrams = [...indexed, ...outsiders]
   } else {
     const adapter = plur._remoteOnly ? null : plur._primaryQueryAdapter()
     if (adapter && typeof adapter.loadFiltered === 'function' && !plur.pgliteAdapter) {
@@ -556,7 +559,11 @@ export async function hybridCandidatesForRead(
         visibilityGrants: plur._grantedScopes(),
         ...readerFilter(options),
       })
-      if (narrowed.exhausted) return await plur._servedRows(narrowed.rows, options)
+      if (narrowed.exhausted) {
+        const seen = new Set(narrowed.rows.map(e => e.id))
+        const outsiders = (await plur._engramsOutsidePrimaryStore(options)).filter(e => !seen.has(e.id))
+        return await plur._servedRows([...narrowed.rows, ...outsiders], options)
+      }
     } catch { /* fallback to in-memory read */ }
   }
   return await plur._filterEngrams(options)

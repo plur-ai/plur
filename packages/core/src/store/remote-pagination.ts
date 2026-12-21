@@ -27,9 +27,12 @@ import {
  * /api/v1/recall rows through the SAME schema — one trust boundary.
  */
 const validOrNullish = <T>(fn: (raw: unknown) => T) =>
-  z.unknown().refine(v => {
-    if (v === undefined || v === null) return true
-    try { fn(v); return true } catch { return false }
+  z.unknown().transform((v, ctx) => {
+    if (v === undefined || v === null) return v
+    try { return fn(v) } catch {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'invalid metadata field' })
+      return z.NEVER
+    }
   }).optional()
 
 export const RemoteRowSchema = z.object({

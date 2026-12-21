@@ -278,4 +278,31 @@ describe('@plur-ai/ext-tensions', () => {
     expect(afterCount).toBe(beforeCount)
     plur.close()
   })
+
+  it('declares needsLocalRecords and refuses audit/reconcile while skipping harness check in remote-only mode (R3-04, R3-GE-04)', async () => {
+    expect(plurTensionsExtension.needsLocalRecords).toBe(true)
+    const fakeCtx = {
+      home,
+      remoteOnly: true,
+      memory: {
+        list: async () => [],
+        recall: async () => [],
+        getById: async () => null,
+        learn: async () => ({ id: 'ENG-1' }),
+        noteContradiction: async () => {},
+        similarity: async () => ({ mode: 'keyword', pairs: [] }),
+        now: () => new Date(),
+      },
+      llm: async () => '',
+    } as unknown as Parameters<NonNullable<typeof plurTensionsExtension.operations>['audit']['run']>[1]
+    await expect(
+      plurTensionsExtension.operations!.audit.run({ source: 'all' }, fakeCtx),
+    ).rejects.toThrow(/remote-only/)
+    await expect(
+      plurTensionsExtension.operations!.reconcile.run({ source: 'all' }, fakeCtx),
+    ).rejects.toThrow(/remote-only/)
+    const check = await plurTensionsExtension.checks![0].run(fakeCtx)
+    expect(check.status).toBe('ok')
+    expect(check.detail).toContain('remote-only')
+  })
 })

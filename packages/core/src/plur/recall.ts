@@ -22,6 +22,7 @@ import {
   type RerankOptions,
 } from '../hybrid-search.js'
 import type { Plur } from '../index.js'
+import { loadProjectedAndSecondary } from './pack-projection.js'
 import { DEGRADED_MESSAGES } from './runtime-state.js'
 import {
   applyIntentRouting,
@@ -718,7 +719,7 @@ export const recallMethods: RecallMethods & ThisType<Plur> = {
     } else {
       const primary = this._primaryStore.loadByIds ? await this._primaryStore.loadByIds(asked) : await this._loadCached(this.paths.engrams)
       const found = new Set(primary.map(e => e.id))
-      rows = asked.every(id => found.has(id)) ? primary : [...primary, ...await this._loadSecondaryAndPacks()]
+      rows = asked.every(id => found.has(id)) ? primary : [...primary, ...await loadProjectedAndSecondary(this)]
     }
     const byId = new Map<string, Engram>()
     for (const e of rows) if (!byId.has(e.id)) byId.set(e.id, e)

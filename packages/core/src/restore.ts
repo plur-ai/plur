@@ -245,16 +245,25 @@ function verifyProjectedSnapshot(projSnap: string, force: boolean | undefined): 
   if (force) return bytes
   const validity = validateStoreBytes(bytes)
   const sidecarPath = `${projSnap}.sha256`
-  let shaOk = true
-  if (fs.existsSync(sidecarPath)) {
-    const expected = fs.readFileSync(sidecarPath, 'utf8').split(/\s+/)[0]
-    shaOk = expected === sha256(bytes)
-  }
+  const hasSidecar = fs.existsSync(sidecarPath)
+  const shaOk = hasSidecar && fs.readFileSync(sidecarPath, 'utf8').split(/\s+/)[0] === sha256(bytes)
   if (!validity.ok || !shaOk) {
-    const why = [...validity.reasons, ...(shaOk ? [] : ['sha256 does not match the sidecar'])].join('; ')
+    const shaReason = hasSidecar
+      ? 'sha256 does not match the sidecar'
+      : 'no sha256 sidecar — cannot verify the backup is intact'
+    const why = [...validity.reasons, ...(shaOk ? [] : [shaReason])].join('; ')
     throw new Error(`[plur] refusing to restore ${projSnap}: ${why}. Pass force to override if you have inspected the file yourself.`)
   }
   return bytes
+}
+
+function readLiveProjectedRows(projLive: string): { rows: Row[]; byId: Map<string, Row> } {
+  const rows = fs.existsSync(projLive) ? (rowsOf(fs.readFileSync(projLive)) ?? []) : []
+  const byId = new Map<string, Row>()
+  for (const r of rows) {
+    if (typeof r?.id === 'string') byId.set(r.id, r)
+  }
+  return { rows, byId }
 }
 
 function filterRestoredProjectedBytes(
@@ -263,23 +272,32 @@ function filterRestoredProjectedBytes(
   past: Past,
   bringBack: ReadonlySet<string>,
 ): Buffer {
-  if (past.forgottenAt.size === 0) return projBytes
   const doc = yaml.load(projBytes.toString('utf8')) as { engrams?: Row[] }
   if (!doc || !Array.isArray(doc.engrams)) return projBytes
-  const liveById = new Map<string, Row>()
-  if (fs.existsSync(projLive)) {
-    for (const r of rowsOf(fs.readFileSync(projLive)) ?? []) {
-      if (typeof r?.id === 'string') liveById.set(r.id, r)
-    }
-  }
+  const { rows: liveRows, byId: liveById } = readLiveProjectedRows(projLive)
+  const snapIds = new Set<string>()
   let changed = false
   doc.engrams = doc.engrams.map(r => {
     const id = typeof r?.id === 'string' ? r.id : undefined
-    if (!id || !past.forgottenAt.has(id) || bringBack.has(id) || r.status === 'retired') return r
-    changed = true
+    if (!id) return r
+    snapIds.add(id)
+    if (bringBack.has(id) || r.status === 'retired') return r
     const cur = liveById.get(id)
-    return cur && cur.status === 'retired' ? cur : { ...r, status: 'retired' }
+    const retiredLive = cur?.status === 'retired'
+    if (!retiredLive && !past.forgottenAt.has(id)) return r
+    changed = true
+    return retiredLive ? cur : { ...r, status: 'retired' }
   })
+  // Preserve live projected rows added after this snapshot (e.g. post-backup pack
+  // installs, --scope narrowings, and tombstones) so raw disk fallback never
+  // resurrects forgets or silently widens --scope back to global.
+  for (const liveRow of liveRows) {
+    const id = typeof liveRow?.id === 'string' ? liveRow.id : undefined
+    if (id && !snapIds.has(id)) {
+      doc.engrams.push(liveRow)
+      changed = true
+    }
+  }
   return changed ? Buffer.from(yaml.dump(doc, { lineWidth: 120, noRefs: true, quotingType: '"' })) : projBytes
 }
 

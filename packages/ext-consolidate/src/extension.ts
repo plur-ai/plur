@@ -99,6 +99,9 @@ function buildExtensionClusters(
 }
 
 async function runPreview(args: Record<string, unknown>, ctx: JobContext): Promise<Record<string, unknown>> {
+  if (ctx.remoteOnly) {
+    throw new Error('plur-consolidate: consolidation is disabled in remote-only folders')
+  }
   const threshold = optNumber(args, 'threshold', 0.85)
   const limit = Math.min(200, Math.max(2, optNumber(args, 'limit', 200)))
   const scope = typeof args.scope === 'string' && args.scope.trim() ? args.scope.trim() : undefined
@@ -162,6 +165,7 @@ export const plurConsolidateExtension: PlurExtension = {
   apiVersion: 1,
   name: 'plur-consolidate',
   version: VERSION,
+  needsLocalRecords: true,
   operations: {
     preview: previewOp,
     plan: planOp,
@@ -178,6 +182,9 @@ export const plurConsolidateExtension: PlurExtension = {
     {
       name: 'consolidation-queue',
       async run(ctx) {
+        if (ctx.remoteOnly) {
+          return { status: 'ok', detail: 'skipped in remote-only folder' }
+        }
         const queued = readConsolidateQueue(ctx.home)
         return {
           status: queued.length > 50 ? 'warn' : 'ok',

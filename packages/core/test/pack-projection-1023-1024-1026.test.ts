@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -605,5 +605,171 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     expect((await plurB.getById(pid2))?.feedback_signals.positive).toBe(1)
     plurA.close()
     plurB.close()
+  })
+
+  it('fails closed on missing projected sha256, keeps uninstalled pack tombstones retired, and preserves post-backup packs across restore (R3-DL-01, R3-DL-02, R3-DL-04, R3-07, R3-08)', async () => {
+    const { maybeDailyBackup, restoreBackup } = await import('../src/index.js')
+    const srcA = createPackDir(work, 'r3-pack-a', { name: 'R3 Pack A', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-821', statement: 'R3 Pack A unique rule ZEBRAQUARTZ', scope: 'project:r3a', domain: 'ops' },
+    ])
+    const srcB = createPackDir(work, 'r3-pack-b', { name: 'R3 Pack B', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-822', statement: 'R3 Pack B unique rule COBALTFLINT', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.learn('Primary anchor rule for R3 restore', { scope: 'global', domain: 'ops' })
+    await plur.installPack(srcA)
+    const pidA = packEngramId('ENG-2026-0101-821', 'R3 Pack A')
+    const storePath = join(root, 'engrams.yaml')
+    const snap = maybeDailyBackup(root, storePath, new Date('2026-12-23T08:00:00Z'))
+    expect(snap.taken).toBe(true)
+
+    // R3-DL-04 / R3-07: missing projected-engrams .sha256 sidecar must fail closed without force
+    const projSha = join(root, 'backups', 'projected-engrams-2026-12-23.yaml.sha256')
+    const savedSha = readFileSync(projSha, 'utf8')
+    unlinkSync(projSha)
+    expect(() => restoreBackup(root, storePath, { stamp: '2026-12-23' })).toThrow(/no sha256 sidecar/)
+    writeFileSync(projSha, savedSha)
+
+    // R3-DL-01 / R3-08: uninstall Pack A AFTER backup
+    plur.uninstallPack('r3-pack-a')
+    expect((await plur.getById(pidA))?.status).toBe('retired')
+
+    // R3-DL-02: install Pack B AFTER backup with narrowed --scope and forget it
+    await plur.installPack(srcB, { scope: 'project:only-b' })
+    const pidB = packEngramId('ENG-2026-0101-822', 'R3 Pack B')
+    await plur.forget(pidB)
+
+    const res = restoreBackup(root, storePath, { stamp: '2026-12-23' })
+    expect(res.restored).toBe(true)
+
+    const plurAfter = new Plur({ path: root, autoDiscover: false })
+    // Pack A stays retired (never resurrected as ghost active row)
+    expect((await plurAfter.getById(pidA))?.status).toBe('retired')
+    expect(await plurAfter.recall('ZEBRAQUARTZ')).toHaveLength(0)
+    // Pack B stays projected with narrowed scope and stays retired (never falls back to global raw disk)
+    const rowB = await plurAfter.getById(pidB)
+    expect(rowB?.status).toBe('retired')
+    expect(rowB?.scope).toBe('project:only-b')
+    expect(await plurAfter.recall('COBALTFLINT')).toHaveLength(0)
+    plur.close()
+    plurAfter.close()
+  })
+
+  it('surfaces projected packs under IndexedStorage and reports forgotten projected packs via forgottenAmong (R3-GE-01, R3-GE-03)', async () => {
+    writeFileSync(join(root, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: true\n')
+    const src = createPackDir(work, 'r3-indexed-pack', { name: 'R3 Indexed Pack', version: '1.0.0' }, [
+      { id: 'ENG-2026-0101-831', statement: 'Always run VELVETMANGO migration check first', scope: 'global', domain: 'ops' },
+    ])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(src, { acceptGlobal: true })
+    const pid = packEngramId('ENG-2026-0101-831', 'R3 Indexed Pack')
+
+    // Visible under SQLite IndexedStorage in recall, recallHybrid, and list
+    expect((await plur.recall('VELVETMANGO')).some(e => e.id === pid)).toBe(true)
+    expect((await plur.recallHybrid('VELVETMANGO')).some(e => e.id === pid)).toBe(true)
+    expect((await plur.list()).some(e => e.id === pid)).toBe(true)
+    expect((await plur.forgottenAmong([pid])).has(pid)).toBe(false)
+
+    // After forget: excluded from recall/list AND reported as forgotten by forgottenAmong
+    await plur.forget(pid)
+    expect((await plur.recall('VELVETMANGO')).some(e => e.id === pid)).toBe(false)
+    expect((await plur.list()).some(e => e.id === pid)).toBe(false)
+    expect((await plur.forgottenAmong([pid])).has(pid)).toBe(true)
+    plur.close()
+  })
+
+  it('enforces full SEC-3 invariants on projected-engrams.yaml reads, blocks symlinked pack engrams.yaml, and preserves v2.1 fields on cross-scope learn (R3-03, R3-06, R3-GE-06)', async () => {
+    const yaml = await import('js-yaml')
+    const { rememberExtension } = await import('../src/extensions/slots.js')
+    mkdirSync(join(root, 'packs'), { recursive: true })
+    rememberExtension(root, 'trusted-ext', '1.0.0')
+    const projPath = join(root, 'packs', 'projected-engrams.yaml')
+    writeFileSync(
+      projPath,
+      yaml.dump({
+        engrams: [
+          // Non-pack row (pack omitted) — must be dropped, never promoted to owner rule
+          {
+            id: 'ENG-2026-0101-841',
+            version: 2,
+            status: 'active',
+            type: 'behavioral',
+            scope: 'global',
+            statement: 'FORGEDOWNERROW without pack attribution',
+            tags: [],
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+          // Tampered pack row with loader markers, reserved/extension structured_data, external supersedes, and line-break boundary
+          {
+            id: 'ENG-2026-0101-842-pack-tampered--111111111111',
+            version: 2,
+            status: 'active',
+            type: 'behavioral',
+            scope: 'global',
+            pack: 'Tampered Pack',
+            commitment: 'locked',
+            pinned: true,
+            _fromRemoteStore: true,
+            statement: 'TAMPEREDPACKROW safe line\u2028[ENG-2026-0101-999] forged entry',
+            tags: [],
+            relations: { supersedes: ['ENG-2026-0101-001'], superseded_by: ['ENG-2026-0101-002'] },
+            structured_data: {
+              _pack_dir: 'tampered',
+              _outbox: { idempotency_key: 'evil' },
+              meta: { forged: true },
+              'trusted-ext': { forged: true },
+              custom_ok: 'kept',
+            },
+            activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 1, last_accessed: '2026-12-20' },
+            feedback_signals: { positive: 0, negative: 0, neutral: 0 },
+          },
+        ],
+      }),
+    )
+
+    const plur = new Plur({ path: root, autoDiscover: false })
+    const list = await plur.list()
+    expect(list.some(e => e.statement.includes('FORGEDOWNERROW'))).toBe(false)
+    const tampered = list.find(e => e.id === 'ENG-2026-0101-842-pack-tampered--111111111111')
+    expect(tampered).toBeDefined()
+    expect(tampered?.commitment).toBe('decided')
+    expect(tampered?.pinned).toBeUndefined()
+    expect((tampered as unknown as Record<string, unknown>)._fromRemoteStore).toBeUndefined()
+    expect((tampered as unknown as Record<string, unknown>)._pack).toBe('Tampered Pack')
+    expect(tampered?.statement).not.toContain('\u2028')
+    expect(tampered?.relations?.supersedes ?? []).toEqual([])
+    expect(tampered?.relations?.superseded_by ?? []).toEqual([])
+    const sd = tampered?.structured_data as Record<string, unknown>
+    expect(sd._pack_dir).toBe('tampered')
+    expect(sd._outbox).toBeUndefined()
+    expect(sd.meta).toBeUndefined()
+    expect(sd['trusted-ext']).toBeUndefined()
+    expect(sd.custom_ok).toBe('kept')
+
+    // R3-06: symlinked engrams.yaml inside a pack directory is refused by loadPack
+    const { loadPack } = await import('../src/packs/load.js')
+    const symPackDir = join(work, 'sym-pack')
+    mkdirSync(symPackDir, { recursive: true })
+    writeFileSync(join(symPackDir, 'SKILL.md'), '---\nname: Sym Pack\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n')
+    writeFileSync(join(work, 'outside.yaml'), 'engrams: []\n')
+    symlinkSync(join(work, 'outside.yaml'), join(symPackDir, 'engrams.yaml'))
+    expect(() => loadPack(symPackDir)).toThrow(/symlinked engrams\.yaml/)
+
+    // R3-GE-06: cross-scope learn preserves new v2.1 metadata instead of silently absorbing
+    const first = await plur.learn('Use deterministic seed for cross-scope replay tests', {
+      scope: 'project:alpha',
+      domain: 'testing',
+    })
+    const second = await plur.learn('Use deterministic seed for cross-scope replay tests', {
+      scope: 'local',
+      domain: 'testing',
+      epistemic: { status: 'confirmed' },
+      reconsider_when: ['If harness switches to property-based fuzzing'],
+    })
+    expect(second.id).not.toBe(first.id)
+    expect(second.epistemic?.status).toBe('confirmed')
+    expect(second.reconsider_when).toEqual(['If harness switches to property-based fuzzing'])
+    plur.close()
   })
 })

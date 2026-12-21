@@ -1993,3 +1993,24 @@ anchors:
     rule: "`remote`: a team server holds the target — apply refuses it."
     tests:
       - packages/core/test/rescope-plan.test.ts
+  packages/core/src/plur/pack-projection.ts#isSafeContainedFile:
+    kind: guarantee
+    rule: "Projected pack files and raw pack engrams.yaml must be regular non-symlink files contained directly inside their parent directory; fails closed on any symlink or escape."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+      - packages/core/test/pack-projection-1023-1024-1026.test.ts
+  packages/core/src/plur/pack-projection.ts#isPackRowVisibleInRemoteOnly:
+    kind: guarantee
+    rule: "In remote-only folders, only global packs and packs scoped within the folder's deliverable team scope are surfaced; local/personal and foreign-tenant packs are never visible."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+  packages/core/src/plur/store-io.ts#excludeProjected:
+    kind: guarantee
+    rule: "Projected pack membership is computed across all projected rows before remote-only scope filtering so forgotten or foreign-scoped packs never fall back to raw disk files."
+    tests:
+      - packages/core/test/folder-remote-only.test.ts
+  packages/core/src/restore.ts#filterRestoredProjectedBytes:
+    kind: guarantee
+    rule: "Restoring packs/projected-engrams.yaml preserves live retired tombstones and post-backup projected rows so raw disk fallback never resurrects forgets or silently widens --scope back to global."
+    tests:
+      - packages/core/test/pack-projection-1023-1024-1026.test.ts

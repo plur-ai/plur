@@ -59,5 +59,15 @@ describe('plur-graph extension', () => {
 
     const checks = await plur.extensionChecks()
     expect(checks.some(c => c.extension === 'plur-graph' && c.check === 'graph-readiness' && c.status === 'ok')).toBe(true)
+
+    // R3-GE-04: render refuses writing to local disk when ctx.remoteOnly is true
+    const remoteOnlyCtx = {
+      home,
+      remoteOnly: true,
+      memory: { list: async () => [], now: () => new Date() },
+    } as unknown as Parameters<NonNullable<typeof plurGraphExtension.operations>['render']['run']>[1]
+    await expect(
+      plurGraphExtension.operations!.render.run({}, remoteOnlyCtx),
+    ).rejects.toThrow(/remote-only/)
   })
 })

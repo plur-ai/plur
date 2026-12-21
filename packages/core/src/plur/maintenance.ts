@@ -502,6 +502,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   // scan: correcting a pack moves the hash it shipped.
   async installPack(source: string, opts?: InstallOptions): Promise<ReturnType<typeof installPack>> {
     this._assertWritable()
+    this._remoteOnlyRefuseLocalStore('Installing a pack')
     const existing = await this._loadAllEngrams()
     const result = await installPack(this.paths.packs, source, existing, opts)
     const explicitScope = opts?.explicitScope ?? (opts?.scope !== undefined)
@@ -516,6 +517,7 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
 
   uninstallPack(name: string): ReturnType<typeof uninstallPack> {
     this._assertWritable()
+    this._remoteOnlyRefuseLocalStore('Uninstalling a pack')
     const result = uninstallPack(this.paths.packs, name)
     const retired = retireUninstalledPackSync(this, result.manifest_name ?? result.name, result.dir)
     return { ...result, retired_engrams: retired }
@@ -540,7 +542,10 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   },
 
   migratePackIntegrity(opts: { dryRun?: boolean } = {}): ReturnType<typeof migratePackIntegrity> {
-    if (!opts.dryRun) this._assertWritable()
+    if (!opts.dryRun) {
+      this._assertWritable()
+      this._remoteOnlyRefuseLocalStore('Migrating pack integrity')
+    }
     return migratePackIntegrity(this.paths.packs, opts)
   },
 

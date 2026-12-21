@@ -402,7 +402,7 @@ export function retirePackProjectionsFileSync(
     const rows = loadEngrams(projPath)
     const { rows: nextRows, retiredIds } = retirePackProjectionsInRows(rows, packName, nowIso, undefined, packDir)
     if (retiredIds.length === 0) return 0
-    saveEngrams(projPath, nextRows, { allowShrink: true })
+    saveEngrams(projPath, nextRows, { allowShrink: false })
     return retiredIds.length
   })
 }

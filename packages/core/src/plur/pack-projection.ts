@@ -20,6 +20,7 @@ import {
 } from '../packs/projection.js'
 import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
 import type { Engram } from '../schemas/engram.js'
+import { isScopeWithin } from '../scope-util.js'
 
 /**
  * Plur-bound pack projection, update, uninstall retirement, migration, and
@@ -57,17 +58,52 @@ export interface PackProjectionMigrationReport {
   skipped_packs: string[]
 }
 
-function loadGuardedPackRows(packsDir: string, dirName: string, allowInjection: boolean): { packName: string; rows: Engram[] } {
+function loadGuardedPackRows(
+  packsDir: string,
+  dirName: string,
+  allowInjection: boolean,
+  extraReservedKeys?: ReadonlySet<string>,
+): { packName: string; rows: Engram[] } {
   const packDir = path.join(packsDir, dirName)
   const loaded = loadPack(packDir)
-  const guarded = guardPackRows(loaded.engrams, path.join(packDir, 'engrams.yaml'), { allowInjection })
+  const guarded = guardPackRows(loaded.engrams, path.join(packDir, 'engrams.yaml'), {
+    allowInjection,
+    extraReservedKeys,
+  })
   return {
     packName: loaded.manifest.name,
     rows: namespacePackEngrams(guarded, loaded.manifest.name),
   }
 }
 
-function enforceProjectedRowInvariants(row: Engram): Engram {
+/**
+ * Verify that `filePath` is a regular file (not a symlink) directly contained
+ * inside `parentDir` (also not a symlink). Fails closed on any error.
+ */
+export function isSafeContainedFile(parentDir: string, filePath: string): boolean {
+  try {
+    const pStat = fs.lstatSync(parentDir)
+    if (pStat.isSymbolicLink() || !pStat.isDirectory()) return false
+    const fStat = fs.lstatSync(filePath)
+    if (fStat.isSymbolicLink() || !fStat.isFile()) return false
+    return fs.realpathSync(filePath) === path.join(fs.realpathSync(parentDir), path.basename(filePath))
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Remote-only visibility rule for pack rows: global packs and packs scoped
+ * within the folder's deliverable team scope are visible; local/personal and
+ * foreign-tenant packs are never surfaced in a remote-only session.
+ */
+export function isPackRowVisibleInRemoteOnly(row: Engram, deliverableScope: string | null): boolean {
+  if (row.scope === 'global') return true
+  if (!deliverableScope) return false
+  return isScopeWithin(row.scope, deliverableScope)
+}
+
+function stampProjectedPackRow(row: Engram): Engram {
   const next: Engram = {
     ...row,
     ...(row.commitment === 'locked' ? { commitment: 'decided' as const } : {}),
@@ -78,10 +114,51 @@ function enforceProjectedRowInvariants(row: Engram): Engram {
   delete rec.pinned_priority
   delete rec.locked_at
   delete rec.locked_reason
-  if (typeof next.pack === 'string' && next.pack.length > 0) {
-    return { ...next, _pack: next.pack, _projected_pack: true } as Engram
+  return { ...next, _pack: next.pack, _projected_pack: true } as Engram
+}
+
+function packDirFromStructuredData(row: Engram): string {
+  const dir = (row.structured_data as Record<string, unknown> | undefined)?._pack_dir
+  return typeof dir === 'string' && dir.length > 0 ? dir : ''
+}
+
+function packAllowsInjection(registry: readonly RegistryEntry[], packName: string, packDir: string): boolean {
+  if (packDir) {
+    return registry.some(r => r.dir === packDir && r.injection_allowed === true)
   }
-  return next
+  return registry.some(r => r.name === packName && r.injection_allowed === true)
+}
+
+function sanitizeProjectedRowsOnRead(plur: Plur, projPath: string, rows: Engram[]): Engram[] {
+  const validRows = rows.filter(r => typeof r.pack === 'string' && r.pack.length > 0)
+  if (validRows.length === 0) return []
+  let registry: RegistryEntry[] = []
+  try { registry = loadRegistry(plur.paths.packs) } catch { /* unreadable: disallow injection */ }
+  const extraReservedKeys = knownExtensionNames(plur.paths.root)
+  const groups = new Map<string, { packName: string; packDir: string; indices: number[]; rows: Engram[] }>()
+  for (let i = 0; i < validRows.length; i++) {
+    const row = validRows[i]
+    const packName = row.pack as string
+    const packDir = packDirFromStructuredData(row)
+    const key = `${packName}::${packDir}`
+    let g = groups.get(key)
+    if (!g) { g = { packName, packDir, indices: [], rows: [] }; groups.set(key, g) }
+    g.indices.push(i)
+    g.rows.push(row)
+  }
+  const out = new Array<Engram>(validRows.length)
+  for (const [key, g] of groups) {
+    const guarded = guardPackRows(g.rows, projPath, {
+      allowInjection: packAllowsInjection(registry, g.packName, g.packDir),
+      extraReservedKeys,
+      preserveProjectionMeta: true,
+      cacheKey: key,
+    })
+    for (let j = 0; j < guarded.length; j++) {
+      out[g.indices[j]] = stampProjectedPackRow(guarded[j])
+    }
+  }
+  return out
 }
 
 /**
@@ -100,8 +177,27 @@ export async function loadProjectedPackRows(plur: Plur, opts?: { allowRemoteOnly
   if (plur._remoteOnly && !opts?.allowRemoteOnly) return []
   const projPath = packProjectionsPath(plur)
   if (!fs.existsSync(projPath)) return []
-  const rows = await plur._loadCached(projPath)
-  return rows.map(enforceProjectedRowInvariants)
+  if (!isSafeContainedFile(plur.paths.packs, projPath)) {
+    logger.warning('[plur:packs] refusing to read projected-engrams.yaml: must be a regular file inside packs/')
+    return []
+  }
+  let rows: Engram[]
+  try {
+    rows = await plur._loadCached(projPath)
+  } catch (err) {
+    if (plur._remoteOnly) {
+      throw new Error('[plur:packs] projected-engrams.yaml could not be read in remote-only mode')
+    }
+    throw err
+  }
+  return sanitizeProjectedRowsOnRead(plur, projPath, rows)
+}
+
+/** Load projected pack rows together with secondary stores and unprojected packs (excluding already-projected packs). */
+export async function loadProjectedAndSecondary(plur: Plur): Promise<Engram[]> {
+  const projected = await loadProjectedPackRows(plur)
+  const excludeProjected = projectedPackMembership(projected)
+  return [...projected, ...(await plur._loadSecondaryAndPacks({ excludeProjected }))]
 }
 
 /** Return projected-pack membership metadata (`ids`, `packs`, `dirs` only) from `packs/projected-engrams.yaml`. */
@@ -121,10 +217,12 @@ export async function projectInstalledPack(
   const projPath = packProjectionsPath(plur)
 
   const diff = await plur._withStoreLock(projPath, async () => {
+    const extraReservedKeys = knownExtensionNames(plur.paths.root)
     const { packName, rows: incoming } = loadGuardedPackRows(
       plur.paths.packs,
       dirName,
       result.registry.injection_allowed === true,
+      extraReservedKeys,
     )
     const retireReason = result.previous_version && result.version
       ? `pack_updated:${packName}:${result.previous_version}->${result.version}`
@@ -139,7 +237,7 @@ export async function projectInstalledPack(
       retireReason,
       packDir: dirName,
       explicitScope: opts?.explicitScope,
-      extraReservedKeys: knownExtensionNames(plur.paths.root),
+      extraReservedKeys,
     })
     if (projected.rows.length > 0 || existing.length > 0) {
       await plur._writeEngrams(projPath, projected.rows, { allowShrink: false })
@@ -242,6 +340,7 @@ export async function updateInstalledPack(
   opts: UpdatePackOptions = {},
 ): Promise<UpdatePackResult> {
   plur._assertWritable()
+  plur._remoteOnlyRefuseLocalStore('Updating a pack')
   const target = resolveInstalledPackTarget(plur, name)
   const source = opts.source ?? target.source
   if (!source) {
@@ -256,6 +355,7 @@ function projectUnprojectedIntoRows(
   installed: ReturnType<Plur['_loadInstalledPacks']>,
   registry: RegistryEntry[],
   nowIso: string,
+  extraReservedKeys: ReadonlySet<string>,
 ): { rows: Engram[]; migratedPacks: string[]; skippedPacks: string[]; projectedCount: number } {
   const membership = projectedPackMembership(rows)
   const migratedPacks: string[] = []
@@ -273,6 +373,7 @@ function projectUnprojectedIntoRows(
       targetScope,
       nowIso,
       packDir: pack.dir,
+      extraReservedKeys,
     })
     rows = projected.rows
     migratedPacks.push(packName)
@@ -295,7 +396,7 @@ export async function migrateUnprojectedPacks(plur: Plur): Promise<PackProjectio
   const projPath = packProjectionsPath(plur)
   const report = await plur._withStoreLock(projPath, async () => {
     const initial = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
-    const res = projectUnprojectedIntoRows(initial, installed, registry, nowIso)
+    const res = projectUnprojectedIntoRows(initial, installed, registry, nowIso, knownExtensionNames(plur.paths.root))
     if (res.migratedPacks.length > 0 && res.rows.length > 0) {
       await plur._writeEngrams(projPath, res.rows, { allowShrink: false })
     }
@@ -351,13 +452,13 @@ function findPackMatchById(
 async function readRawPackDir(plur: Plur, entry: string, id: string): Promise<ResolvedPackMatch | null> {
   if (entry.startsWith('.') || RESERVED_PACK_ENTRY.test(entry) || isTransientPackDir(entry)) return null
   const dirPath = path.join(plur.paths.packs, entry)
-  try {
-    if (!fs.lstatSync(dirPath).isDirectory()) return null
-  } catch { return null }
   const engramsPath = path.join(dirPath, 'engrams.yaml')
-  if (!fs.existsSync(engramsPath)) return null
+  if (!isSafeContainedFile(dirPath, engramsPath)) return null
   const rawRows = await plur._storeAt(engramsPath).load()
-  const namespaced = namespacePackEngrams(guardPackRows(rawRows, engramsPath, { allowInjection: false }), entry)
+  const namespaced = namespacePackEngrams(
+    guardPackRows(rawRows, engramsPath, { allowInjection: false, extraReservedKeys: knownExtensionNames(plur.paths.root) }),
+    entry,
+  )
   const hit = namespaced.find(e => e.id === id || e.id === packEngramId(id, entry))
   return hit ? { packName: entry, packDir: entry, engram: hit, packEngrams: namespaced } : null
 }
@@ -400,6 +501,7 @@ async function applyFeedbackInProjectedRows(
     targetScope: resolved.targetScope,
     nowIso,
     packDir: resolved.packDir,
+    extraReservedKeys: knownExtensionNames(plur.paths.root),
   })
   const idx = projected.rows.findIndex(e => e.id === resolved.engram.id)
   if (idx < 0) return false
@@ -421,6 +523,7 @@ export async function feedbackPackWithoutMutatingArtifact(
   unreachedStores: string[],
   applyOpts: { source?: FeedbackSource },
 ): Promise<void> {
+  plur._remoteOnlyRefuseLocalStore('Rating a pack memory')
   const nowIso = plur._now().toISOString()
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
   let registry: RegistryEntry[] = []
