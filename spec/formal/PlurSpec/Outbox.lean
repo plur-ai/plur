@@ -20,6 +20,11 @@ was decomposed into `outbox/{types,inspect,select,retire-pass,push-pass,merge-ba
 with explicit typed state; every idempotency-key, claim-ownership, conflict-hold,
 merge-back, and breaker transition is preserved identically.
 
+Checked against 0.26.0 (2026-12-21): still holds. `outbox-health.ts` removed deprecated
+unused exports (`NEEDS_ACTION_STATUSES`, `statusFromErrorText`) and formatted single-row
+remediation hints with the row's scope; no failure classification, claim, or breaker
+transition changed.
+
 Models the outbox as merged on main by #1277 and carried into #1228 under
 owner decision C3 (2026-09-29): `flushOutbox` / `_flushOutboxClaimed`,
 learn()'s immediate push, the per-entry claims (`_claimOutboxEntry`,
