@@ -30,15 +30,23 @@ Lean core, extensions & Engram Format v2.1.
   no longer exports.
 - **Importer and meta-engram functions moved to extensions** (#2069): import them from
   `@plur-ai/ext-importers` and `@plur-ai/ext-meta` instead of `@plur-ai/core`. This
-  affects library users only. The `plur` CLI and `@plur-ai/mcp` bundle both packages,
-  so `plur import` and the meta tools work as before.
+  affects library users only. `@plur-ai/cli` bundles `@plur-ai/ext-importers` and
+  `@plur-ai/mcp` bundles `@plur-ai/ext-meta`; `@plur-ai/plur` ships both. So
+  `plur import` and the meta tools work as before.
 - **`AsyncPrimaryStore` is gone** (#2069): use `PrimaryStore`. It was an alias of
   the same type, deprecated in 0.25. Code that imports `AsyncPrimaryStore` no longer
   typechecks.
 - **`PostgresAdapter` is gone** (#1917): stay on 0.25.x, or export your data first and
   pass your own `PrimaryStore` with `new Plur({ store })`. The config still accepts
-  `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`. With them, core logs
-  that you must pass your Postgres store yourself, and it does not connect.
+  `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`, but core never connects
+  to Postgres itself. If you do not pass a store, the result depends on your settings:
+  - `backend: postgres` (or `PLUR_BACKEND=postgres`): core logs that you must pass your
+    Postgres store, and it runs a local PGLite index. It also logs that
+    `backend=pglite` is active.
+  - A Postgres URL on a store of 50,000 or more engrams: core logs the same message and
+    runs a local PGLite index.
+  - A Postgres URL on a smaller store: core logs nothing about Postgres. It uses the
+    YAML store, or the SQLite index from 5,000 engrams.
 - **`getToolDefinitions('full')` lists only the new tool names** (#1893, #1895): it no
   longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
   `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
@@ -104,7 +112,7 @@ Lean core, extensions & Engram Format v2.1.
   `session.pending_proposals`).
 - **67 exports of `@plur-ai/core`** (#2069). The list was made by comparing the published
   0.25.1 with 0.26.0, both type and runtime exports. The `./testing` and `./shell`
-  entry points and the public members of the `Plur` class are unchanged.
+  entry points are unchanged, and the `Plur` class loses no public members.
   - Moved to `@plur-ai/ext-importers` (23), under the same names: `runImport`,
     `RunImportOptions`, `importFrom`, `ImportFromOptions`, `IMPORT_SOURCES`,
     `listImportSources`, `getImportSource`, `parseMem0Content`, `parseGenericContent`,
@@ -125,14 +133,19 @@ Lean core, extensions & Engram Format v2.1.
     `HNSW_RECALL_TARGET`, `redactDsn`. `PGLiteAdapter` and `SQLITE_MIN_ENGRAMS` remain.
   - Deleted after deprecation in 0.25 (16):
     - `AsyncPrimaryStore`: use `PrimaryStore`.
-    - `asyncAtomicWrite`: use `atomicWrite`.
+    - `asyncAtomicWrite`: use `atomicWrite`. Note that `atomicWrite` is synchronous: it
+      returns nothing and blocks the event loop while it writes, where the old function
+      returned a Promise.
     - `namedStore`: pass `{ store }`.
     - `publishLockFileSync`: use `withLock` or `lockFile`.
     - `NEEDS_ACTION_STATUSES`: use `classifyOutboxFailure`.
     - `selectModel`, `selectModelForOperation`, `resolveOperationTier`, `ModelTier`
       and `LlmTierConfig`: use your own model table, or a `beforeServe` extension
       (see `examples/model-router`).
-    - `PGLITE_MIN_ENGRAMS`: no replacement. PGLite is only used when you request it.
+    - `PGLITE_MIN_ENGRAMS`: no replacement. Store size alone never selects PGLite.
+      Core uses it only when you set `backend: pglite` or `backend: postgres` (or the
+      same value in `PLUR_BACKEND`), or set a Postgres URL on a store of 50,000 or
+      more engrams without passing a store.
     - `buildBatchDedupPrompt`, `countEngramsInStore`, `generateGuardrails`,
       `SessionBreadcrumbs` and `statusFromErrorText`: no replacement. Nothing in
       PLUR used them.
