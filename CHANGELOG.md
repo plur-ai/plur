@@ -26,7 +26,27 @@ Lean core, extensions & Engram Format v2.1.
 - **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
   path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
   `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and
-  `session.pending_proposals`.
+  `session.pending_proposals`. "Removed" below lists all 67 names that `@plur-ai/core`
+  no longer exports.
+- **Importer and meta-engram functions moved to extensions** (#2069): import them from
+  `@plur-ai/ext-importers` and `@plur-ai/ext-meta` instead of `@plur-ai/core`. This
+  affects library users only. The `plur` CLI and `@plur-ai/mcp` bundle both packages,
+  so `plur import` and the meta tools work as before.
+- **`AsyncPrimaryStore` is gone** (#2069): use `PrimaryStore`. It was an alias of
+  the same type, deprecated in 0.25. Code that imports `AsyncPrimaryStore` no longer
+  typechecks.
+- **`PostgresAdapter` is gone** (#1917): stay on 0.25.x, or export your data first and
+  pass your own `PrimaryStore` with `new Plur({ store })`. The config still accepts
+  `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`. With them, core logs
+  that you must pass your Postgres store yourself, and it does not connect.
+- **`getToolDefinitions('full')` lists only the new tool names** (#1893, #1895): it no
+  longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
+  `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
+  the list to find a tool must look for the new names. `plur_validate_meta` is still
+  listed.
+- **`injection.mode: legacy` is ignored** (#1975, #2030): injection always uses the
+  unified selection. `plur doctor` reports the key as invalid. Remove it from
+  `config.yaml`.
 
 ### New
 
@@ -82,6 +102,40 @@ Lean core, extensions & Engram Format v2.1.
 - Deprecated `StoreOption.scope` and `namedStore()` in `@plur-ai/core`, plus 0.26-slated
   compatibility shims (`PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`,
   `session.pending_proposals`).
+- **67 exports of `@plur-ai/core`** (#2069). The list was made by comparing the published
+  0.25.1 with 0.26.0, both type and runtime exports. The `./testing` and `./shell`
+  entry points and the public members of the `Plur` class are unchanged.
+  - Moved to `@plur-ai/ext-importers` (23), under the same names: `runImport`,
+    `RunImportOptions`, `importFrom`, `ImportFromOptions`, `IMPORT_SOURCES`,
+    `listImportSources`, `getImportSource`, `parseMem0Content`, `parseGenericContent`,
+    `parseCsv`, `parseGpEngramDb`, `normalizeImportType`, `normalizeTimestamp`,
+    `normalizeConfidence`, `normalizeTags`, `ImportEngramType`, `ImportRecord`,
+    `ImportInput`, `ImportSource`, `FieldMapping`, `MappableField`, `ImportRecordResult`,
+    `MigrationReport`. `runImport` and `importFrom` take any object with the `Plur`
+    methods they call, so you can still pass a `Plur`.
+  - Moved to `@plur-ai/ext-meta` (19), under the same names: `extractMetaEngrams`,
+    `ExtractOptions`, `ExtractionResult`, `analyzeStructure`, `RelationalAnalysis`,
+    `RelationalTriple`, `TypedRole`, `clusterByStructure`, `EngramCluster`,
+    `alignCluster`, `AlignmentResult`, `MemberAlignment`, `formulateMetaEngram`,
+    `validateMetaEngram`, `ValidationResult`, `organizeHierarchy`, `isPlatitude`,
+    `PLATITUDE_PATTERNS`, `tokenSimilarity`.
+  - Deleted with the Postgres backend (9), no replacement: `PostgresAdapter`,
+    `PostgresAdapterOptions`, `PostgresVectorIndexMode`, `DEFAULT_POSTGRES_SCHEMA`,
+    `HNSW_DEFAULT_M`, `HNSW_DEFAULT_EF_CONSTRUCTION`, `HNSW_MIN_ROWS`,
+    `HNSW_RECALL_TARGET`, `redactDsn`. `PGLiteAdapter` and `SQLITE_MIN_ENGRAMS` remain.
+  - Deleted after deprecation in 0.25 (16):
+    - `AsyncPrimaryStore`: use `PrimaryStore`.
+    - `asyncAtomicWrite`: use `atomicWrite`.
+    - `namedStore`: pass `{ store }`.
+    - `publishLockFileSync`: use `withLock` or `lockFile`.
+    - `NEEDS_ACTION_STATUSES`: use `classifyOutboxFailure`.
+    - `selectModel`, `selectModelForOperation`, `resolveOperationTier`, `ModelTier`
+      and `LlmTierConfig`: use your own model table, or a `beforeServe` extension
+      (see `examples/model-router`).
+    - `PGLITE_MIN_ENGRAMS`: no replacement. PGLite is only used when you request it.
+    - `buildBatchDedupPrompt`, `countEngramsInStore`, `generateGuardrails`,
+      `SessionBreadcrumbs` and `statusFromErrorText`: no replacement. Nothing in
+      PLUR used them.
 
 ## 0.25.1
 
