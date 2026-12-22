@@ -12,13 +12,13 @@ Lean core, extensions & Engram Format v2.1.
 ### When you upgrade
 
 - **MCP tool renames (aliases kept through 0.26, removed in 0.27)** (#1893, #1895): five
-  tools moved to noun-first family names:
+  tools moved to noun-first family names. The old names keep working throughout 0.26
+  with a deprecation warning on stderr.
   - `plur_meta_engrams` → `plur_meta_list`
   - `plur_extract_meta` → `plur_meta_extract`
   - `plur_validate_meta` → `plur_meta_validate`
   - `plur_suggest_scope` → `plur_scopes_suggest`
   - `plur_episode_to_engram` → `plur_episodes_promote`
-  The old names keep working throughout 0.26 with a deprecation warning on stderr.
 - **Pack isolation (`plur packs install`)** (#1023, #1024, #1026): installed packs now
   project into `~/.plur/packs/projected-engrams.yaml` instead of mixing into your personal
   `engrams.yaml`. Installing a pack that ships `global`-scoped engrams now requires an
@@ -40,7 +40,9 @@ Lean core, extensions & Engram Format v2.1.
   pass your own `PrimaryStore` with `new Plur({ store })`. The config still accepts
   `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`, but core never connects
   to Postgres itself. Unless the store you pass has its own query adapter, this is what
-  happens at the default log level:
+  happens at the default log level. In the first two cases below, core also logs that you
+  must pass your Postgres store with `new Plur({ store })`; that line shows only with
+  `PLUR_LOG_LEVEL=info`.
   - `backend: postgres` (or `PLUR_BACKEND=postgres`): core runs a local PGLite index
     and shows one warning, that `backend=pglite` is active.
   - A Postgres URL on a store of 50,000 or more engrams: core runs a local PGLite index
@@ -49,9 +51,6 @@ Lean core, extensions & Engram Format v2.1.
     YAML store, or the SQLite index from 5,000 engrams.
   - No Postgres URL on a store of 50,000 or more engrams: core shows a warning and runs
     the SQLite index.
-
-  In the first two cases, core also logs that you must pass your Postgres store with
-  `new Plur({ store })`. That line shows only with `PLUR_LOG_LEVEL=info`.
 - **`getToolDefinitions('full')` no longer lists four deprecated tool names** (#1893, #1895): it no
   longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
   `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
