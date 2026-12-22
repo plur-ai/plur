@@ -49,9 +49,10 @@ Lean core, extensions & Engram Format v2.1.
     YAML store, or the SQLite index from 5,000 engrams.
   - No Postgres URL on a store of 50,000 or more engrams: core shows a warning and runs
     the SQLite index.
+
   In the first two cases, core also logs that you must pass your Postgres store with
   `new Plur({ store })`. That line shows only with `PLUR_LOG_LEVEL=info`.
-- **`getToolDefinitions('full')` lists only the new tool names** (#1893, #1895): it no
+- **`getToolDefinitions('full')` no longer lists four deprecated tool names** (#1893, #1895): it no
   longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
   `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
   the list to find a tool must look for the new names. `plur_validate_meta` is still
