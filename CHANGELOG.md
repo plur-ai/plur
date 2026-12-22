@@ -39,14 +39,18 @@ Lean core, extensions & Engram Format v2.1.
 - **`PostgresAdapter` is gone** (#1917): stay on 0.25.x, or export your data first and
   pass your own `PrimaryStore` with `new Plur({ store })`. The config still accepts
   `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`, but core never connects
-  to Postgres itself. If you do not pass a store, the result depends on your settings:
-  - `backend: postgres` (or `PLUR_BACKEND=postgres`): core logs that you must pass your
-    Postgres store, and it runs a local PGLite index. It also logs that
-    `backend=pglite` is active.
-  - A Postgres URL on a store of 50,000 or more engrams: core logs the same message and
-    runs a local PGLite index.
-  - A Postgres URL on a smaller store: core logs nothing about Postgres. It uses the
+  to Postgres itself. Unless the store you pass has its own query adapter, this is what
+  happens at the default log level:
+  - `backend: postgres` (or `PLUR_BACKEND=postgres`): core runs a local PGLite index
+    and shows one warning, that `backend=pglite` is active.
+  - A Postgres URL on a store of 50,000 or more engrams: core runs a local PGLite index
+    and shows nothing.
+  - A Postgres URL on a smaller store: core shows nothing about Postgres. It uses the
     YAML store, or the SQLite index from 5,000 engrams.
+  - No Postgres URL on a store of 50,000 or more engrams: core shows a warning and runs
+    the SQLite index.
+  In the first two cases, core also logs that you must pass your Postgres store with
+  `new Plur({ store })`. That line shows only with `PLUR_LOG_LEVEL=info`.
 - **`getToolDefinitions('full')` lists only the new tool names** (#1893, #1895): it no
   longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
   `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
@@ -145,7 +149,7 @@ Lean core, extensions & Engram Format v2.1.
     - `PGLITE_MIN_ENGRAMS`: no replacement. Store size alone never selects PGLite.
       Core uses it only when you set `backend: pglite` or `backend: postgres` (or the
       same value in `PLUR_BACKEND`), or set a Postgres URL on a store of 50,000 or
-      more engrams without passing a store.
+      more engrams, and only if the store you pass has no query adapter of its own.
     - `buildBatchDedupPrompt`, `countEngramsInStore`, `generateGuardrails`,
       `SessionBreadcrumbs` and `statusFromErrorText`: no replacement. Nothing in
       PLUR used them.
