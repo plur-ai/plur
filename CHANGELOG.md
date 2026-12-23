@@ -50,6 +50,12 @@ Lean core, extensions & Engram Format v2.1.
     revisited, surfaced during injection and recall.
   - Open `structured_data` (#2064) — custom plain-JSON keys preserved end-to-end while blocking
     `_`-prefixed and reserved internal keys.
+- **Rich engram completeness & CLI/MCP learn parity** (#2091): `plur learn` now exposes all
+  v2.1 and commitment flags (`--commitment`, `--locked-reason`, `--contraindications`,
+  `--measured-under`, `--verticals`, `--epistemic`, `--reconsider-when`, `--strict`),
+  `plur_learn` / `plur_learn_batch` expose `contraindications` and `strict`, and every write
+  returns an explicit `completeness` score (`bare` / `partial` / `rich`) with actionable
+  missing-field warnings instead of silent optionality.
 - **Pack projection & versioned updates** (#1023, #1024, #1026): packs stay immutable under
   `~/.plur/packs/<name>/`, project into `~/.plur/packs/projected-engrams.yaml`, check SemVer
   upgrades/downgrades (`--allow-downgrade`), and clean up cleanly on uninstall.
