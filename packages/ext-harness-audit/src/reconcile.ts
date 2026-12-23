@@ -33,6 +33,8 @@ export interface ReconciliationApplyResult {
   }>
   advisory: ReconciliationAction[]
   skipped: Array<{ action: ReconciliationAction; reason: string }>
+  /** Write actions left undone because `shouldStop` asked to stop, and why. */
+  not_applied?: { count: number; reason: string }
 }
 
 export interface ReconcileApplyTarget {
@@ -198,20 +200,28 @@ async function applyOneAction(
 export async function applyReconciliation(
   target: ReconcileApplyTarget,
   plan: ReconciliationPlan,
-  options: { domain?: string } = {},
+  options: {
+    domain?: string
+    /** Asked before each write; a reason stops the writes, and the rest are counted in `not_applied`. */
+    shouldStop?: (applied: ReconciliationApplyResult['applied']) => string | undefined
+  } = {},
 ): Promise<ReconciliationApplyResult> {
   const applied: ReconciliationApplyResult['applied'] = []
   const advisory: ReconciliationAction[] = []
   const skipped: ReconciliationApplyResult['skipped'] = []
+  let stopped: { count: number; reason: string } | undefined
 
   for (const action of plan.actions) {
     if (action.kind === 'prune_harness' || action.kind === 'verify_live') {
       advisory.push(action)
       continue
     }
+    if (stopped) { stopped.count += 1; continue }
+    const stopReason = options.shouldStop?.(applied)
+    if (stopReason) { stopped = { count: 1, reason: stopReason }; continue }
     const outcome = await applyOneAction(target, action, plan, options.domain)
     if (outcome.applied) applied.push(outcome.applied)
     else skipped.push({ action, reason: outcome.skipReason ?? 'skipped' })
   }
-  return { applied, advisory, skipped }
+  return { applied, advisory, skipped, ...(stopped ? { not_applied: stopped } : {}) }
 }
