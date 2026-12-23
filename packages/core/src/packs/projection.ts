@@ -86,7 +86,7 @@ export function comparePackVersions(a: string | undefined, b: string | undefined
 function assertGlobalScopeAllowed(
   targetScope: string | undefined,
   personalScopes: string[],
-  opts: { acceptGlobal?: boolean; requireScope?: boolean },
+  opts: { acceptGlobal?: boolean },
 ): void {
   if (targetScope && isPersonalScope(targetScope) && !opts.acceptGlobal) {
     throw new Error(
@@ -94,7 +94,8 @@ function assertGlobalScopeAllowed(
       + 'Pass --accept-global (acceptGlobal: true) to allow personal/global scope, or choose a shared --scope (e.g. project:myapp or group:acme/eng).',
     )
   }
-  if (!targetScope && opts.requireScope && personalScopes.length > 0 && !opts.acceptGlobal) {
+  // Fail closed for every caller (#2070): no target scope means acceptGlobal is required.
+  if (!targetScope && personalScopes.length > 0 && !opts.acceptGlobal) {
     const sample = personalScopes[0]
     throw new Error(
       `Pack ships ${personalScopes.length} engram(s) with personal scope "${sample}", which writes into your personal namespace. `
@@ -106,10 +107,17 @@ function assertGlobalScopeAllowed(
 
 /**
  * Enforce #1024: a pack cannot silently put engrams into personal/global scope without explicit acceptance.
+ *
+ * The gate is unconditional (#2070): every install and update runs it, whichever
+ * entry point called. `acceptGlobal: true` is the only opt-out, for trusted callers
+ * such as the bundled packs `plur init` installs. `requireScope` is deprecated and
+ * ignored. Re-projecting a pack that is already installed (legacy migration,
+ * feedback on an unprojected pack) does not come through here: that pack's scope
+ * was accepted when it was installed.
  */
 export function checkPackGlobalScopeGate(
   engrams: ReadonlyArray<{ scope?: string }>,
-  opts: { scope?: string; acceptGlobal?: boolean; requireScope?: boolean },
+  opts: { scope?: string; acceptGlobal?: boolean; /** @deprecated ignored since #2070; the gate always runs */ requireScope?: boolean },
 ): PackScopeGateResult {
   const rawScope = opts.scope
   const targetScope = rawScope !== undefined ? rawScope.trim() : undefined

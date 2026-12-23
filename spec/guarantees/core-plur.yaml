@@ -1999,6 +1999,15 @@ anchors:
     tests:
       - packages/core/test/folder-remote-only.test.ts
       - packages/core/test/pack-projection-1023-1024-1026.test.ts
+  packages/core/src/packs/projection.ts#assertGlobalScopeAllowed:
+    kind: guarantee
+    rule: "Every pack install and update (library, low-level installPack, CLI, MCP, OpenClaw, updatePack) refuses a pack shipping personal/global-scoped engrams unless a shared target scope or acceptGlobal is given; requireScope is ignored. Re-projecting an already-installed pack (legacy migration, feedback) is exempt: its scope was accepted at install."
+    tests:
+      - packages/core/test/pack-global-scope-gate-2070.test.ts
+      - packages/core/test/pack-projection-1023-1024-1026.test.ts
+      - packages/claw/test/packs-install-scope-gate-2070.test.ts
+      - packages/cli/test/packs.test.ts::packs install refuses implicit global scope without --scope or --accept-global, and packs update reports changes (#1024, #1026)
+      - packages/mcp/test/packs-projection-1023-1024-1026.test.ts::refuses global pack without scope or accept_global, installs with scope, and updates with diff
   packages/core/src/plur/pack-projection.ts#isPackRowVisibleInRemoteOnly:
     kind: guarantee
     rule: "In remote-only folders, only global packs and packs scoped within the folder's deliverable team scope are surfaced; local/personal and foreign-tenant packs are never visible."
