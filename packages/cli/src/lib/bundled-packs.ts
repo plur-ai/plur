@@ -59,6 +59,15 @@ export function extractManifestVersion(skillMdPath: string): string | null {
 export async function installBundledPacks(dir: string, root: string): Promise<string> {
   if (!existsSync(dir)) return 'no bundled packs found'
   const plur = new Plur({ path: root })
+  // This instance is not the dispatcher's, so it closes its own PGLite index (#2085).
+  try {
+    return await installMissingPacks(plur, dir)
+  } finally {
+    await plur.closeIndex()
+  }
+}
+
+async function installMissingPacks(plur: Plur, dir: string): Promise<string> {
   const installed = new Map(plur.listPacks().map(p => [basename(p.path), p.manifest?.version]))
   const lines: string[] = []
   const names = readdirSync(dir).filter(n => statSync(join(dir, n)).isDirectory())

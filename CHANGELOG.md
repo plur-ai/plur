@@ -120,6 +120,7 @@ Lean core, extensions & Engram Format v2.1.
 
 ### Fixes
 
+- CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085).
 - `plur-harness-audit` `audit` and `reconcile` operations and the `audit-harnesses` job no longer fail over the 64 KB
   answer limit at about 20-30 notes (#2087). Answers now hold summaries (topic, path, classification, ids, reason) with
   exact totals and `*_omitted` counts, not note bodies or statements. `result.advisory` is now a count. With `apply`,
