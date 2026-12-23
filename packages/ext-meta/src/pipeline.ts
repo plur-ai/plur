@@ -1,10 +1,11 @@
-import { hasRestrictedReaders, isStoredPrivate, type Engram, type LlmFunction, type MetaField } from '@plur-ai/core'
+import { hasRestrictedReaders, isStoredPrivate, type Engram, type LlmFunction } from '@plur-ai/core'
 import { analyzeStructure } from './structural-analysis.js'
 import { clusterByStructure } from './clustering.js'
 import { alignCluster } from './alignment.js'
 import { formulateMetaEngram } from './formulation.js'
 import { validateMetaEngram, type ValidationResult } from './validation.js'
 import { organizeHierarchy } from './hierarchy.js'
+import { metaFieldOf } from './meta-field.js'
 
 export interface ExtractOptions {
   /** Whether to run Stage 5 validation (default: false — can be deferred) */
@@ -87,7 +88,7 @@ export async function extractMetaEngrams(
       }
       // Enrich evidence entries with domain info from cluster members
       if (cluster) {
-        const metaField = meta.structured_data?.meta as MetaField | undefined
+        const metaField = metaFieldOf(meta)
         if (metaField) {
           const domainMap = new Map(cluster.members.map(m => [m.engram_id, m.domain]))
           for (const ev of metaField.evidence) {
@@ -107,7 +108,7 @@ export async function extractMetaEngrams(
   const validationResults: ValidationResult[] = []
   if (run_validation && validation_engrams.length > 0) {
     for (const meta of formulated) {
-      const metaField = meta.structured_data?.meta as MetaField | undefined
+      const metaField = metaFieldOf(meta)
       if (!metaField) continue
 
       // Find domains not already in evidence

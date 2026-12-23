@@ -1,11 +1,12 @@
 import type { Engram, MetaField } from '@plur-ai/core'
+import { metaFieldOf } from './meta-field.js'
 import { tokenSimilarity } from './similarity.js'
 
 const SUBSUMPTION_THRESHOLD = 0.75
 
 
 function getMetaField(engram: Engram): MetaField | null {
-  return (engram.structured_data?.meta as MetaField) ?? null
+  return metaFieldOf(engram) ?? null
 }
 
 function getDomainCount(metaField: MetaField): number {
