@@ -78,7 +78,7 @@ describe('Fix 1: concurrent install/uninstall locking', () => {
     expect(existsSync(join(packsDir, 'shared'))).toBe(false)
 
     // Start installing pack B while pack A is still being written under the lock.
-    const resultB = await installPack(packsDir, srcB)
+    const resultB = await installPack(packsDir, srcB, undefined, { acceptGlobal: true })
     expect(await exited).toBe(0)
 
     // Pack B must have waited for the lock, seen pack-alpha in `shared`, and
@@ -96,7 +96,7 @@ describe('Fix 1: concurrent install/uninstall locking', () => {
   it('uninstallPack waits on the packs lock before removing directory and registry row', async () => {
     const packsDir = join(tmp, 'packs')
     const src = makePack(join(tmp, 'src', 'my-pack'), 'my-pack', 'Uninstall lock regression check')
-    await installPack(packsDir, src)
+    await installPack(packsDir, src, undefined, { acceptGlobal: true })
 
     const lockPath = `${packsDir}.lock`
     const readyFlag = join(tmp, 'uninstall-lock-held')
@@ -163,7 +163,7 @@ describe('Fix 2: NUL/control-char containment and NUL-byte scan truncation', () 
     expect(issues.some(i => i.engram_id === 'notes.txt' && i.detail.includes(SCAN_TRUNCATED))).toBe(true)
 
     const packsDir = join(tmp, 'packs')
-    await expect(installPack(packsDir, src, undefined, { allowModified: true })).rejects.toThrow(/secrets — install blocked/i)
+    await expect(installPack(packsDir, src, undefined, { acceptGlobal: true, allowModified: true })).rejects.toThrow(/secrets — install blocked/i)
   })
 })
 
@@ -189,7 +189,7 @@ describe('Fix 3: duplicate-ID visibility: private alignment', () => {
     expect(privIssues[0].declared).toBe(true)
 
     const packsDir = join(tmp, 'packs')
-    await expect(installPack(packsDir, src)).rejects.toThrow(/declare visibility: private — install refused/i)
+    await expect(installPack(packsDir, src, undefined, { acceptGlobal: true })).rejects.toThrow(/declare visibility: private — install refused/i)
     expect(listPacks(packsDir)).toEqual([])
   })
 

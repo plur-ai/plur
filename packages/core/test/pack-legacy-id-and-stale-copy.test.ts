@@ -56,7 +56,7 @@ describe('a public pack id from the earlier id scheme still names its pack row',
   })
 
   it('getById and getByIds resolve the earlier id when one pack row answers to it', async () => {
-    await plur.installPack(source(src, 'a', 'Release Rules', '1.0'))
+    await plur.installPack(source(src, 'a', 'Release Rules', '1.0'), { acceptGlobal: true })
     const nowId = packEngramId('ENG-TEST', 'Release Rules')
     const oldId = 'ENG-TEST-pack-release-rules'
     expect(nowId).not.toBe(oldId)
@@ -70,8 +70,8 @@ describe('a public pack id from the earlier id scheme still names its pack row',
   })
 
   it('an earlier id two packs answer to names neither', async () => {
-    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Rule from the first pack'))
-    await plur.installPack(source(src, 'b', 'release_rules', '1.0', 'Rule from the second pack'))
+    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Rule from the first pack'), { acceptGlobal: true })
+    await plur.installPack(source(src, 'b', 'release_rules', '1.0', 'Rule from the second pack'), { acceptGlobal: true })
     expect(await plur.getById('ENG-TEST-pack-release-rules')).toBeNull()
     expect(await plur.getByIds(['ENG-TEST-pack-release-rules'])).toEqual([])
     // Each pack still answers to its own current id.
@@ -80,13 +80,13 @@ describe('a public pack id from the earlier id scheme still names its pack row',
   })
 
   it('a slug-form pack keeps its id, which the earlier scheme already gave it', async () => {
-    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Rule from the spaced name'))
-    await plur.installPack(source(src, 'b', 'release-rules', '1.0', 'Rule from the slug name'))
+    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Rule from the spaced name'), { acceptGlobal: true })
+    await plur.installPack(source(src, 'b', 'release-rules', '1.0', 'Rule from the slug name'), { acceptGlobal: true })
     expect((await plur.getById('ENG-TEST-pack-release-rules'))?.statement).toBe('Rule from the slug name')
   })
 
   it('my memory relating to the earlier id still reaches the pack row after the upgrade', async () => {
-    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Tag the release commit before publishing'))
+    await plur.installPack(source(src, 'a', 'Release Rules', '1.0', 'Tag the release commit before publishing'), { acceptGlobal: true })
     const oldId = 'ENG-TEST-pack-release-rules'
     const mine = await plur.learn('Zebra deployment checklist lives in the wiki', { scope: 'global' })
     // A relation stored before the upgrade, naming the pack row by its earlier id.
@@ -102,7 +102,7 @@ describe('a public pack id from the earlier id scheme still names its pack row',
   })
 
   it('feedback on the earlier id reaches the pack row', async () => {
-    await plur.installPack(source(src, 'a', 'Release Rules', '1.0'))
+    await plur.installPack(source(src, 'a', 'Release Rules', '1.0'), { acceptGlobal: true })
     await plur.feedback('ENG-TEST-pack-release-rules', 'positive')
     const rated = await plur.getById(packEngramId('ENG-TEST', 'Release Rules'))
     expect(rated?.feedback_signals?.positive).toBe(1)
@@ -124,8 +124,8 @@ describe('upgrading a pack the earlier collision bug installed twice', () => {
   afterEach(() => rmSync(tmp, { recursive: true, force: true }))
 
   async function seedDuplicate(): Promise<void> {
-    await installPack(packs, source(tmp, 'a', 'alpha', '1.0'))
-    await installPack(packs, source(tmp, 'b', 'beta', '1.0')) // displaced into packs/beta
+    await installPack(packs, source(tmp, 'a', 'alpha', '1.0'), undefined, { acceptGlobal: true })
+    await installPack(packs, source(tmp, 'b', 'beta', '1.0'), undefined, { acceptGlobal: true }) // displaced into packs/beta
     uninstallPack(packs, 'pack')
     // What the earlier bug did next: a beta upgrade landed in the freed packs/pack.
     cpSync(source(tmp, 'b2', 'beta', '2.0'), join(packs, 'pack'), { recursive: true })
@@ -134,7 +134,7 @@ describe('upgrading a pack the earlier collision bug installed twice', () => {
   it('leaves one authoritative installation with a consistent registry', async () => {
     await seedDuplicate()
     expect(listPacks(packs).filter(p => p.manifest?.name === 'beta')).toHaveLength(2)
-    const res = await installPack(packs, source(tmp, 'b3', 'beta', '3.0'))
+    const res = await installPack(packs, source(tmp, 'b3', 'beta', '3.0'), undefined, { acceptGlobal: true })
     const beta = listPacks(packs).filter(p => p.manifest?.name === 'beta')
     expect(beta.map(p => p.manifest?.version)).toEqual(['3.0'])
     expect(res.superseded).toEqual(['beta'])
@@ -155,26 +155,26 @@ describe('upgrading a pack the earlier collision bug installed twice', () => {
     const d = source(tmp, 'b3', 'beta', '3.0')
     const named = join(tmp, 'b3', 'beta')
     cpSync(d, named, { recursive: true })
-    const res = await installPack(packs, named)
+    const res = await installPack(packs, named, undefined, { acceptGlobal: true })
     expect(res.registry.dir).toBe('beta')
     expect(res.superseded).toEqual(['pack'])
     expect(listPacks(packs).filter(p => p.manifest?.name === 'beta').map(p => p.manifest?.version)).toEqual(['3.0'])
   })
 
   it('keeps two installations of one pack the user made from differently named sources', async () => {
-    await installPack(packs, source(tmp, 'x', 'beta', '1.0'))           // packs/pack
+    await installPack(packs, source(tmp, 'x', 'beta', '1.0'), undefined, { acceptGlobal: true })           // packs/pack
     const other = join(tmp, 'y', 'beta-team')
     cpSync(source(tmp, 'y', 'beta', '1.5'), other, { recursive: true })
-    await installPack(packs, other)                                       // packs/beta-team
-    const res = await installPack(packs, source(tmp, 'z', 'beta', '2.0')) // upgrades packs/pack
+    await installPack(packs, other, undefined, { acceptGlobal: true })                                       // packs/beta-team
+    const res = await installPack(packs, source(tmp, 'z', 'beta', '2.0'), undefined, { acceptGlobal: true }) // upgrades packs/pack
     expect(res.superseded ?? []).toEqual([])
     expect(listPacks(packs).filter(p => p.manifest?.name === 'beta').map(p => p.manifest?.version).sort()).toEqual(['1.5', '2.0'])
   })
 
   it('keeps genuinely different packs apart', async () => {
-    await installPack(packs, source(tmp, 'a', 'alpha', '1.0'))
-    await installPack(packs, source(tmp, 'b', 'beta', '1.0'))
-    const res = await installPack(packs, source(tmp, 'b2', 'beta', '2.0'))
+    await installPack(packs, source(tmp, 'a', 'alpha', '1.0'), undefined, { acceptGlobal: true })
+    await installPack(packs, source(tmp, 'b', 'beta', '1.0'), undefined, { acceptGlobal: true })
+    const res = await installPack(packs, source(tmp, 'b2', 'beta', '2.0'), undefined, { acceptGlobal: true })
     expect(res.superseded ?? []).toEqual([])
     const names = listPacks(packs).map(p => `${p.manifest?.name}@${p.manifest?.version}`).sort()
     expect(names).toEqual(['alpha@1.0', 'beta@2.0'])

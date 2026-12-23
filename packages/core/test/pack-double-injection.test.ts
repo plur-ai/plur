@@ -62,7 +62,7 @@ describe('installed-pack engrams are injected once (#901)', () => {
     // The measured reproduction. Before the fix this returned 2 for a store
     // holding a single engram.
     writePack(packSource, 'solo-pack', 1)
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
 
     const res = await plur.inject('write TypeScript code')
     expect(res.count, 'the pack engram was considered twice').toBe(1)
@@ -73,7 +73,7 @@ describe('installed-pack engrams are injected once (#901)', () => {
     // The property that matters regardless of count: the same engram must not
     // occupy two slots in the same context window.
     writePack(packSource, 'multi-pack', 4)
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
 
     const res = await plur.inject('write TypeScript code')
     expect(new Set(res.injected_ids).size, `duplicates in ${JSON.stringify(res.injected_ids)}`)
@@ -84,7 +84,7 @@ describe('installed-pack engrams are injected once (#901)', () => {
     // The opposite failure. Removing them from the personal pool would be a
     // regression if `packs` did not carry them, so assert they are still there.
     writePack(packSource, 'still-visible', 2)
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
 
     const res = await plur.inject('write TypeScript code')
     expect(res.count, 'the pack path no longer surfaces pack engrams at all').toBeGreaterThan(0)
@@ -100,7 +100,7 @@ describe('installed-pack engrams are injected once (#901)', () => {
 
   it('a mixed store counts each engram once', async () => {
     writePack(packSource, 'mixed-pack', 2)
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
     await plur.learn('always use semicolons in TypeScript', { scope: 'global', type: 'behavioral' })
 
     const res = await plur.inject('write TypeScript code')

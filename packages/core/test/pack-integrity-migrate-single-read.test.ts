@@ -42,7 +42,7 @@ describe('migratePackIntegrity computes the v1 check and the v2 value from one r
       id: 'ENG-2026-09-28-001', statement: 'Migrations run before deploys', type: 'behavioral',
       scope: 'global', status: 'active', visibility: 'public', content_hash: 'a'.repeat(64),
     })], src, { name: 'carried', version: '1.0.0', license: 'cc-by-4.0' })
-    await installPack(packs, src)
+    await installPack(packs, src, undefined, { acceptGlobal: true })
     const installed = join(packs, 'src-carried')
     // A legacy v1 row, and no local source to re-verify against: the row is
     // carried forward on the strength of the v1 match alone.

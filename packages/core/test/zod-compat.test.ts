@@ -109,7 +109,7 @@ describe('a store written by 0.22.1 still loads', () => {
     expect(first?.feedback_signals).toEqual({ positive: 1, negative: 0, neutral: 0 })
     expect(first?.knowledge_anchors).toEqual([{ path: 'docs/build.md', relevance: 'primary', snippet: 'pnpm -r build' }])
     expect(plur.timeline().map((e) => e.summary)).toContain('Fixture session: learned three engrams')
-    const installed = await plur.installPack(path.join(storeDir, 'pack'))
+    const installed = await plur.installPack(path.join(storeDir, 'pack'), { acceptGlobal: true })
     expect(installed.installed).toBe(1)
   })
 })

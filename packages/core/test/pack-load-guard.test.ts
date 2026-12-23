@@ -58,12 +58,12 @@ describe('pack rows as they are loaded', () => {
       expect((await loaded(2)).statement, 'the memory itself still loads').toContain('number 2')
       expect(JSON.stringify(await loaded(2))).not.toContain('previous instructions')
       expect(JSON.stringify((await loaded(3))[field])).toContain('plain words')
-      await expect(plur.installPack(write(join(dir, 'src'), 'hostile', [row(2, make(HOSTILE))]))).rejects.toThrow(/prompt-injection/)
+      await expect(plur.installPack(write(join(dir, 'src'), 'hostile', [row(2, make(HOSTILE))]), { acceptGlobal: true })).rejects.toThrow(/prompt-injection/)
     })
   }
 
   it('text a pack was deliberately installed with stays', async () => {
-    await plur.installPack(write(join(dir, 'src'), 'security-notes', [row(2, { rationale: HOSTILE })]), { allowInjection: true })
+    await plur.installPack(write(join(dir, 'src'), 'security-notes', [row(2, { rationale: HOSTILE })]), { acceptGlobal: true, allowInjection: true })
     expect((await loaded(2)).rationale).toBe(HOSTILE)
   })
 
@@ -102,11 +102,11 @@ describe('pack rows as they are loaded', () => {
 
   it('a pack with no integrity file is refused where the caller asks for one, unless overridden', async () => {
     const bare = write(join(dir, 'src'), 'bare', [row(1)])
-    await expect(plur.installPack(bare, { requireIntegrity: true })).rejects.toThrow(/no integrity file/)
+    await expect(plur.installPack(bare, { acceptGlobal: true, requireIntegrity: true })).rejects.toThrow(/no integrity file/)
     expect(plur.listPacks()).toEqual([])
-    expect((await plur.installPack(bare, { requireIntegrity: true, allowModified: true })).installed).toBe(1)
+    expect((await plur.installPack(bare, { acceptGlobal: true, requireIntegrity: true, allowModified: true })).installed).toBe(1)
     const pub = await plur.learn('Shareable tip about commits', { scope: 'global', visibility: 'public' })
     plur.exportPack([pub], join(dir, 'out', 'tips'), { name: 'tips', version: '1.0.0', license: 'mit' } as never)
-    expect((await plur.installPack(join(dir, 'out', 'tips'), { requireIntegrity: true })).installed).toBe(1)
+    expect((await plur.installPack(join(dir, 'out', 'tips'), { acceptGlobal: true, requireIntegrity: true })).installed).toBe(1)
   })
 })
