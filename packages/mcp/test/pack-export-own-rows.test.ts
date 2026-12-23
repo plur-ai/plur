@@ -18,7 +18,7 @@ beforeEach(async () => {
   plur = new Plur({ path: root, autoDiscover: false })
   await plur.learn('SOMEBODY ELSE packed this', { scope: 'global', visibility: 'public' })
   plur.exportPack(await plur.list(), join(home, 'theirs'), { name: 'theirs', version: '1.0.0', license: 'cc0-1.0' })
-  plur.installPack(join(home, 'theirs'))
+  plur.installPack(join(home, 'theirs'), { acceptGlobal: true })
   for (const e of await plur.list()) if (!(e as any)._pack) await plur.forget(e.id, 'x', { force: true })
   await plur.learn('MINE for everybody', { scope: 'global', visibility: 'public' })
   await plur.learn('ONLY HERE by scope', { scope: 'local', visibility: 'public' })
