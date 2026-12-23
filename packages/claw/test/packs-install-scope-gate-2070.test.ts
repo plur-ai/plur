@@ -104,4 +104,29 @@ describe('claw /packs install applies the pack global-scope gate (#2070)', () =>
     expect(res.text).toMatch(/Usage: \/packs/)
     expect(res.text).toContain('--accept-global')
   })
+
+  it('an unknown flag prints the usage and installs nothing', async () => {
+    const packs = await register(store)
+    const src = writeSealedPack(join(work, 'global-pack'), 'global-pack', 'global')
+
+    const res = await packs(`install ${src} --acept-global`)
+    expect(res.text).toMatch(/Usage: \/packs/)
+    const plur = new Plur({ path: store, autoDiscover: false })
+    expect(plur.listPacks()).toHaveLength(0)
+    plur.close()
+  })
+
+  it('a flag before the path prints the usage and installs nothing', async () => {
+    const packs = await register(store)
+    const src = writeSealedPack(join(work, 'global-pack'), 'global-pack', 'global')
+
+    const res = await packs(`install --accept-global ${src}`)
+    expect(res.text).toMatch(/Usage: \/packs/)
+    // A flag in the path position is never taken as the path ("Pack source not found: --accept-global").
+    const flagOnly = await packs('install --accept-global')
+    expect(flagOnly.text).toMatch(/Usage: \/packs/)
+    const plur = new Plur({ path: store, autoDiscover: false })
+    expect(plur.listPacks()).toHaveLength(0)
+    plur.close()
+  })
 })
