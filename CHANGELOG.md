@@ -71,13 +71,16 @@ Lean core, extensions & Engram Format v2.1.
 - **Multi-harness working-memory audit and reconciliation (`plur audit`)**: audit and
   reconcile Claude Code (`CLAUDE.md`, `MEMORY.md`), Hermes (`MEMORY.md`), and Cursor
   (`.cursorrules`, `.cursor/rules/*.mdc`) against PLUR with `--source <claude-code|hermes|cursor|all>`
-  and `--reconcile [--apply]` (dry-run by default; timestamped backups on apply).
+  and `--reconcile [--apply]`. `--reconcile` is a dry run. `--apply` saves the candidates as
+  draft engrams and records conflicts as tensions. It does not change harness files and
+  makes no backups; edit or prune those files yourself.
 - **Open Engram Format v2.1** (backward-compatible, `version: 2`, regenerated `spec/engram.schema.json`):
   - `verticals` — namespaced domain metadata (`^[a-z][a-z0-9_-]{1,31}$`), bounded plain JSON.
   - `epistemic` — `status` (`untested`, `inconclusive`, `confirmed`, `falsified`), `failure_cause`
     (`hypothesis_false`, `sample_insufficient`, `measurement_error`, `implementation_defect`),
-    `evidence_refs`, and `contradictory_refs`. Falsified claims remain `status: active` and surface
-    with a `[FALSIFIED]` marker during injection and recall.
+    `evidence_refs`, and `contradictory_refs`. Falsified claims remain `status: active` and carry
+    a `[FALSIFIED]` marker in injection and in MCP `plur_recall`. CLI `plur recall` does not
+    show the marker yet.
   - `reconsider_when` — concrete conditions (up to 10 strings) under which a decision should be
     revisited, surfaced during injection and recall.
   - Open `structured_data` (#2064) — custom plain-JSON keys preserved end-to-end while blocking
