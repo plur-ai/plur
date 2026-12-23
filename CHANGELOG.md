@@ -122,6 +122,7 @@ Lean core, extensions & Engram Format v2.1.
 
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
+- plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086).
 - Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),
   and fix config, device sign-in, doctor, and outbox edge cases.
 

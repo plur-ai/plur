@@ -1,8 +1,8 @@
 import {
   confidenceBand, logger,
-  type LearnContext, type LlmFunction, type MetaField, type Plur, type TimelineQuery,
+  type LearnContext, type LlmFunction, type Plur, type TimelineQuery,
 } from '@plur-ai/core'
-import { extractMetaEngrams, validateMetaEngram } from '@plur-ai/ext-meta'
+import { extractMetaEngrams, metaFieldOf, validateMetaEngram } from '@plur-ai/ext-meta'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import type { WriteSessionTarget } from './types.js'
 import { VISIBILITY_INPUT, llmEndpointProps } from './schemas.js'
@@ -102,8 +102,8 @@ async function runValidateMeta(args: ValidateMetaArgs, plur: Plur, toolName: str
     matching_engram_id: result.matching_engram_id,
     alignment_score: result.alignment_score,
     rationale: result.rationale,
-    updated_confidence: (meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite,
-    updated_confidence_band: confidenceBand((meta.structured_data?.meta as MetaField | undefined)?.confidence?.composite ?? 0),
+    updated_confidence: metaFieldOf(meta)?.confidence?.composite,
+    updated_confidence_band: confidenceBand(metaFieldOf(meta)?.confidence?.composite ?? 0),
   }
 }
 
@@ -283,9 +283,9 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
           id: m.id,
           statement: m.statement,
           domain: m.domain,
-          confidence: (m.structured_data?.meta as MetaField | undefined)?.confidence?.composite ?? 0,
-          confidence_band: confidenceBand((m.structured_data?.meta as MetaField | undefined)?.confidence?.composite ?? 0),
-          hierarchy_level: (m.structured_data?.meta as MetaField | undefined)?.hierarchy?.level ?? 'mop',
+          confidence: metaFieldOf(m)?.confidence?.composite ?? 0,
+          confidence_band: confidenceBand(metaFieldOf(m)?.confidence?.composite ?? 0),
+          hierarchy_level: metaFieldOf(m)?.hierarchy?.level ?? 'mop',
         })),
       }
     },
@@ -316,7 +316,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
 
       const filtered = metaEngrams
         .filter(m => {
-          const mf = m.structured_data?.meta as MetaField | undefined
+          const mf = metaFieldOf(m)
           if (!mf) return false
           if (mf.confidence?.composite < minConfidence) return false
           if (levelFilter && mf.hierarchy?.level !== levelFilter) return false
@@ -327,7 +327,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
 
       return {
         results: filtered.map(m => {
-          const mf = m.structured_data?.meta as MetaField | undefined
+          const mf = metaFieldOf(m)
           return {
             id: m.id,
             statement: m.statement,

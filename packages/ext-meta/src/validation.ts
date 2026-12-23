@@ -1,4 +1,5 @@
-import { computeMetaConfidence, type Engram, type LlmFunction, type MetaField } from '@plur-ai/core'
+import { computeMetaConfidence, type Engram, type LlmFunction } from '@plur-ai/core'
+import { metaFieldOf } from './meta-field.js'
 import { sanitizeForPrompt } from './sanitize.js'
 
 export interface ValidationResult {
@@ -8,6 +9,8 @@ export interface ValidationResult {
   matching_engram_id: string | null
   alignment_score: number
   rationale: string
+  /** True when this validation retired the meta (a third failed domain). */
+  retired?: boolean
 }
 
 export async function validateMetaEngram(
@@ -16,7 +19,8 @@ export async function validateMetaEngram(
   testDomain: string,
   llm: LlmFunction,
 ): Promise<ValidationResult> {
-  const metaField = meta.structured_data?.meta as MetaField | undefined
+  // Validated in place: the slot once written, else the legacy field (#2086).
+  const metaField = metaFieldOf(meta)
 
   if (!metaField) {
     return {
@@ -124,6 +128,12 @@ Return ONLY valid JSON, no markdown fencing.`
       if (metaField.hierarchy.level === 'top') {
         metaField.hierarchy.level = 'mop'
       } else {
+        // Recorded in the field too: an extension can save its slot but not retire a memory.
+        if (metaField.status !== 'retired') {
+          metaField.status = 'retired'
+          metaField.retired_at = metaField.last_validated
+          result.retired = true
+        }
         meta.status = 'retired'
       }
     }
