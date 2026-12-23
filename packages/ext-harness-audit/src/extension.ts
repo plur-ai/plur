@@ -14,9 +14,9 @@ import {
   type AuditSource,
   type MemoryEntry,
 } from './audit.js'
-import { applyReconciliation, planReconciliation } from './reconcile.js'
+import { applyReconciliation, planReconciliation, type ReconciliationPlan } from './reconcile.js'
 import {
-  APPLIED_BUDGET_BYTES, APPLIED_ENTRY_RESERVE_BYTES, appliedBytes, auditAnswer, reconcileAnswer,
+  APPLIED_BUDGET_BYTES, APPLIED_ENTRY_RESERVE_BYTES, appliedBytes, auditAnswer, MAX_REPORTED_ID_CHARS, reconcileAnswer,
 } from './answer.js'
 
 const VERSION = '0.26.0'
@@ -51,8 +51,36 @@ const JOB_TIMEOUT_MS = 300_000
 const SCAN_MARGIN_MS = 5_000
 /** With `apply`, scanning stops earlier to leave time for the writes. */
 const APPLY_RESERVE_MS = 60_000
-/** Writes stop when less than this is left. */
-const WRITE_MARGIN_MS = 5_000
+/**
+ * Writes stop when less than this is left, or less than twice the slowest write so far.
+ * One save may spend 5 s in beforeWrite hooks (core's HOOK_TOTALS.writeMs), and a
+ * tension write also checks and links the matched engram, so this covers one such write with headroom.
+ */
+const WRITE_MARGIN_MS = 15_000
+
+/** The stop rule for apply writes: time left against the slowest write so far, and the size of the report. */
+function writeStopper(ctx: JobContext): (applied: Parameters<typeof appliedBytes>[0]) => string | undefined {
+  let before: number | undefined
+  let slowest = 0
+  return (applied) => {
+    const left = remainingMs(ctx)
+    if (before !== undefined) slowest = Math.max(slowest, before - left)
+    before = left
+    if (left < Math.max(WRITE_MARGIN_MS, 2 * slowest)) return 'stopped near the time limit; run reconcile again for the rest'
+    if (appliedBytes(applied) + APPLIED_ENTRY_RESERVE_BYTES > APPLIED_BUDGET_BYTES) {
+      return 'stopped so the list of written drafts fits in the answer; run reconcile again for the rest'
+    }
+    return undefined
+  }
+}
+
+/** Conflicts are applied before drafts, so a stop leaves drafts undone rather than tensions. */
+function tensionsFirst(plan: ReconciliationPlan): ReconciliationPlan {
+  return {
+    ...plan,
+    actions: [...plan.actions.filter(a => a.kind === 'record_tension'), ...plan.actions.filter(a => a.kind !== 'record_tension')],
+  }
+}
 
 const remainingMs = (ctx: JobContext): number => ctx.deadline?.remainingMs() ?? Number.POSITIVE_INFINITY
 const MAX_AUDIT_ENTRY_CHARS = 8192
@@ -129,17 +157,14 @@ async function runReconcileOperation(args: Record<string, unknown>, ctx: JobCont
         return !row.pack && !meta._pack && !meta._storeScope && !meta._fromRemoteStore
       },
     },
-    plan,
+    tensionsFirst(plan),
     {
       domain,
       // Writes stop before their report would not fit in the answer, or near the time limit.
-      shouldStop: (applied) => {
-        if (remainingMs(ctx) < WRITE_MARGIN_MS) return 'stopped near the time limit; run reconcile again for the rest'
-        if (appliedBytes(applied) + APPLIED_ENTRY_RESERVE_BYTES > APPLIED_BUDGET_BYTES) {
-          return 'stopped so the list of written drafts fits in the answer; run reconcile again for the rest'
-        }
-        return undefined
-      },
+      shouldStop: writeStopper(ctx),
+      skipAction: (action) => (action.matched_engram_id && action.matched_engram_id.length > MAX_REPORTED_ID_CHARS
+        ? `matched engram id is too long to report (over ${MAX_REPORTED_ID_CHARS} characters)`
+        : undefined),
     },
   )
   return { ...reconcileAnswer(report, plan, result) }

@@ -123,8 +123,8 @@ Lean core, extensions & Engram Format v2.1.
 - `plur-harness-audit` `audit` and `reconcile` operations and the `audit-harnesses` job no longer fail over the 64 KB
   answer limit at about 20-30 notes (#2087). Answers now hold summaries (topic, path, classification, ids, reason) with
   exact totals and `*_omitted` counts, not note bodies or statements. `result.advisory` is now a count. With `apply`,
-  every written draft is reported; writes stop before the report would not fit or near the time limit, and the rest
-  are counted in `not_applied`. `plur audit` output is unchanged.
+  every written draft is reported; conflicts are written first, writes stop before the report would not fit or near
+  the time limit, and the rest are counted in `not_applied`. `plur audit` output is unchanged.
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
 - Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),

@@ -24,7 +24,9 @@ export const APPLIED_ENTRY_RESERVE_BYTES = 512
 const TOPIC_CHARS = 160
 const REASON_CHARS = 300
 const PATH_CHARS = 400
-const ID_CHARS = 120
+/** Ids longer than this are cut in summaries; a write whose matched id is longer is skipped. */
+export const MAX_REPORTED_ID_CHARS = 120
+const ID_CHARS = MAX_REPORTED_ID_CHARS
 
 const FINDING_ORDER: AuditClassification[] = ['conflict', 'duplicate', 'snapshot', 'orphan', 'durable']
 const ACTION_ORDER: ReconciliationActionKind[] = ['record_tension', 'promote_draft', 'prune_harness', 'verify_live']
@@ -137,8 +139,8 @@ export function summarizeAction(a: ReconciliationAction): ActionSummary {
 export function summarizeApplied(a: ReconciliationApplyResult['applied'][number]): AppliedSummary {
   return {
     kind: a.kind,
-    engram_id: a.engram_id ?? '',
-    ...(a.matched_engram_id ? { matched_engram_id: a.matched_engram_id } : {}),
+    engram_id: clip(a.engram_id ?? '', ID_CHARS),
+    ...(a.matched_engram_id ? { matched_engram_id: clip(a.matched_engram_id, ID_CHARS) } : {}),
   }
 }
 

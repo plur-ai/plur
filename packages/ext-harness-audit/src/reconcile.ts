@@ -204,6 +204,8 @@ export async function applyReconciliation(
     domain?: string
     /** Asked before each write; a reason stops the writes, and the rest are counted in `not_applied`. */
     shouldStop?: (applied: ReconciliationApplyResult['applied']) => string | undefined
+    /** Asked before each write; a reason skips that action, which is listed in `skipped`. */
+    skipAction?: (action: ReconciliationAction) => string | undefined
   } = {},
 ): Promise<ReconciliationApplyResult> {
   const applied: ReconciliationApplyResult['applied'] = []
@@ -217,6 +219,8 @@ export async function applyReconciliation(
       continue
     }
     if (stopped) { stopped.count += 1; continue }
+    const skipReason = options.skipAction?.(action)
+    if (skipReason) { skipped.push({ action, reason: skipReason }); continue }
     const stopReason = options.shouldStop?.(applied)
     if (stopReason) { stopped = { count: 1, reason: stopReason }; continue }
     const outcome = await applyOneAction(target, action, plan, options.domain)
