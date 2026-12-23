@@ -360,8 +360,9 @@ export async function updateInstalledPack(
   return buildUpdateResult(target, install)
 }
 
-// Re-projects packs that are already installed, so the global-scope gate (#1024, #2070)
-// does not run here: the scope was accepted (or predates the gate) at install time.
+// Re-projects pack directories already present under packs/ without the global-scope
+// gate (#1024, #2070), which covers only installs and updates through _installPackDir.
+// A pack that arrived outside install (copied by hand, or via shared sync) is not gated here.
 function projectUnprojectedIntoRows(
   rows: Engram[],
   installed: ReturnType<Plur['_loadInstalledPacks']>,
@@ -509,7 +510,7 @@ async function applyFeedbackInProjectedRows(
     return true
   }
   if (!resolved) return false
-  // Re-projection of an installed pack: no global-scope gate here (#2070), see projectUnprojectedIntoRows.
+  // Re-projection of a pack directory already present: no global-scope gate here (#2070), see projectUnprojectedIntoRows.
   const projected = projectPackEngramsIntoRows(rows, resolved.packName, resolved.packEngrams, {
     targetScope: resolved.targetScope,
     nowIso,

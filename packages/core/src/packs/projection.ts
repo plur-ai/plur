@@ -108,12 +108,12 @@ function assertGlobalScopeAllowed(
 /**
  * Enforce #1024: a pack cannot silently put engrams into personal/global scope without explicit acceptance.
  *
- * The gate is unconditional (#2070): every install and update runs it, whichever
- * entry point called. `acceptGlobal: true` is the only opt-out, for trusted callers
- * such as the bundled packs `plur init` installs. `requireScope` is deprecated and
- * ignored. Re-projecting a pack that is already installed (legacy migration,
- * feedback on an unprojected pack) does not come through here: that pack's scope
- * was accepted when it was installed.
+ * The gate is unconditional (#2070) for installs and updates through `_installPackDir`,
+ * whichever entry point called. `acceptGlobal: true` is the only opt-out, for trusted
+ * callers such as the bundled packs `plur init` installs. `requireScope` is deprecated
+ * and ignored. Re-projecting pack directories already present under packs/ (legacy
+ * migration, feedback on an unprojected pack) does not come through here, so a pack
+ * that arrived outside install (copied by hand, or via shared sync) is not gated.
  */
 export function checkPackGlobalScopeGate(
   engrams: ReadonlyArray<{ scope?: string }>,

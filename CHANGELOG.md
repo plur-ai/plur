@@ -23,10 +23,11 @@ Lean core, extensions & Engram Format v2.1.
   project into `~/.plur/packs/projected-engrams.yaml` instead of mixing into your personal
   `engrams.yaml`. Installing a pack that ships `global`-scoped engrams now requires an
   explicit target `--scope` or `--accept-global` (`accept_global: true` in MCP).
-- **Pack global-scope gate is the default everywhere** (#2070): `Plur.installPack`, the
-  `installPack` export and OpenClaw `/packs install` now refuse such packs too. Library
-  callers pass `scope` or `acceptGlobal: true` (the only opt-out); `requireScope` is
-  deprecated and ignored. OpenClaw: `/packs install <path> --scope <scope>` or `--accept-global`.
+- **Pack scope gate on by default for every install** (#2070): `Plur.installPack`, the
+  low-level `installPack` and OpenClaw `/packs install` now also refuse packs with personal
+  or global-scope engrams. Library callers pass `scope` or `acceptGlobal: true` (the only
+  opt-out); `requireScope` is deprecated and ignored. OpenClaw:
+  `/packs install <path> --scope <scope>` or `--accept-global`.
 - **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
   path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
   `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and
