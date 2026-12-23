@@ -2,7 +2,7 @@ import { computeContentHash, findSameContent, sameContent } from '../content-has
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
 import { RESERVED_STRUCTURED_DATA_KEYS, validateLearnStructuredData } from '../enrich.js'
 import { knownExtensionNames } from '../extensions/slots.js'
-import { deepJsonEqual, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
+import { deepJsonEqual, validateContraindications, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { applyFeedbackSignal } from '../feedback.js'
 import type { Plur } from '../index.js'
@@ -88,6 +88,7 @@ function hasIncomingMetadataChange(hit: Engram, context: LearnContext | undefine
   const sd = (hit.structured_data ?? {}) as Record<string, unknown>
   if (incoming && Object.entries(incoming).some(([k, v]) => v !== undefined && !deepJsonEqual(v, sd[k]))) return true
   const checks: Array<[unknown, unknown]> = [
+    [tryValidate(() => validateContraindications(context?.contraindications)), hit.contraindications],
     [tryValidate(() => validateVerticals(context?.verticals)), hit.verticals],
     [tryValidate(() => validateEpistemic(context?.epistemic)), hit.epistemic],
     [tryValidate(() => validateReconsiderWhen(context?.reconsider_when)), hit.reconsider_when],

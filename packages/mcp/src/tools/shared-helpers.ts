@@ -426,6 +426,7 @@ function formatMeasuredAnnotation(measuredUnder: Engram['measured_under']): stri
 export function formatRecallItem(e: Engram): Record<string, unknown> {
   const extra: Record<string, unknown> = {}
   if (e.measured_under) extra.measured_under = e.measured_under
+  if (e.contraindications?.length) extra.contraindications = e.contraindications
   if (e.verticals) extra.verticals = e.verticals
   if (e.epistemic) extra.epistemic = e.epistemic
   if (e.reconsider_when?.length) extra.reconsider_when = e.reconsider_when

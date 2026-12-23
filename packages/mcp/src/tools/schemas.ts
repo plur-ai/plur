@@ -94,6 +94,17 @@ export const RECONSIDER_WHEN_INPUT = {
   description: 'Conditions under which this claim or falsified result should be re-evaluated (e.g. "when context window exceeds 1M tokens").',
 }
 
+export const CONTRAINDICATIONS_INPUT = {
+  type: 'array',
+  items: { type: 'string' },
+  description: 'Conditions under which this statement does NOT apply (e.g. "Do not apply to read-only replicas").',
+}
+
+export const STRICT_INPUT = {
+  type: 'boolean',
+  description: 'When true, reject the write unless core richness fields (rationale, claim_class, structured_data.kind, and domain) are all provided.',
+}
+
 export function llmEndpointProps(descriptions?: { baseUrl?: string; apiKey?: string; model?: string }) {
   return {
     llm_base_url: { type: 'string', description: descriptions?.baseUrl ?? 'OpenAI-compatible API base URL (e.g. https://api.openai.com/v1)' },

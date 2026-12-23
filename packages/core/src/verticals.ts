@@ -32,6 +32,12 @@ export const MAX_RECONSIDER_WHEN_ITEMS = 20
 /** Maximum character length of a single `reconsider_when` trigger string. */
 export const MAX_RECONSIDER_WHEN_ITEM_CHARS = 400
 
+/** Maximum number of `contraindications` conditions on one engram. */
+export const MAX_CONTRAINDICATIONS_ITEMS = 20
+
+/** Maximum character length of a single `contraindications` item string. */
+export const MAX_CONTRAINDICATION_CHARS = 400
+
 /** Maximum number of `evidence_refs` or `contradictory_refs` pointers on an `epistemic` block. */
 export const MAX_EPISTEMIC_REFS = 32
 
@@ -196,25 +202,41 @@ export function validateMeasuredUnder(raw: unknown): MeasuredUnder | undefined {
   return parsed.data
 }
 
-function cleanReconsiderItem(item: unknown, index: number): string | null {
-  if (typeof item !== 'string') throw new TypeError(`reconsider_when[${index}]: must be a string`)
+function cleanBoundedItem(item: unknown, index: number, field: string, maxChars: number): string | null {
+  if (typeof item !== 'string') throw new TypeError(`${field}[${index}]: must be a string`)
   const trimmed = item.trim()
   if (!trimmed) return null
-  if (trimmed.length > MAX_RECONSIDER_WHEN_ITEM_CHARS) {
-    throw new TypeError(`reconsider_when[${index}]: exceeds ${MAX_RECONSIDER_WHEN_ITEM_CHARS} characters`)
+  if (trimmed.length > maxChars) {
+    throw new TypeError(`${field}[${index}]: exceeds ${maxChars} characters`)
   }
   return trimmed
 }
 
+function validateBoundedStringList(
+  raw: unknown,
+  field: string,
+  maxItems: number,
+  maxChars: number,
+): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined
+  if (!Array.isArray(raw)) throw new TypeError(`${field}: must be an array of strings`)
+  if (raw.length > maxItems) {
+    throw new TypeError(`${field}: at most ${maxItems} conditions allowed`)
+  }
+  const out = raw
+    .map((item, idx) => cleanBoundedItem(item, idx, field, maxChars))
+    .filter((s): s is string => s !== null)
+  return out.length > 0 ? out : undefined
+}
+
 /** Validate top-level `reconsider_when` conditions; returns a clean array or `undefined`. */
 export function validateReconsiderWhen(raw: unknown): string[] | undefined {
-  if (raw === undefined || raw === null) return undefined
-  if (!Array.isArray(raw)) throw new TypeError('reconsider_when: must be an array of strings')
-  if (raw.length > MAX_RECONSIDER_WHEN_ITEMS) {
-    throw new TypeError(`reconsider_when: at most ${MAX_RECONSIDER_WHEN_ITEMS} conditions allowed`)
-  }
-  const out = raw.map(cleanReconsiderItem).filter((s): s is string => s !== null)
-  return out.length > 0 ? out : undefined
+  return validateBoundedStringList(raw, 'reconsider_when', MAX_RECONSIDER_WHEN_ITEMS, MAX_RECONSIDER_WHEN_ITEM_CHARS)
+}
+
+/** Validate top-level `contraindications` conditions; returns a clean array or `undefined`. */
+export function validateContraindications(raw: unknown): string[] | undefined {
+  return validateBoundedStringList(raw, 'contraindications', MAX_CONTRAINDICATIONS_ITEMS, MAX_CONTRAINDICATION_CHARS)
 }
 
 function deepRecordEqual(a: Record<string, unknown>, b: Record<string, unknown>): boolean {

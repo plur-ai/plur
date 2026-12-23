@@ -1,6 +1,7 @@
 import {
-  changeWarnings, ExtensionRefusedError, isSharedScope, learnContextContent, NO_SESSION, parseReaders,
-  PinDeniedError, pinRequestOf, refusalError, RemoteOnlyWriteError,
+  assessLearnCompleteness, changeWarnings, ExtensionRefusedError, isSharedScope, learnContextContent,
+  NO_SESSION, parseReaders, PinDeniedError, pinRequestOf, refusalError, RemoteOnlyWriteError,
+  StrictLearnError, StructuredDataError,
   type Engram, type LearnContext, type LlmFunction, type Plur,
 } from '@plur-ai/core'
 import { llmFromEnv } from '@plur-ai/gateway/harness'
@@ -8,8 +9,9 @@ import { recordTelemetry } from '../telemetry.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import type { WriteSessionTarget } from './types.js'
 import {
-  COMMITMENT_INPUT, EPISTEMIC_INPUT, HINTS_INPUT, MEASURED_UNDER_COMPACT_INPUT, MEASURED_UNDER_INPUT,
-  RECONSIDER_WHEN_INPUT, STATEMENT_INPUT, TYPE_INPUT, VERTICALS_INPUT, VISIBILITY_INPUT,
+  COMMITMENT_INPUT, CONTRAINDICATIONS_INPUT, EPISTEMIC_INPUT, HINTS_INPUT, MEASURED_UNDER_COMPACT_INPUT,
+  MEASURED_UNDER_INPUT, RECONSIDER_WHEN_INPUT, STATEMENT_INPUT, STRICT_INPUT, TYPE_INPUT,
+  VERTICALS_INPUT, VISIBILITY_INPUT,
 } from './schemas.js'
 import {
   BLANK_SCOPE, mcpCanary, readTrustedProjectConfig, RootsDisagreeError,
@@ -50,9 +52,13 @@ interface LearnBaseInput {
   valid_from?: string
   valid_until?: string
   measured_under?: Record<string, string>
+  contraindications?: string[]
   verticals?: LearnContext['verticals']
   epistemic?: LearnContext['epistemic']
   reconsider_when?: string[]
+  structured_data?: LearnContext['structured_data']
+  claim_class?: LearnContext['claim_class']
+  strict?: boolean
   visibility?: LearnContext['visibility']
 }
 
@@ -146,9 +152,13 @@ function buildCommonLearnContext(
     valid_from: item.valid_from,
     valid_until: item.valid_until,
     measured_under: item.measured_under,
+    contraindications: item.contraindications,
     verticals: item.verticals,
     epistemic: item.epistemic,
     reconsider_when: item.reconsider_when,
+    structured_data: item.structured_data,
+    claim_class: item.claim_class,
+    strict: item.strict,
     // Session default scope + optional workspace defaultScope; never persisted.
     session: target.session,
     ...(target.defaultScope !== undefined ? { defaultScope: target.defaultScope } : {}),
@@ -180,6 +190,7 @@ async function formatLearnSuccess(
   // A same-day redraft is reported, never blocked.
   const redraft = detectRedraft(supersedes)
   const composition = composeHints(statement, context.rationale, context.source)
+  const completeness = assessLearnCompleteness(engram)
   return {
     id: savedReadId(engram, plur, isOutbox),
     statement: engram.statement,
@@ -187,6 +198,7 @@ async function formatLearnSuccess(
     type: engram.type,
     pinned: engram.pinned === true,
     content_hash: engram.content_hash,
+    completeness,
     ...gateWarnings,
     ...learnDecision(engram, plur),
     ...deliveryFields(delivered, { includeHost: true, includeTopWarning: true }),
@@ -208,6 +220,14 @@ async function formatLearnSuccess(
   }
 }
 
+function isNonFallbackLearnError(err: unknown): boolean {
+  return err instanceof RemoteOnlyWriteError
+    || err instanceof ExtensionRefusedError
+    || err instanceof StrictLearnError
+    || err instanceof StructuredDataError
+    || err instanceof TypeError
+}
+
 async function learnWithFallback(
   statement: string,
   context: LearnContext & { llm?: LlmFunction },
@@ -221,8 +241,7 @@ async function learnWithFallback(
     const engram = await plur.learnRouted(statement, context)
     return await formatLearnSuccess(engram, statement, context, supersedes, plur, gateWarnings, explicitScope, hasDomain)
   } catch (err) {
-    if (err instanceof RemoteOnlyWriteError) throw err
-    if (err instanceof ExtensionRefusedError) throw err
+    if (isNonFallbackLearnError(err)) throw err
     if (err instanceof PinDeniedError) return pinDeniedReply(err)
     const engram = await plur.learn(statement, context)
     const delivered = plur.deliveryOf(engram, context.scope)
@@ -235,6 +254,7 @@ async function learnWithFallback(
       statement: engram.statement,
       scope: engram.scope,
       type: engram.type,
+      completeness: assessLearnCompleteness(engram),
       ...learnDecision(engram, plur),
       ...gateWarnings,
       ...(context.pinned === true ? pinRequestReply(engram) : {}),
@@ -447,6 +467,7 @@ function formatBatchResultItem(r: BatchResultEntry, raw: LearnBaseInput[], plur:
     statement: r.engram.statement,
     scope: r.engram.scope,
     type: r.engram.type,
+    completeness: r.completeness ?? assessLearnCompleteness(r.engram),
     decision: r.decision,
     ...(r.existing_id ? { existing_id: r.existing_id } : {}),
     ...(r.decision === 'REINFORCE' && r.input_index !== undefined
@@ -559,9 +580,11 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
         session_id: { type: 'string', description: 'Session this write belongs to (from plur_session_start). Resolves the session default scope (incl. mid-session plur_session_scope changes) when no explicit scope is passed. Optional when one session is open. With none or several open and no session_id, NO session default applies: the write takes the unscoped path.' },
         folder: { type: 'string', description: 'Optional subfolder inside the open workspace roots (for example a git checkout below a parent workspace root). Resolves the default write scope from that folder under the same trust rules when no explicit scope is passed; paths outside the workspace roots are refused.' },
         measured_under: MEASURED_UNDER_INPUT,
+        contraindications: CONTRAINDICATIONS_INPUT,
         verticals: VERTICALS_INPUT,
         epistemic: EPISTEMIC_INPUT,
         reconsider_when: RECONSIDER_WHEN_INPUT,
+        strict: STRICT_INPUT,
         attribution: {
           type: 'object',
           description:
@@ -668,9 +691,26 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
               valid_until: { type: 'string', description: 'ISO date (YYYY-MM-DD) the knowledge expires' },
               visibility: VISIBILITY_INPUT,
               measured_under: MEASURED_UNDER_COMPACT_INPUT,
+              contraindications: CONTRAINDICATIONS_INPUT,
               verticals: VERTICALS_INPUT,
               epistemic: EPISTEMIC_INPUT,
               reconsider_when: RECONSIDER_WHEN_INPUT,
+              claim_class: {
+                type: 'string',
+                enum: ['observed', 'documented', 'structural', 'asserted', 'inferred', 'revised'],
+                description: 'Claim kind (see plur_learn).',
+              },
+              structured_data: {
+                type: 'object',
+                description: 'Structured metadata (`body`, `kind`, `outcome`, plus validated custom JSON keys).',
+                properties: {
+                  body: { type: 'string' },
+                  kind: { type: 'string', enum: ['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson'] },
+                  outcome: { type: 'string' },
+                },
+                additionalProperties: true,
+              },
+              strict: STRICT_INPUT,
             },
             required: ['statement'],
           },
