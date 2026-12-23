@@ -69,11 +69,13 @@ Lean core, extensions & Engram Format v2.1.
   - `@plur-ai/ext-graph` — self-contained offline HTML knowledge-graph viewer with anonymised export.
   - Reference examples in `examples/provenance-hooks` (`afterWrite`) and `examples/model-router` (`beforeServe` / `afterServe`), indexed in `docs/extensions-catalog.json`.
 - **Multi-harness working-memory audit and reconciliation (`plur audit`)**: audit and
-  reconcile Claude Code (`CLAUDE.md`, `MEMORY.md`), Hermes (`MEMORY.md`), and Cursor
-  (`.cursorrules`, `.cursor/rules/*.mdc`) against PLUR with `--source <claude-code|hermes|cursor|all>`
-  and `--reconcile [--apply]`. `--reconcile` is a dry run. `--apply` saves the candidates as
+  reconcile Claude Code auto-memory topic files (`~/.claude/projects/*/memory/*.md`, except
+  `MEMORY.md`), Hermes (`MEMORY.md` and `USER.md` in `~/.hermes/memories` or
+  `$HERMES_HOME/memories`), and Cursor (`.cursorrules` and `.cursor/rules/*.mdc` or `*.md` in
+  the current directory) against PLUR with `--source <claude-code|hermes|cursor|all>` and
+  `--reconcile [--apply]`. `--reconcile` is a dry run. `--apply` saves the candidates as
   draft engrams and records conflicts as tensions. It does not change harness files and
-  makes no backups; edit or prune those files yourself.
+  makes no backups of them; edit or prune those files yourself.
 - **Open Engram Format v2.1** (backward-compatible, `version: 2`, regenerated `spec/engram.schema.json`):
   - `verticals` — namespaced domain metadata (`^[a-z][a-z0-9_-]{1,31}$`), bounded plain JSON.
   - `epistemic` — `status` (`untested`, `inconclusive`, `confirmed`, `falsified`), `failure_cause`
