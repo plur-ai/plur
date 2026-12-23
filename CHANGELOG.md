@@ -127,6 +127,7 @@ Lean core, extensions & Engram Format v2.1.
   every written draft is reported; conflicts are written first, writes stop before the report would not fit or near
   the time limit, and the rest are counted in `not_applied`. `plur audit` output is unchanged.
 - Anonymised graph export in `@plur-ai/ext-graph` uses an ephemeral per-export HMAC key and noon-snapped recall timestamps so ids and recall times cannot be recovered (#2077, #2083).
+- Prevent inferred writes with extra metadata from crediting cross-scope recurrence, drop publisher-removed `structured_data` keys on pack updates while preserving host metadata, and report colliding or numeric/boolean custom `structured_data` keys in `unsentContent` / `lacksContent` (#2107).
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
 - plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086, #2102).
