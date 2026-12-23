@@ -20,9 +20,9 @@ describe('PCK-3 installing or removing a pack leaves my memories and other packs
     const b = await authorPack(join(src.dir, 'from-bob', 'pack'), 'bob-tips', ['Bob tip: keep secrets out of the repository'])
 
     me = await tempStore({ embedder: 'off' })
-    const ra = await me.plur.installPack(a)
+    const ra = await me.plur.installPack(a, { acceptGlobal: true })
     expect(ra.installed, 'precondition: the first pack installs with its memory').toBe(1)
-    const rb = await me.plur.installPack(b)
+    const rb = await me.plur.installPack(b, { acceptGlobal: true })
     expect(rb.installed, 'precondition: the second pack installs with its memory').toBe(1)
 
     const names = me.plur.listPacks().map(p => p.manifest?.name ?? p.name)
@@ -41,7 +41,7 @@ describe('PCK-3 installing or removing a pack leaves my memories and other packs
     const before = readFileSync(storePath, 'utf8')
     expect(before, 'precondition: my memories are on disk').toContain(mine.id)
 
-    const r = await me.plur.installPack(p)
+    const r = await me.plur.installPack(p, { acceptGlobal: true })
     expect(r.installed, 'precondition: the pack installed its two memories').toBe(2)
     expect(readFileSync(storePath, 'utf8'), 'installing a pack changed my own memory file').toBe(before)
     me.plur.uninstallPack('testing-pack')
@@ -56,8 +56,8 @@ describe('PCK-3 installing or removing a pack leaves my memories and other packs
     const keep = await authorPack(join(src.dir, 'k', 'keep-pack'), 'keep-pack', ['Keep tip: document every public function'])
     const drop = await authorPack(join(src.dir, 'd', 'drop-pack'), 'drop-pack', ['Drop tip: this pack will be removed'])
     me = await tempStore({ embedder: 'off' })
-    await me.plur.installPack(keep)
-    await me.plur.installPack(drop)
+    await me.plur.installPack(keep, { acceptGlobal: true })
+    await me.plur.installPack(drop, { acceptGlobal: true })
     const keptFile = join(me.dir, 'packs', 'keep-pack', 'engrams.yaml')
     const keptBefore = readFileSync(keptFile, 'utf8')
     expect(keptBefore, 'precondition: the pack to keep is installed with its memory').toContain('document every public function')
@@ -91,7 +91,7 @@ describe('PCK-3 installing or removing a pack leaves my memories and other packs
     cpSync(join(evil, 'INTEGRITY'), join(src.dir, 'a', 'INTEGRITY'))
     let installErr: unknown = null
     // Built by hand: path.join would normalise the ".." away.
-    try { await me.plur.installPack(`${join(src.dir, 'a', 'b')}/..`) } catch (e) { installErr = e }
+    try { await me.plur.installPack(`${join(src.dir, 'a', 'b')}/..`, { acceptGlobal: true }) } catch (e) { installErr = e }
     expect(installErr, 'installing from a folder named ".." was not refused').toBeTruthy()
     expect(String(installErr), "the refusal should be about the folder name pointing outside the packs folder").toMatch(/refusing to install pack/)
     expect(readFileSync(storePath, 'utf8'), 'installing from a folder named ".." changed my memories').toBe(before)
