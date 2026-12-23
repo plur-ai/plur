@@ -77,11 +77,20 @@ export function parseGlobalFlags(rawArgv: string[]): {
 // On globalThis: the build gives the dispatcher and the commands a copy of
 // this module each, and both must see the one instance.
 const LAST = Symbol.for('@plur-ai/cli/last-instance')
-const shared = globalThis as { [LAST]?: Plur }
+// Every Plur built in this process, not just the last: each opens its own
+// derived index, and the dispatcher closes all of them when a command ends
+// (#2085). `rescope --apply` and `pin apply` build two in one run.
+const ALL = Symbol.for('@plur-ai/cli/instances')
+const shared = globalThis as { [LAST]?: Plur; [ALL]?: Set<Plur> }
 
 /** The last Plur constructed in this process, or null if none was. */
 export function getLastPlurInstance(): Plur | null {
   return shared[LAST] ?? null
+}
+
+/** Every Plur constructed through createPlur in this process, oldest first. */
+export function getPlurInstances(): Plur[] {
+  return [...(shared[ALL] ?? [])]
 }
 
 /**
@@ -147,6 +156,7 @@ export function createPlur(flags: GlobalFlags, options?: { readonly?: boolean; a
     runtime: { name: 'plur-cli', version: CLI_VERSION },
     ...(autoDiscover !== undefined ? { autoDiscover } : {}),
   })
+  ;(shared[ALL] ??= new Set()).add(instance)
   try {
     const { dir, policy } = commandFolderPolicy(d => instance.resolveFolderPolicy(d, { readOnly: true }), dirs)
     const unreadable = policy.reason === 'malformed-map' || policy.reason === 'resolver-error'

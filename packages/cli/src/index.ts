@@ -181,17 +181,24 @@ async function drainPendingIndexWork(): Promise<void> {
 const SERVING_COMMANDS = new Set(['mcp', 'ui', 'dashboard'])
 
 /**
- * Close the PGLite derived index the command opened, once its background work
- * has drained. Postgres inside PGLite keeps a ref'd timer, so an open index
- * holds the process past the end of the command (#2085). Failures are
+ * Close the PGLite derived index of every Plur the command built, once its
+ * background work has drained. Postgres inside PGLite keeps a ref'd timer, so
+ * an open index holds the process past the end of the command (#2085), and a
+ * command that builds two instances (a readonly one for a confirmation, then
+ * a writable one) opens two. Each close is tried on its own; failures are
  * swallowed for the same reason as above.
  */
 async function closeDerivedIndex(): Promise<void> {
+  let instances: Array<{ closeIndex?: () => Promise<void> }> = []
   try {
-    const { getLastPlurInstance } = await import('./plur.js')
-    const plur = getLastPlurInstance?.()
-    if (plur && typeof plur.closeIndex === 'function') await plur.closeIndex()
-  } catch { /* derived index — a failed close leaves the on-disk state intact */ }
+    const { getPlurInstances } = await import('./plur.js')
+    instances = getPlurInstances?.() ?? []
+  } catch { return }
+  for (const plur of instances) {
+    try {
+      if (typeof plur.closeIndex === 'function') await plur.closeIndex()
+    } catch { /* derived index — a failed close leaves the on-disk state intact */ }
+  }
 }
 
 if (!command || !COMMANDS[command]) {
