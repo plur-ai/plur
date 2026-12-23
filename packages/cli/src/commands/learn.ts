@@ -1,11 +1,10 @@
-import {
-  assessLearnCompleteness, changeWarnings, heldBy, parseReaders, scopeArg,
-  type Epistemic, type LearnContext, type MeasuredUnder, type Verticals,
-} from '@plur-ai/core'
+import { assessLearnCompleteness, changeWarnings, heldBy, type Epistemic, type LearnContext, type MeasuredUnder, type Verticals } from '@plur-ai/core'
 import { extensionFields } from '../lib/extension-output.js'
 import { hintsOption, takeHint } from '../lib/hints.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
-import { deriveFlags, parseFlags, type FlagSpec, type FlagValues } from '../lib/parse-flags.js'
+import type { FlagValues } from '../lib/parse-flags.js'
+import { parseReaders, scopeArg } from '@plur-ai/core'
+import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
