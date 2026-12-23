@@ -170,21 +170,21 @@ describe('previewPack (URL)', () => {
 
 describe('installPack (URL)', () => {
   it('installs a pack from an http URL', async () => {
-    const result = await installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`)
+    const result = await installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(result.name).toBe('my-url-pack')
   })
 
   it('records the original URL as source in the registry', async () => {
     const packUrl = `${baseUrl}/valid-pack.tar.gz`
-    const result = await installPack(join(dir, 'packs'), packUrl)
+    const result = await installPack(join(dir, 'packs'), packUrl, undefined, { acceptGlobal: true })
     // Registry source should be the original URL, not an ephemeral /tmp path
     expect(result.registry.source).toBe(packUrl)
     expect(result.registry.source).toMatch(/^http/)
   })
 
   it('installed pack files are accessible on disk', async () => {
-    await installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`)
+    await installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`, undefined, { acceptGlobal: true })
     const { existsSync } = await import('fs')
     expect(existsSync(join(dir, 'packs', 'my-url-pack', 'SKILL.md'))).toBe(true)
     expect(existsSync(join(dir, 'packs', 'my-url-pack', 'engrams.yaml'))).toBe(true)
@@ -192,7 +192,7 @@ describe('installPack (URL)', () => {
 
   it('blocks install of URL pack containing secrets', async () => {
     await expect(
-      installPack(join(dir, 'packs'), `${baseUrl}/secret-pack.tar.gz`),
+      installPack(join(dir, 'packs'), `${baseUrl}/secret-pack.tar.gz`, undefined, { acceptGlobal: true }),
     ).rejects.toThrow(/secrets/)
   })
 
@@ -202,14 +202,14 @@ describe('installPack (URL)', () => {
     // we don't expose the tmpRoot from installPack, but we verify no exception
     // was thrown and the pack is installed.
     await expect(
-      installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`),
+      installPack(join(dir, 'packs'), `${baseUrl}/valid-pack.tar.gz`, undefined, { acceptGlobal: true }),
     ).resolves.toBeDefined()
   })
 
   it('cleans up temp download dir after blocked install (secrets)', async () => {
     // Even when install throws, the temp directory must be cleaned up.
     await expect(
-      installPack(join(dir, 'packs'), `${baseUrl}/secret-pack.tar.gz`),
+      installPack(join(dir, 'packs'), `${baseUrl}/secret-pack.tar.gz`, undefined, { acceptGlobal: true }),
     ).rejects.toThrow(/secrets/)
     // If we reach here, the temp dir was cleaned (no orphaned /tmp/plur-pack-dl-* dirs).
     // We verify this indirectly — no exception from a leaked resource.
@@ -217,7 +217,7 @@ describe('installPack (URL)', () => {
 
   it('throws on HTTP 404 URL (not found)', async () => {
     await expect(
-      installPack(join(dir, 'packs'), `${baseUrl}/nonexistent.tar.gz`),
+      installPack(join(dir, 'packs'), `${baseUrl}/nonexistent.tar.gz`, undefined, { acceptGlobal: true }),
     ).rejects.toThrow(/HTTP 404/)
   })
 
@@ -240,7 +240,7 @@ describe('installPack (URL)', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    const result = await installPack(join(dir, 'packs'), packDir)
+    const result = await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(result.name).toBe('local-pack')
     // Registry source should be a local path, not a URL

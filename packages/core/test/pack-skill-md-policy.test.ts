@@ -100,7 +100,7 @@ describe('pack SKILL.md policy + manifest.yaml deprecation (#325)', () => {
         writeFileSync(join(source, 'manifest.yaml'), 'name: legacy-pack\nversion: 1.0.0\n')
         writeFileSync(join(source, 'engrams.yaml'), validEngrams)
 
-        const result = await installPack(packsDir, source)
+        const result = await installPack(packsDir, source, undefined, { acceptGlobal: true })
         expect(result.installed).toBe(1)
 
         // installPack names the installed dir after the source basename.

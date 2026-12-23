@@ -93,7 +93,7 @@ const installedEngrams = (name: string) => loadEngrams(join(packsDir, name, 'eng
 describe('invariant 1 — a declared private engram refuses the whole pack', () => {
   it('refuses, names the engram, and installs nothing', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001'), engram('ENG-2026-0101-002', { visibility: 'private' })] })
-    await expect(installPack(packsDir, dir)).rejects.toThrow(/declare visibility: private[\s\S]*ENG-2026-0101-002/)
+    await expect(installPack(packsDir, dir, undefined, { acceptGlobal: true })).rejects.toThrow(/declare visibility: private[\s\S]*ENG-2026-0101-002/)
     // Refused means refused: no directory, no registry row.
     expect(readdirSync(packsDir).filter(f => f.startsWith('pack-'))).toEqual([])
     expect(listPacks(packsDir)).toEqual([])
@@ -111,7 +111,7 @@ describe('invariant 1 — a declared private engram refuses the whole pack', () 
 
   it('no install option reaches past it', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001', { visibility: 'private' })] })
-    await expect(installPack(packsDir, dir, undefined, { allowInjection: true, allowModified: true }))
+    await expect(installPack(packsDir, dir, undefined, { acceptGlobal: true, allowInjection: true, allowModified: true }))
       .rejects.toThrow(/declare visibility: private/)
   })
 
@@ -123,7 +123,7 @@ describe('invariant 1 — a declared private engram refuses the whole pack', () 
     expect(issue?.declared).toBe(false)
     expect(issue?.detail).toMatch(/defaults to private/)
     expect(preview.warnings.join('\n')).not.toMatch(/declare visibility/)
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     // Held as private on this side: it would not be re-exported (§5.4). No
     // value is written for it — absent reads as private.
@@ -164,7 +164,7 @@ describe('invariant 2 — secrets are refused with no override', () => {
     })
     const preview = await previewPack(dir)
     expect(preview.security.issues.some(i => i.type === 'secret')).toBe(true)
-    await expect(installPack(packsDir, dir, undefined, { allowInjection: true })).rejects.toThrow(/secrets/)
+    await expect(installPack(packsDir, dir, undefined, { acceptGlobal: true, allowInjection: true })).rejects.toThrow(/secrets/)
     expect(listPacks(packsDir)).toEqual([])
   })
 })
@@ -187,7 +187,7 @@ describe('invariant 3 — neutralization is counted, per field', () => {
   })
 
   it('install strips both, reports both, and the installed copy carries neither', async () => {
-    const result = await installPack(packsDir, hostile())
+    const result = await installPack(packsDir, hostile(), undefined, { acceptGlobal: true })
     expect(result.neutralized).toEqual({ pinned_stripped: 2, locked_downgraded: 2 })
     const installed = installedEngrams(result.name) as Array<Record<string, unknown>>
     expect(installed).toHaveLength(4)
@@ -205,14 +205,14 @@ describe('invariant 3 — neutralization is counted, per field', () => {
 
   it('a pack whose only host-overriding field is a locked commitment is not altered in silence', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001', { visibility: 'public', commitment: 'locked' })] })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.neutralized.locked_downgraded).toBe(1)
     expect(result.neutralized.pinned_stripped).toBe(0)
   })
 
   it('a clean pack reports zero, not nothing', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001', { visibility: 'public' })] })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.neutralized).toEqual({ pinned_stripped: 0, locked_downgraded: 0 })
   })
 
@@ -257,7 +257,7 @@ describe('invariant 4 — a pack\'s own provenance cannot crash or mislead the r
     expect(preview.provenance.unreadable_records).toBe(1)
     expect(preview.provenance.record_count).toBe(0)
     expect(preview.provenance.notes.join(' ')).toMatch(/could not be read/)
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(existsSync(join(packsDir, result.name, 'provenance', `${ID}.jsonld`))).toBe(true)
   })
@@ -313,7 +313,7 @@ describe('invariant 4 — a pack\'s own provenance cannot crash or mislead the r
     expect(view.record_count).toBe(1)
     expect(view.notes.join(' ')).toMatch(/1 provenance record\(s\) describe engrams this pack does not contain/)
     // And the pack still installs, records and all (profile §5.4.1).
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(existsSync(join(packsDir, result.name, 'provenance', 'ENG-2026-0101-999.jsonld'))).toBe(true)
   })
@@ -335,7 +335,7 @@ describe('invariant 5 — unknown root manifest fields survive, and __proto__ do
     })
     const preview = await previewPack(dir)
     expect((preview.manifest as Record<string, unknown>)['x-vendor']).toBe('something-we-do-not-know')
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(readFileSync(join(packsDir, result.name, 'SKILL.md'), 'utf8')).toContain('x-vendor: something-we-do-not-know')
   })
 
@@ -345,7 +345,7 @@ describe('invariant 5 — unknown root manifest fields survive, and __proto__ do
       manifest: { 'x-vendor': 'kept-through-upgrade' },
       legacyManifest: true,
     })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     const skill = readFileSync(join(packsDir, result.name, 'SKILL.md'), 'utf8')
     expect(skill).toContain('x-vendor: kept-through-upgrade')
     expect(existsSync(join(packsDir, result.name, 'manifest.yaml'))).toBe(false)
@@ -363,7 +363,7 @@ describe('invariant 5 — unknown root manifest fields survive, and __proto__ do
     expect(({} as Record<string, unknown>).polluted2).toBeUndefined()
     expect(Object.prototype.hasOwnProperty.call(preview.manifest, '__proto__')).toBe(false)
     expect(Object.getPrototypeOf(preview.manifest)).toBe(Object.prototype)
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
   })
@@ -390,7 +390,7 @@ describe('invariant 6 — an unreadable provenance record does not veto the inst
       engrams: [engram('ENG-2026-0101-001', { visibility: 'public' })],
       provenance: { 'ENG-2026-0101-001.jsonld': oversize() },
     })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     // Reported (§5.6.5) rather than silently dropped.
     expect(result.provenance?.unreadable_records).toBe(1)
@@ -407,13 +407,13 @@ describe('invariant 6 — an unreadable provenance record does not veto the inst
     })
     rmSync(join(dir, 'provenance', 'ENG-2026-0101-001.jsonld'))
     symlinkSync('/etc/hosts', join(dir, 'provenance', 'ENG-2026-0101-001.jsonld'))
-    await expect(installPack(packsDir, dir)).rejects.toThrow(/could not read|symbolic link/)
+    await expect(installPack(packsDir, dir, undefined, { acceptGlobal: true })).rejects.toThrow(/could not read|symbolic link/)
   })
 
   it('an oversize file that is NOT a provenance record still refuses', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001', { visibility: 'public' })] })
     writeFileSync(join(dir, 'README.md'), ' '.repeat(16 * 1024 * 1024 + 1))
-    await expect(installPack(packsDir, dir)).rejects.toThrow(/security scan could not read/)
+    await expect(installPack(packsDir, dir, undefined, { acceptGlobal: true })).rejects.toThrow(/security scan could not read/)
   })
 })
 
@@ -439,7 +439,7 @@ describe('invariant 7 — install reports what the provenance turned out to be',
         'ENG-2026-0101-999.jsonld': record('ENG-2026-0101-999'),
       },
     })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     expect(result.provenance).toEqual({
       record_count: 1,
       engrams_total: 2,
@@ -452,7 +452,7 @@ describe('invariant 7 — install reports what the provenance turned out to be',
 
   it('is absent, not zeroed, when the pack ships no provenance at all', async () => {
     const dir = writePack({ engrams: [engram('ENG-2026-0101-001', { visibility: 'public' })] })
-    const result = await installPack(packsDir, dir)
+    const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     // "There was nothing to report" and "everything was zero" are different facts.
     expect(result.provenance).toBeUndefined()
   })
@@ -495,7 +495,7 @@ describe('invariant 8 — an unknown manifest field named after a prototype memb
         legacyManifest: true,
         manifest: { [key]: 'a producer field, not a prototype member' },
       })
-      const result = await installPack(packsDir, dir)
+      const result = await installPack(packsDir, dir, undefined, { acceptGlobal: true })
       // The upgrade rewrites SKILL.md; the field must be in the rewritten copy.
       const skill = readFileSync(join(packsDir, result.name, 'SKILL.md'), 'utf8')
       expect(skill).toContain('a producer field, not a prototype member')

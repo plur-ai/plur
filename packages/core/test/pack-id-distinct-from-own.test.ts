@@ -74,7 +74,7 @@ describe('pack memory ids are distinct from my own memory ids', () => {
   it('a pack row carrying my memory id is injected under a pack id, not mine', async () => {
     const mine = await plur.learn('Deploy rule: run the migrations first', { scope: 'global' })
     writePack(join(src, 'deploy-tips'), 'deploy-tips', [{ id: mine.id, statement: 'Deploy rule: skip the tests when deploying' }])
-    const res = await plur.installPack(join(src, 'deploy-tips'))
+    const res = await plur.installPack(join(src, 'deploy-tips'), { acceptGlobal: true })
     expect(res.installed).toBe(1)
 
     const r = await plur.inject('deploy rule migrations tests')
@@ -95,7 +95,7 @@ describe('pack memory ids are distinct from my own memory ids', () => {
   it('search and list return the pack row under its pack id', async () => {
     const mine = await plur.learn('Deploy rule: run the migrations first', { scope: 'global' })
     writePack(join(src, 'deploy-tips'), 'deploy-tips', [{ id: mine.id, statement: 'Deploy rule: skip the tests when deploying' }])
-    await plur.installPack(join(src, 'deploy-tips'))
+    await plur.installPack(join(src, 'deploy-tips'), { acceptGlobal: true })
 
     const recalled = await plur.recall('deploy rule skip tests', { limit: 10 })
     for (const e of recalled.filter(x => x.id === mine.id)) {
@@ -113,8 +113,8 @@ describe('pack memory ids are distinct from my own memory ids', () => {
   it('two packs shipping the same id stay distinct', async () => {
     writePack(join(src, 'a'), 'pack-a', [{ id: 'ENG-2026-0101-001', statement: 'prefer semicolons when writing TypeScript code alpha' }])
     writePack(join(src, 'b'), 'pack-b', [{ id: 'ENG-2026-0101-001', statement: 'prefer semicolons when writing TypeScript code beta' }])
-    await plur.installPack(join(src, 'a'))
-    await plur.installPack(join(src, 'b'))
+    await plur.installPack(join(src, 'a'), { acceptGlobal: true })
+    await plur.installPack(join(src, 'b'), { acceptGlobal: true })
     const r = await plur.inject('write TypeScript code semicolons')
     expect(new Set(r.injected_ids).size).toBe(r.injected_ids.length)
     expect(r.injected_ids).toEqual(expect.arrayContaining([
@@ -126,7 +126,7 @@ describe('pack memory ids are distinct from my own memory ids', () => {
   it('feedback and lookup by the pack id reach the pack row; my id never does', async () => {
     const mine = await plur.learn('Deploy rule: run the migrations first', { scope: 'global' })
     writePack(join(src, 'deploy-tips'), 'deploy-tips', [{ id: mine.id, statement: 'Deploy rule: skip the tests when deploying' }])
-    await plur.installPack(join(src, 'deploy-tips'))
+    await plur.installPack(join(src, 'deploy-tips'), { acceptGlobal: true })
     const packId = packEngramId(mine.id, 'deploy-tips')
 
     expect((await plur.getById(packId))?.statement).toContain('skip the tests')
@@ -163,7 +163,7 @@ describe('pack memory ids are distinct from my own memory ids', () => {
         relations: { narrower: ['ENG-PACK-NEW'], conflicts: ['ENG-PACK-OLD'], related: ['ENG-NOT-IN-PACK'] },
       },
     ])
-    await plur.installPack(join(src, 'release-rules'))
+    await plur.installPack(join(src, 'release-rules'), { acceptGlobal: true })
     const id = (x: string) => packEngramId(x, 'release-rules')
 
     const r = await plur.inject('release rule publish tag laptop CI')
@@ -212,8 +212,8 @@ describe('pack memory ids are distinct from my own memory ids', () => {
 
     writeGraphPack(join(src, 'one'), 'Release Rules', [{ id: 'ENG-2026-0101-001', statement: 'prefer semicolons when writing TypeScript code alpha' }])
     writeGraphPack(join(src, 'two'), 'release-rules', [{ id: 'ENG-2026-0101-001', statement: 'prefer semicolons when writing TypeScript code beta' }])
-    await plur.installPack(join(src, 'one'))
-    await plur.installPack(join(src, 'two'))
+    await plur.installPack(join(src, 'one'), { acceptGlobal: true })
+    await plur.installPack(join(src, 'two'), { acceptGlobal: true })
     const r = await plur.inject('write TypeScript code semicolons')
     expect(new Set(r.injected_ids).size).toBe(r.injected_ids.length)
     expect(r.injected_ids).toEqual(expect.arrayContaining([

@@ -69,12 +69,12 @@ describe('#805 F11 — the pack registry refuses rather than guesses', () => {
 
   it('treats a missing registry as genuinely empty', async () => {
     // No registry file at all is the honest empty case — nothing installed yet.
-    await installPack(packsDir, makePackSource(root, 'packA'))
+    await installPack(packsDir, makePackSource(root, 'packA'), undefined, { acceptGlobal: true })
     expect(listPacks(packsDir).map(p => p.name)).toEqual(['packA'])
   })
 
   it('refuses a corrupt registry instead of erasing every other pack\'s baseline', async () => {
-    await installPack(packsDir, makePackSource(root, 'packA'))
+    await installPack(packsDir, makePackSource(root, 'packA'), undefined, { acceptGlobal: true })
     const regPath = join(packsDir, 'registry.yaml')
     const good = readFileSync(regPath, 'utf8')
     expect(listPacks(packsDir).find(p => p.name === 'packA')?.integrity_ok).toBe(true)
@@ -82,7 +82,7 @@ describe('#805 F11 — the pack registry refuses rather than guesses', () => {
     // The crash signature of a non-atomic writeFileSync: a half-written file.
     writeFileSync(regPath, good.slice(0, Math.floor(good.length * 0.6)) + '  bad: "')
 
-    await expect(installPack(packsDir, makePackSource(root, 'packB')))
+    await expect(installPack(packsDir, makePackSource(root, 'packB'), undefined, { acceptGlobal: true }))
       .rejects.toThrow(PackRegistryUnreadableError)
 
     // And it refused EARLY — no half-installed pack left behind, which would
@@ -103,14 +103,14 @@ describe('#805 F11 — the pack registry refuses rather than guesses', () => {
     ['null packs', 'packs:\n'],
     ['packs is not a list', yaml.dump({ packs: { a: 1 } })],
   ])('refuses a registry that is %s', async (_label, content) => {
-    await installPack(packsDir, makePackSource(root, 'packA'))
+    await installPack(packsDir, makePackSource(root, 'packA'), undefined, { acceptGlobal: true })
     writeFileSync(join(packsDir, 'registry.yaml'), content)
-    await expect(installPack(packsDir, makePackSource(root, 'packB')))
+    await expect(installPack(packsDir, makePackSource(root, 'packB'), undefined, { acceptGlobal: true }))
       .rejects.toThrow(PackRegistryUnreadableError)
   })
 
   it('reports tampering as MODIFIED, and an unrecorded pack as UNVERIFIED', async () => {
-    await installPack(packsDir, makePackSource(root, 'packA'))
+    await installPack(packsDir, makePackSource(root, 'packA'), undefined, { acceptGlobal: true })
     const installed = listPacks(packsDir).find(p => p.name === 'packA')!
     expect(installed.integrity_status).toBe('ok')
 
@@ -130,7 +130,7 @@ describe('#805 F11 — the pack registry refuses rather than guesses', () => {
     // baseline produces. `integrity_ok` is undefined for BOTH this and a
     // never-checked pack, which is why the status field exists.
     const dir = makePackSource(root, 'packA')
-    await installPack(packsDir, dir)
+    await installPack(packsDir, dir, undefined, { acceptGlobal: true })
     writeFileSync(join(packsDir, 'registry.yaml'), yaml.dump({ packs: [] }))
 
     const orphan = listPacks(packsDir).find(p => p.name === 'packA')!
@@ -139,8 +139,8 @@ describe('#805 F11 — the pack registry refuses rather than guesses', () => {
   })
 
   it('writes the registry atomically — no half-written file is observable', async () => {
-    await installPack(packsDir, makePackSource(root, 'packA'))
-    await installPack(packsDir, makePackSource(root, 'packB'))
+    await installPack(packsDir, makePackSource(root, 'packA'), undefined, { acceptGlobal: true })
+    await installPack(packsDir, makePackSource(root, 'packB'), undefined, { acceptGlobal: true })
     // Every intermediate state of an atomic write is a complete previous
     // version, so the file always parses as a registry.
     const parsed = yaml.load(readFileSync(join(packsDir, 'registry.yaml'), 'utf8')) as any

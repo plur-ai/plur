@@ -89,7 +89,7 @@ async function installPack(plur: Plur, name: string, statement: string): Promise
       frequency: 0
       last_accessed: "2026-07-28"
 `)
-  await plur.installPack(src)
+  await plur.installPack(src, { acceptGlobal: true })
 }
 
 beforeEach(() => {

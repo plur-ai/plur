@@ -1813,6 +1813,16 @@ anchors:
     rule: never persisted.
     tests:
       - packages/core/test/learn-reinforce.test.ts
+  packages/core/src/content-fields.ts#LEARN_CONTEXT_FIELD_ROLES.strict:
+    kind: guarantee
+    rule: Explicit opt-in validation flag; never persisted.
+    tests:
+      - packages/core/test/learn-completeness.test.ts
+  packages/core/src/learn-completeness.ts#assessLearnCompleteness:
+    kind: guarantee
+    rule: Pure completeness scorer for written engrams; never mutates or throws.
+    tests:
+      - packages/core/test/learn-completeness.test.ts
   packages/core/src/embeddings.ts#engramVectors:
     kind: guarantee
     rule: without it nothing is embedded and nothing is written, so a read-only caller (`plur status`) never loads the model.

@@ -412,7 +412,7 @@ describe('provenance travels through install', () => {
   it('an installed pack still has its records, and is not called damaged', async () => {
     const exported = await exportOne()
     expect(exported.provenance_files?.length).toBe(2)
-    await installPack(packs, out)
+    await installPack(packs, out, undefined, { acceptGlobal: true })
     const installed = join(packs, basename(out))
     expect(existsSync(join(installed, 'provenance', 'pack.jsonld'))).toBe(true)
     const view = (await previewPack(installed)).provenance
@@ -425,7 +425,7 @@ describe('provenance travels through install', () => {
 
   it('the registry hash still describes the installed content', async () => {
     await exportOne()
-    const result = await installPack(packs, out)
+    const result = await installPack(packs, out, undefined, { acceptGlobal: true })
     const installed = join(packs, basename(out))
     // The §5.5 hash covers the manifest and engrams.yaml only, so the records
     // change nothing about it — and the value recorded is the (v2) value the
@@ -440,7 +440,7 @@ describe('provenance travels through install', () => {
     writeFileSync(join(out, 'provenance', 'stray.txt'), 'not a record')
     mkdirSync(join(out, 'provenance', 'nested'))
     writeFileSync(join(out, 'provenance', 'nested', 'deep.jsonld'), '{}')
-    await installPack(packs, out)
+    await installPack(packs, out, undefined, { acceptGlobal: true })
     const installed = join(packs, basename(out), 'provenance')
     expect(existsSync(join(installed, 'stray.txt'))).toBe(false)
     expect(existsSync(join(installed, 'nested'))).toBe(false)
@@ -491,7 +491,7 @@ describe('a pack whose provenance records are malformed', () => {
     expect(preview.provenance.record_count).toBe(0)
     expect(preview.provenance.unreadable_records).toBe(1)
     expect(preview.provenance.notes.some(n => /could not be read/.test(n))).toBe(true)
-    await expect(installPack(packs, dir)).resolves.toBeDefined()
+    await expect(installPack(packs, dir, undefined, { acceptGlobal: true })).resolves.toBeDefined()
   })
 
   it.each([
@@ -505,7 +505,7 @@ describe('a pack whose provenance records are malformed', () => {
     expect(preview.provenance.record_count).toBe(1)
     expect(preview.provenance.unreadable_records).toBe(0)
     expect(preview.provenance.attributed_count).toBe(0)
-    await expect(installPack(packs, dir)).resolves.toBeDefined()
+    await expect(installPack(packs, dir, undefined, { acceptGlobal: true })).resolves.toBeDefined()
   })
 
   it('a null node beside the real one is skipped, not fatal', async () => {

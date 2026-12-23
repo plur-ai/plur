@@ -50,6 +50,7 @@ function contextWith(field: keyof LearnContext, value: string): LearnContext {
     case 'dual_coding': context.dual_coding = { example: value }; break
     case 'attribution': context.attribution = { asserted_by: value, model: { name: 'm', prompt_id: value } }; break
     case 'measured_under': context.measured_under = { model: value }; break
+    case 'contraindications': context.contraindications = [value]; break
     case 'verticals': context.verticals = { trading: { note: value } }; break
     case 'epistemic': context.epistemic = { status: 'falsified', evidence_refs: [value] }; break
     case 'reconsider_when': context.reconsider_when = [value]; break

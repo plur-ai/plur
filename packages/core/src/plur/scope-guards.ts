@@ -26,7 +26,9 @@ import { loadProjectedAndSecondary } from './pack-projection.js'
 import { knownExtensionNames } from '../extensions/slots.js'
 import { PinDeniedError } from '../pin-policy.js'
 import { validateLearnStructuredData } from '../enrich.js'
+import { assertStrictLearnContext } from '../learn-completeness.js'
 import {
+  validateContraindications,
   validateEpistemic,
   validateMeasuredUnder,
   validateReconsiderWhen,
@@ -365,10 +367,12 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     validateLearnStructuredData(context?.structured_data, {
       extraReservedKeys: knownExtensionNames(this.paths.root),
     })
+    validateContraindications(context?.contraindications)
     validateVerticals(context?.verticals)
     validateEpistemic(context?.epistemic)
     validateReconsiderWhen(context?.reconsider_when)
     this._validatedMeasuredUnder(context)
+    assertStrictLearnContext(context)
   },
 
   _validatedMeasuredUnder(context: LearnContext | undefined): MeasuredUnder | undefined {

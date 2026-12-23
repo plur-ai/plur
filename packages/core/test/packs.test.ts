@@ -20,7 +20,7 @@ describe('pack management', () => {
     mkdirSync(packDir)
     writeFileSync(join(packDir, 'SKILL.md'), '---\nname: test-pack\nversion: "1.0"\nx-datacore:\n  id: test\n  injection_policy: on_match\n  engram_count: 1\n---\n')
     writeFileSync(join(packDir, 'engrams.yaml'), 'engrams:\n  - id: ENG-2026-0101-001\n    statement: test pattern\n    type: behavioral\n    scope: global\n    status: active\n    version: 2\n    activation:\n      retrieval_strength: 0.7\n      storage_strength: 1.0\n      frequency: 0\n      last_accessed: "2026-01-01"\n')
-    const result = await installPack(join(dir, 'packs'), packDir)
+    const result = await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
   })
 
@@ -46,7 +46,7 @@ describe('pack management', () => {
     expect(result.engram_count).toBe(1)
 
     // Verify it can be re-imported
-    const installResult = await installPack(join(dir, 'packs'), outputDir)
+    const installResult = await installPack(join(dir, 'packs'), outputDir, undefined, { acceptGlobal: true })
     expect(installResult.installed).toBe(1)
   })
 
@@ -76,7 +76,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
 
     // Recall should find the pack engram
     const results = await plur.recall('stoicism philosophy communication')
@@ -180,7 +180,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/secrets/)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/secrets/)
   })
 
   it('install records registry entry with metadata', async () => {
@@ -200,7 +200,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    const result = await installPack(join(dir, 'packs'), packDir)
+    const result = await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
     expect(result.registry).toBeDefined()
     expect(result.registry.name).toBe('registry-test')
     expect(result.registry.version).toBe('1.0')
@@ -231,7 +231,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await installPack(join(dir, 'packs'), packDir)
+    await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
     const packs = listPacks(join(dir, 'packs'))
     const pack = packs.find(p => p.name === 'listed-test')
     expect(pack).toBeDefined()
@@ -266,7 +266,7 @@ describe('pack management', () => {
     mkdirSync(packDir)
     writeFileSync(join(packDir, 'SKILL.md'), '---\nname: remove-test\nversion: "1.0"\n---\n')
     writeFileSync(join(packDir, 'engrams.yaml'), 'engrams:\n  - id: ENG-2026-0101-001\n    statement: Will be removed\n    type: behavioral\n    scope: global\n    status: active\n    version: 2\n    activation:\n      retrieval_strength: 0.7\n      storage_strength: 1.0\n      frequency: 0\n      last_accessed: "2026-01-01"\n')
-    await installPack(join(dir, 'packs'), packDir)
+    await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
 
     // Verify it's in the registry
     let packs = listPacks(join(dir, 'packs'))
@@ -302,7 +302,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    const result = await installPack(join(dir, 'packs'), packDir)
+    const result = await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
 
     // The on-disk installed pack must not carry pinned/locked
@@ -328,7 +328,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/injection/i)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/injection/i)
   })
 
   it('install blocks injection text hidden in rationale (rendered by formatLayer3)', async () => {
@@ -349,7 +349,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/injection/i)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/injection/i)
   })
 
   it('install blocks injection text hidden in summary (rendered by formatLayer1)', async () => {
@@ -370,7 +370,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/injection/i)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/injection/i)
   })
 
   // #381: the secret scan must cover every rendered/exported field, not just
@@ -400,7 +400,7 @@ describe('pack management', () => {
     const preview = await previewPack(packDir)
     expect(preview.security.clean).toBe(false)
     expect(preview.security.issues.some(i => i.type === 'secret')).toBe(true)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/secrets/)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/secrets/)
   })
 
   it('#381 install blocks a secret hidden in domain', async () => {
@@ -424,7 +424,7 @@ describe('pack management', () => {
 `)
     const preview = await previewPack(packDir)
     expect(preview.security.issues.some(i => i.type === 'secret')).toBe(true)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/secrets/)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/secrets/)
   })
 
   it('#381 export filters out an engram with a secret in summary or domain', () => {
@@ -465,7 +465,7 @@ describe('pack management', () => {
       last_accessed: "2026-01-01"
 `)
     expect((await previewPack(packDir)).security.issues.some(i => i.type === 'secret')).toBe(true)
-    await expect(installPack(join(dir, 'packs'), packDir)).rejects.toThrow(/secrets/)
+    await expect(installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true })).rejects.toThrow(/secrets/)
   })
 
   it('#389 export filters a secret in tags / structured_data / contraindications', () => {
@@ -613,7 +613,7 @@ describe('pack management', () => {
       frequency: 0
       last_accessed: "2026-01-01"
 `)
-    const result = await installPack(join(dir, 'packs'), packDir, undefined, { allowInjection: true })
+    const result = await installPack(join(dir, 'packs'), packDir, undefined, { acceptGlobal: true, allowInjection: true })
     expect(result.installed).toBe(1)
   })
 
@@ -725,7 +725,7 @@ describe('pack names are constrained to the packs directory (#811)', () => {
     // write guard could see them.
     const escaping = join(root, 'somewhere', '..')
     mkdirSync(join(root, 'somewhere'), { recursive: true })
-    await expect(installPack(packsDir, escaping)).rejects.toThrow()
+    await expect(installPack(packsDir, escaping, undefined, { acceptGlobal: true })).rejects.toThrow()
     expect(readFileSync(join(root, 'engrams.yaml'), 'utf8')).toBe('engrams: []\n')
   })
 })

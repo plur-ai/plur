@@ -243,7 +243,7 @@ describe('injection takes its candidates from the primary store\'s searches (#19
     const src = mkdtempSync(join(tmpdir(), 'plur-1913-pack-'))
     dirs.push(src)
     writePack(src)
-    await plur.installPack(src)
+    await plur.installPack(src, { acceptGlobal: true })
     store.reset()
     const r = await plur.injectHybrid(TASK, { budget: 2000 })
     expect(store.calls).toEqual([])

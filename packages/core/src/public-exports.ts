@@ -339,10 +339,16 @@ export {
   type EngramKind, type TaskFamily, type Outcome, type LearnStructuredData, type EnrichLabel, type EnrichmentBlock,
 } from './enrich.js'
 export {
-  FORBIDDEN_NESTED_KEYS, MAX_JSON_EXTENSION_DEPTH, MAX_RECONSIDER_WHEN_ITEM_CHARS, MAX_RECONSIDER_WHEN_ITEMS,
+  FORBIDDEN_NESTED_KEYS, MAX_CONTRAINDICATION_CHARS, MAX_CONTRAINDICATIONS_ITEMS,
+  MAX_JSON_EXTENSION_DEPTH, MAX_RECONSIDER_WHEN_ITEM_CHARS, MAX_RECONSIDER_WHEN_ITEMS,
   MAX_VERTICAL_NAMESPACE_BYTES, deepJsonEqual, sanitizeBoundedJsonValue,
-  validateEpistemic, validateReconsiderWhen, validateVerticals,
+  validateContraindications, validateEpistemic, validateReconsiderWhen, validateVerticals,
 } from './verticals.js'
+export {
+  RECOMMENDED_RICHNESS_FIELDS, STRICT_REQUIRED_FIELDS, StrictLearnError,
+  assessLearnCompleteness, assertStrictLearnContext,
+  type LearnCompleteness, type LearnCompletenessTier,
+} from './learn-completeness.js'
 export {
   pinDecision, pinRequestOf, buildPinRequest, asPinRequested, withoutPinRequest, isPinTransition, isPinEscalation, pinEscalationDenied,
   computePinFitReport, formatPinOverflowLine, formatPendingPinRequestsLine, comparePinTiebreak, isProhibition,

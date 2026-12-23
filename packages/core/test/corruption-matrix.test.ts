@@ -247,8 +247,8 @@ describe('corruption matrix — one damaged pack must not hide the others', () =
     it(`lists the healthy pack when a sibling pack's engrams are ${c.name}`, async () => {
       const packsDir = join(root, 'packs')
       fs.mkdirSync(packsDir, { recursive: true })
-      await installPack(packsDir, makePack('packA'))
-      await installPack(packsDir, makePack('packB'))
+      await installPack(packsDir, makePack('packA'), undefined, { acceptGlobal: true })
+      await installPack(packsDir, makePack('packB'), undefined, { acceptGlobal: true })
 
       const bDir = listPacks(packsDir).find(p => p.name === 'packB')!.path
       const good = fs.readFileSync(join(bDir, 'engrams.yaml'), 'utf8')
@@ -272,12 +272,12 @@ describe('corruption matrix — one damaged pack must not hide the others', () =
   it('refuses an INSTALL against a corrupt registry, and leaves nothing behind', async () => {
     const packsDir = join(root, 'packs')
     fs.mkdirSync(packsDir, { recursive: true })
-    await installPack(packsDir, makePack('packA'))
+    await installPack(packsDir, makePack('packA'), undefined, { acceptGlobal: true })
     fs.writeFileSync(join(packsDir, 'registry.yaml'), 'packs:\n  - name: a\n bad: "')
 
     // Refusing IS correct here — proceeding from a phantom-empty registry
     // destroys every other pack's integrity baseline.
-    await expect(installPack(packsDir, makePack('packB'))).rejects.toThrow(PackRegistryUnreadableError)
+    await expect(installPack(packsDir, makePack('packB'), undefined, { acceptGlobal: true })).rejects.toThrow(PackRegistryUnreadableError)
     // But it must refuse BEFORE doing filesystem work, or the refusal leaves a
     // half-installed pack that then reports as 'unverified' — the same
     // ambiguous state the refusal exists to prevent.

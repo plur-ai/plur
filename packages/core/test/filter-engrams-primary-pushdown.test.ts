@@ -310,7 +310,7 @@ describe('_filterEngrams(): engrams OUTSIDE the primary store still arrive (#931
       const adapter = new MockPrimaryAdapter()
       adapter.seed([makeEngram('ENG-2026-0818-001', 'billing deploys go through the terraform pipeline', 'global')])
       const plur = new Plur({ path: dir, store: adapter as unknown as PrimaryStore })
-      await plur.installPack(packSource)
+      await plur.installPack(packSource, { acceptGlobal: true })
 
       const results = await plur.recallHybrid('terraform pipeline billing')
       const statements = results.map(e => e.statement)
