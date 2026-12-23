@@ -5,6 +5,7 @@
  *
  * @module
  */
+import { createHmac, randomBytes } from 'node:crypto'
 import { FONTS } from './graph/fonts.js'
 import { layoutGraph } from './graph/layout.js'
 import { CLIENT, CSP, MARKUP, STYLE } from './graph/page.js'
@@ -36,7 +37,7 @@ export interface GraphInput {
   readonly now: Date
   /** Where the rows came from, as shown on the page. */
   readonly where?: string
-  /** Leave out ids, statements, scopes, domains and `where`. */
+  /** Leave out ids, statements, scopes, domains and `where`; keep recall times to the day. */
   readonly anonymise?: boolean
 }
 
@@ -96,9 +97,10 @@ export function buildGraph(input: GraphInput): GraphData {
     .map(e => ({ e, day: Math.min(bornOn(e) ?? Infinity, today) , known: bornOn(e) !== undefined }))
   const first = dated.reduce((m, r) => (r.known ? Math.min(m, r.day) : m), today)
   for (const r of dated) if (!r.known) r.day = first
-  dated.sort((p, q) => p.day - q.day || (p.e.id < q.e.id ? -1 : 1))
+  const secret = input.anonymise === true ? secretOrder(dated.map(r => r.e.id)) : undefined
+  dated.sort((p, q) => p.day - q.day || (secret ? secret.get(p.e.id)! - secret.get(q.e.id)! : 0) || (p.e.id < q.e.id ? -1 : 1))
 
-  // Engrams born on one day are spread over that day, in id order.
+  // Engrams born on one day are spread over that day, in id order (in secret order when anonymised).
   const perDay = new Map<number, number>(), seen = new Map<number, number>()
   for (const r of dated) perDay.set(r.day, (perDay.get(r.day) ?? 0) + 1)
   const index = new Map<string, number>()
@@ -131,11 +133,24 @@ function toGraphNode(
     return toGraphNode(e, day, nth, perDay.get(day)!, i, first, input.anonymise === true)
   })
 
-  const { links, outside, recorded } = buildLinks(dated.map(r => r.e), nodes, index, first, input.history ?? [])
+  const { links, outside, recorded } = buildLinks(dated.map(r => r.e), nodes, index, first, input.history ?? [], secret !== undefined)
+  const scatter = dated.map(r => (secret ? secret.get(r.e.id)! : hash(r.e.id)))
   return {
     first: isoDay(first), today: isoDay(today), where: input.anonymise ? '' : input.where ?? '', anonymised: input.anonymise === true,
-    nodes, xy: place(dated.map(r => r.e.id), nodes, links), links, outside, recorded,
+    nodes, xy: place(scatter, nodes, links), links, outside, recorded,
   }
+}
+
+/**
+ * A number per id from a key made for this export and never written out, for
+ * an anonymised export to order and scatter by: anything computed from the
+ * store alone could be computed again by whoever holds the store, and lead
+ * back to the ids (#2077). An HMAC, not a salted FNV, whose state after the
+ * salt is only 32 bits to guess.
+ */
+function secretOrder(ids: readonly string[]): Map<string, number> {
+  const key = randomBytes(32)
+  return new Map(ids.map(id => [id, createHmac('sha256', key).update(id).digest().readUInt32BE(0)]))
 }
 
 const pairKey = (a: number, b: number) => (a < b ? `${a}-${b}` : `${b}-${a}`)
@@ -173,8 +188,10 @@ function collectRowLinks(
 }
 
 /** One link per pair: both engrams may hold it, and the stronger side counts. */
-function buildLinks(rows: readonly GraphEngram[], nodes: readonly GraphNode[], index: ReadonlyMap<string, number>, first: number, history: readonly GraphLinkHistory[]) {
+function buildLinks(rows: readonly GraphEngram[], nodes: readonly GraphNode[], index: ReadonlyMap<string, number>, first: number, history: readonly GraphLinkHistory[], toTheDay: boolean) {
   const days = (ms: number) => (ms - first) / DAY
+  // Anonymised, a recall is placed at its day's noon, as `updated_at` is: its time of day tells when the user works.
+  const recalledAt = (at: string) => (toTheDay ? Math.floor(days(Date.parse(at))) + 0.5 : days(Date.parse(at)))
   const pairs = new Map<string, PairAccum>()
   let outside = 0
   rows.forEach((e, a) => { outside += collectRowLinks(e, a, index, pairs) })
@@ -197,7 +214,7 @@ function buildLinks(rows: readonly GraphEngram[], nodes: readonly GraphNode[], i
     }
     // A side that changed before there was a record has held its strength since.
     const unrecorded = Math.max(0, ...[...p.sides].filter(([id]) => !sides.some(side => side.source === id)).map(([, held]) => round(held)))
-    const { was, steps } = mergeSides(sides, unrecorded, t => round(Math.max(youngest, days(Date.parse(t)))))
+    const { was, steps } = mergeSides(sides, unrecorded, t => round(Math.max(youngest, recalledAt(t))))
     if (steps.at(-1) !== s) steps.push(Math.max(steps.at(-2)!, round(days(p.updated ?? first) + 0.5)), s)
     return { a: p.a, b: p.b, s, born: was === 0 ? steps[0] : youngest, full: steps.at(-2)!, was, steps }
   })
@@ -221,7 +238,7 @@ function mergeSides(sides: readonly GraphLinkHistory[], unrecorded: number, time
   return { was, steps }
 }
 
-/** A stable number for an id, to scatter the unlinked engrams. */
+/** A stable number for an id, to scatter the unlinked engrams of an export with ids. */
 function hash(id: string): number {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
@@ -229,7 +246,7 @@ function hash(id: string): number {
 }
 
 /** Linked engrams by force; the others on an outer ring, clockwise by birth. */
-function place(ids: readonly string[], nodes: readonly GraphNode[], links: readonly GraphLink[]): Array<[number, number]> {
+function place(scatter: readonly number[], nodes: readonly GraphNode[], links: readonly GraphLink[]): Array<[number, number]> {
   const slot = new Map<number, number>()
   for (const l of links) for (const i of [l.a, l.b]) if (!slot.has(i)) slot.set(i, slot.size)
   const inner = layoutGraph(slot.size, links.map(l => ({ a: slot.get(l.a)!, b: slot.get(l.b)!, s: l.s })))
@@ -238,7 +255,7 @@ function place(ids: readonly string[], nodes: readonly GraphNode[], links: reado
   return nodes.map((n, i) => {
     const at = slot.get(i)
     if (at !== undefined) return [round(inner[at][0]), round(inner[at][1])]
-    const angle = 2 * Math.PI * (n.t / last) - Math.PI / 2, r = edge * (1.12 + 0.16 * (hash(ids[i]) % 1000) / 1000)
+    const angle = 2 * Math.PI * (n.t / last) - Math.PI / 2, r = edge * (1.12 + 0.16 * (scatter[i] % 1000) / 1000)
     return [round(r * Math.cos(angle)), round(r * Math.sin(angle))]
   })
 }

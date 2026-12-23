@@ -2,7 +2,7 @@
  * `plur graph` — the store as a graph over time, in one offline HTML page.
  *   plur graph                      Write it to a new private folder and open it
  *   plur graph --out <file>         Write it to a file (readable by you only) and open it
- *   plur graph --anonymise          Leave out ids, statements, scopes, domains and the store path
+ *   plur graph --anonymise          Leave out ids, statements, scopes, domains, the store path and times of day
  * Without --anonymise the page holds memory text, like the store itself.
  */
 import { mkdtempSync } from 'node:fs'
@@ -56,7 +56,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   } else {
     outputText(`Wrote ${data.nodes.length} engrams and ${data.links.length} associations to ${file}`)
     outputInfo(anonymise
-      ? 'Anonymised: no ids, statements, scopes, domains or store path. Dates, types and the shape of the graph are in it.'
+      ? 'Anonymised: no ids, statements, scopes, domains or store path. Days (not times), types and the shape of the graph are in it.'
       : 'The page holds memory text, as your store does. To share it, use --anonymise.', flags)
   }
   if (!v.noOpen && !json) openBrowser(pathToFileURL(file).href)
