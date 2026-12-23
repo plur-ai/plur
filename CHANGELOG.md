@@ -121,8 +121,14 @@ Lean core, extensions & Engram Format v2.1.
 ### Fixes
 
 - CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085).
+- `plur-harness-audit` `audit` and `reconcile` operations and the `audit-harnesses` job no longer fail over the 64 KB
+  answer limit at about 20-30 notes (#2087). Answers now hold summaries (topic, path, classification, ids, reason) with
+  exact totals and `*_omitted` counts, not note bodies or statements. `result.advisory` is now a count. With `apply`,
+  every written draft is reported; conflicts are written first, writes stop before the report would not fit or near
+  the time limit, and the rest are counted in `not_applied`. `plur audit` output is unchanged.
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
+- plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086).
 - Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),
   and fix config, device sign-in, doctor, and outbox edge cases.
 
