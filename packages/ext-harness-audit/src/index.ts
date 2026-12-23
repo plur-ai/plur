@@ -27,4 +27,15 @@ export {
   type ReconciliationApplyResult,
   type ReconciliationPlan,
 } from './reconcile.js'
+export {
+  ANSWER_BUDGET_BYTES,
+  auditAnswer,
+  reconcileAnswer,
+  type ActionSummary,
+  type AppliedSummary,
+  type ApplyAnswer,
+  type AuditAnswer,
+  type FindingSummary,
+  type PlanAnswer,
+} from './answer.js'
 export { plurHarnessAuditExtension, default } from './extension.js'
