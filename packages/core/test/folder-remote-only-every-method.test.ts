@@ -145,7 +145,7 @@ describe('every public Plur method in a remote-only folder', () => {
       feedback: [pid, 'positive'], saveMetaEngrams: [[{ ...personalRow, id: 'META-2026-1001-001' }]],
       updateEngram: [row], updateEngramAsync: [row], setPinned: [pid, true], setPinnedAsync: [pid, true],
       listPinned: [], hardTierCap: [], pinnedQuota: [], repairContentHashes: [{ apply: true }],
-      forget: [pid], rescope: [pid, 'local'], compact: [], reindex: [], reindexAsync: [], lastIndexError: [], waitForIndex: [],
+      forget: [pid], rescope: [pid, 'local'], compact: [], reindex: [], reindexAsync: [], lastIndexError: [], waitForIndex: [], closeIndex: [],
       capture: ['client session'], timeline: [], ingest: ['Always run the team integration checks before merging.'],
       previewPack: [pack], installPack: [pack], updatePack: ['pack-src', { scope: TEAM }], uninstallPack: ['pack-src'], migratePackProjections: [],
       exportPack: [[], join(base, 'export-out'), { name: 'x', version: '1.0', license: 'MIT' }], listPacks: [],
