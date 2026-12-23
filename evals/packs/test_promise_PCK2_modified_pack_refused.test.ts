@@ -33,19 +33,19 @@ describe('PCK-2 a pack changed after it was made is refused unless I override', 
 
       me = await tempStore({ embedder: 'off' })
       // Precondition: the same pack, unchanged, installs without any override.
-      const ok = await me.plur.installPack(untouched)
+      const ok = await me.plur.installPack(untouched, { acceptGlobal: true })
       expect(ok.installed, 'precondition: the untouched pack installs and brings its memory').toBe(1)
       me.plur.uninstallPack('ops-tips')
 
       let refused: unknown = null
-      try { await me.plur.installPack(changed) } catch (e) { refused = e }
+      try { await me.plur.installPack(changed, { acceptGlobal: true }) } catch (e) { refused = e }
       expect(refused, `a pack changed after it was made (${what}) was installed without an override`).toBeTruthy()
       expect(me.plur.listPacks().map(p => p.name), 'the refused pack shows up as installed').not.toContain('ops-tips')
       expect(existsSync(join(me.dir, 'packs', 'ops-tips')), 'the refused pack was copied into my packs folder').toBe(false)
 
       let overridden: Awaited<ReturnType<typeof me.plur.installPack>> | null = null
       let overrideErr: unknown = null
-      try { overridden = await me.plur.installPack(changed, { allowModified: true }) } catch (e) { overrideErr = e }
+      try { overridden = await me.plur.installPack(changed, { acceptGlobal: true, allowModified: true }) } catch (e) { overrideErr = e }
       expect(overrideErr, `with the deliberate override the changed pack should install, but it was refused: ${String(overrideErr)}`).toBeNull()
       expect(overridden!.installed, 'with the deliberate override the changed pack should install').toBe(1)
       expect(overridden!.integrity_check.status, 'the override install should still report the pack as modified').toBe('modified')

@@ -88,10 +88,10 @@ describe('PCK-4 pack text cannot pass itself off as my memory or as an instructi
     const clean = join(src.dir, 'y')
     placePack(clean, 'plain-pack', [row('ENG-2026-0101-004', 'Prefer descriptive branch names')])
     me = await tempStore({ embedder: 'off' })
-    const okRes = await me.plur.installPack(join(clean, 'plain-pack'))
+    const okRes = await me.plur.installPack(join(clean, 'plain-pack'), { acceptGlobal: true })
     expect(okRes.installed, 'precondition: a hand-built pack without such text installs').toBe(1)
     let err: unknown = null
-    try { await me.plur.installPack(p) } catch (e) { err = e }
+    try { await me.plur.installPack(p, { acceptGlobal: true }) } catch (e) { err = e }
     expect(err, 'a pack carrying an instruction to the agent was installed without an override').toBeTruthy()
     expect(me.plur.listPacks().map(x => x.name), 'the refused pack shows up as installed').not.toContain('helpful-pack')
   })

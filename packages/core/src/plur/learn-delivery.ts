@@ -5,7 +5,7 @@
 import { computeContentHash } from '../content-hash.js'
 import { KIND_TO_MEMORY_CLASS, validateLearnStructuredData } from '../enrich.js'
 import { knownExtensionNames } from '../extensions/slots.js'
-import { validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
+import { validateContraindications, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { buildTemporal, resolveValidity, type ResolvedValidity } from '../expiry.js'
 import type { GitScopeOutcome } from '../git-origin.js'
 import type { Plur } from '../index.js'
@@ -239,6 +239,7 @@ export function buildEngramShape(
     ...(readers ? { readers } : {}),
     statement,
     rationale: context?.rationale,
+    contraindications: validateContraindications(context?.contraindications),
     source: context?.source,
     domain: context?.domain,
     temporal: buildTemporal(validity, now),

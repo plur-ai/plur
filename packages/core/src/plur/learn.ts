@@ -8,6 +8,7 @@ import type { GitScopeOutcome } from '../git-origin.js'
 import type { Plur } from '../index.js'
 import { isHardPinned } from '../inject.js'
 import { isPackRow, patchInternalMeta, storeScopeOf } from '../internal-meta.js'
+import { assessLearnCompleteness } from '../learn-completeness.js'
 import type { LearnAsyncDeps } from '../learn-async.js'
 import { isOwnerLocked, lockedMemoryError, type OwnerConfirmedOption } from '../locked.js'
 import { logger } from '../logger.js'
@@ -735,7 +736,8 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     this._assertWritable()
     if (this._remoteOnly) context = this._remoteOnlyContext(context)
     const { learnAsync: learnAsyncImpl } = await import('../learn-async.js')
-    return learnAsyncImpl(await this._learnAsyncDeps(), statement, this._canonicalLearnContext(context))
+    const result = await learnAsyncImpl(await this._learnAsyncDeps(), statement, this._canonicalLearnContext(context))
+    return { ...result, completeness: assessLearnCompleteness(result.engram) }
   },
 
   // In a remote-only folder, every batch item is checked before any write so a refused item never half-applies the batch.
@@ -743,11 +745,12 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
     this._assertWritable()
     if (this._remoteOnly) statements = statements.map(s => ({ ...s, context: this._remoteOnlyContext(s.context) }))
     const { learnBatch: learnBatchImpl } = await import('../learn-async.js')
-    return learnBatchImpl(
+    const out = await learnBatchImpl(
       await this._learnAsyncDeps(),
       statements.map(s => ({ ...s, context: this._canonicalLearnContext(s.context) })),
       llm,
       opts,
     )
+    return { ...out, results: out.results.map(r => ({ ...r, completeness: assessLearnCompleteness(r.engram) })) }
   },
 }

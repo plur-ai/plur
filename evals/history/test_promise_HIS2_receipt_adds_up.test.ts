@@ -87,7 +87,7 @@ async function scenario(plur: Plur, cleanups: Array<() => void>, inject: Inject,
   const src = scratch('plur-eval-his2-'); cleanups.push(src.cleanup)
   await plur.installPack(await authorPack(join(src.dir, 'p', 'ops-pack'), 'ops-pack', [
     'Kubernetes pods should set memory limits', 'Grafana dashboards are exported as JSON',
-  ], 20))
+  ], 20), { acceptGlobal: true })
 
   const injected = new Map<string, Set<string>>() // session -> ids DELIVERED in the reply text
   const selected = new Map<string, Set<string>>() // session -> ids the reply LISTS as given
