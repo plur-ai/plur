@@ -193,4 +193,53 @@ describe('ext-harness-audit answer size (#2087)', () => {
     expect(rec.result.not_applied).toBe(7)
     expect(rec.result.not_applied_reason).toMatch(/time/)
   })
+
+  it('stops writing before the list of written drafts would not fit, and reports exactly what it wrote', async () => {
+    const learned: string[] = []
+    const linked: string[] = []
+    const ctx = {
+      home,
+      remoteOnly: false,
+      deadline: { at: Date.now() + 300_000, remainingMs: () => 300_000 },
+      memory: {
+        list: async () => [],
+        recall: async () => [{
+          id: 'ENG-2026-1223-950',
+          statement: 'DeployService has been retired and replaced by ReleaseWorker',
+          activation: { retrieval_strength: 0.9 },
+        }],
+        getById: async () => null,
+        canNoteContradiction: async () => true,
+        learn: async () => {
+          const id = `ENG-2026-12-23-${String(learned.length + 1).padStart(4, '0')}`
+          learned.push(id)
+          return { id }
+        },
+        noteContradiction: async (a: string) => { linked.push(a) },
+        similarity: async () => ({ mode: 'keyword', pairs: [] }),
+        now: () => new Date(),
+      },
+      llm: async () => '',
+    } as unknown as Parameters<NonNullable<typeof plurHarnessAuditExtension.operations>['reconcile']['run']>[1]
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+      source: 'inline',
+      topic: `deploy-${i}`,
+      description: 'DeployService runs on primary cluster',
+      body: `DeployService runs on primary cluster ${i} with automatic rollback.`,
+      filepath: `/x/${i}.md`,
+      ageDays: 1,
+    }))
+    const rec = await plurHarnessAuditExtension.operations!.reconcile.run({ entries, apply: true }, ctx) as {
+      plan: PlanAnswer
+      result: ApplyAnswer & { not_applied_reason?: string }
+    }
+    expect(bytes(rec)).toBeLessThanOrEqual(ANSWER_LIMIT)
+    expect(rec.plan.summary.record_tension).toBe(500)
+    expect(learned.length).toBeGreaterThan(0)
+    expect(learned.length).toBeLessThan(500)
+    expect(rec.result.applied.map(a => a.engram_id)).toEqual(learned)
+    expect(linked).toEqual(learned)
+    expect(rec.result.applied_total + rec.result.not_applied).toBe(500)
+    expect(rec.result.not_applied_reason).toMatch(/fits in the answer/)
+  })
 })
