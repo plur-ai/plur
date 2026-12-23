@@ -1,9 +1,11 @@
-import { changeWarnings, heldBy } from '@plur-ai/core'
+import {
+  assessLearnCompleteness, changeWarnings, heldBy, parseReaders, scopeArg,
+  type Epistemic, type LearnContext, type MeasuredUnder, type Verticals,
+} from '@plur-ai/core'
 import { extensionFields } from '../lib/extension-output.js'
 import { hintsOption, takeHint } from '../lib/hints.js'
 import { withLockedConfirmation } from '../lib/locked-confirm.js'
-import { parseReaders, scopeArg } from '@plur-ai/core'
-import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
+import { deriveFlags, parseFlags, type FlagSpec, type FlagValues } from '../lib/parse-flags.js'
 import { createPlur, type GlobalFlags } from '../plur.js'
 import { shouldOutputJson, outputJson, outputText, outputInfo, exit } from '../output.js'
 
@@ -31,10 +33,66 @@ export const FLAG_SPEC = {
   body: { flag: '--body', kind: 'string' },
   kind: { flag: '--kind', kind: 'string' },
   outcome: { flag: '--outcome', kind: 'string' },
+  commitment: { flag: '--commitment', kind: 'string' },
+  lockedReason: { flag: '--locked-reason', kind: 'string' },
+  contraindications: { flag: '--contraindications', kind: 'string' },
+  measuredUnder: { flag: '--measured-under', kind: 'string' },
+  verticals: { flag: '--verticals', kind: 'string' },
+  epistemic: { flag: '--epistemic', kind: 'string' },
+  reconsiderWhen: { flag: '--reconsider-when', kind: 'string' },
+  strict: { flag: '--strict', kind: 'boolean' },
   hint: { flag: '--hint', kind: 'strings' },
 } as const satisfies FlagSpec
 
 export const { FLAGS, FLAGS_WITH_VALUES } = deriveFlags(FLAG_SPEC)
+
+type LearnFlagValues = FlagValues<typeof FLAG_SPEC>
+
+function parseJsonFlag<T>(flag: string, raw: string): T {
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    exit(1, `Error: ${flag} expects valid JSON, got: ${raw}`)
+    throw new Error('unreachable')
+  }
+}
+
+function oneOf<T extends string>(flag: string, raw: string | undefined, allowed: readonly T[]): T | undefined {
+  if (raw === undefined) return undefined
+  if (!(allowed as readonly string[]).includes(raw)) exit(1, `Unknown ${flag} "${raw}". One of: ${allowed.join(', ')}.`)
+  return raw as T
+}
+
+function parseListFlag(flag: string, raw: string): string[] {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('[')) {
+    const parsed = parseJsonFlag<unknown>(flag, trimmed)
+    if (!Array.isArray(parsed) || !parsed.every(x => typeof x === 'string')) {
+      exit(1, `Error: ${flag} JSON must be an array of strings, got: ${raw}`)
+    }
+    return parsed.map(s => s.trim()).filter(Boolean)
+  }
+  return trimmed.split(';').map(s => s.trim()).filter(Boolean)
+}
+
+function parseCommitmentFlags(v: LearnFlagValues): Partial<LearnContext> {
+  const out: Partial<LearnContext> = {}
+  const commitment = oneOf('--commitment', v.commitment, ['exploring', 'leaning', 'decided', 'locked', 'draft'] as const)
+  if (commitment !== undefined) out.commitment = commitment
+  if (v.lockedReason !== undefined) out.locked_reason = v.lockedReason
+  if (v.strict) out.strict = true
+  return out
+}
+
+function parseRichMetadataFlags(v: LearnFlagValues): Partial<LearnContext> {
+  const out: Partial<LearnContext> = {}
+  if (v.contraindications !== undefined) out.contraindications = parseListFlag('--contraindications', v.contraindications)
+  if (v.measuredUnder !== undefined) out.measured_under = parseJsonFlag<MeasuredUnder>('--measured-under', v.measuredUnder)
+  if (v.verticals !== undefined) out.verticals = parseJsonFlag<Verticals>('--verticals', v.verticals)
+  if (v.epistemic !== undefined) out.epistemic = parseJsonFlag<Epistemic>('--epistemic', v.epistemic)
+  if (v.reconsiderWhen !== undefined) out.reconsider_when = parseListFlag('--reconsider-when', v.reconsiderWhen)
+  return out
+}
 
 /**
  * How long `plur learn` waits for a team server before saving to the outbox,
@@ -68,20 +126,6 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const body = v.body
   const outcome = v.outcome
 
-  const parseJsonFlag = <T>(flag: string, raw: string): T => {
-    try {
-      return JSON.parse(raw) as T
-    } catch {
-      exit(1, `Error: ${flag} expects valid JSON, got: ${raw}`)
-      throw new Error('unreachable')
-    }
-  }
-  const oneOf = <T extends string>(flag: string, raw: string | undefined, allowed: readonly T[]): T | undefined => {
-    if (raw === undefined) return undefined
-    if (!(allowed as readonly string[]).includes(raw)) exit(1, `Unknown ${flag} "${raw}". One of: ${allowed.join(', ')}.`)
-    return raw as T
-  }
-
   const type = oneOf('--type', v.type, ['behavioral', 'terminological', 'procedural', 'architectural'] as const) ?? 'behavioral'
   const visibility = oneOf('--visibility', v.visibility, ['private', 'public', 'template'] as const)
   const claimClass = oneOf('--claim-class', v.claimClass, ['observed', 'documented', 'structural', 'asserted', 'inferred', 'revised'] as const)
@@ -92,6 +136,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   const dualCoding = v.dualCoding !== undefined
     ? parseJsonFlag<{ example?: string; analogy?: string }>('--dual-coding', v.dualCoding)
     : undefined
+  const richFlags: Partial<LearnContext> = { ...parseCommitmentFlags(v), ...parseRichMetadataFlags(v) }
 
   let license: string | undefined
   if (v.license !== undefined) {
@@ -115,7 +160,9 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       '[--source <s>] [--rationale <r>] [--tags a,b,c] [--visibility private|public|template] [--readers <who>] ' +
       '[--abstract <id>] [--derived-from <id>] [--knowledge-anchors <json>] [--dual-coding <json>] ' +
       '[--supersedes id1,id2] [--license <spdx-id>] [--claim-class <kind>] [--asserted-by <who>] ' +
-      '[--body <text>] [--kind <kind>] [--outcome <o>]\n' +
+      '[--body <text>] [--kind <kind>] [--outcome <o>] [--commitment <exploring|leaning|decided|locked|draft>] ' +
+      '[--locked-reason <reason>] [--contraindications <json-or-semicolon-list>] [--measured-under <json>] ' +
+      '[--verticals <json>] [--epistemic <json>] [--reconsider-when <json-or-semicolon-list>] [--strict]\n' +
       '       plur learn [flags] -- <statement>   (a statement that starts with "-")\n\n' +
       '  --license      which licence governs reuse of this memory, e.g. cc-by-4.0.\n' +
       '                 Leave it out and a default applies that nobody chose, and\n' +
@@ -131,7 +178,15 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       '  --body         the structured form: When / Asks / Do / Why / Pitfalls / Anchors,\n' +
       '                 about 300 tokens at most. Indexed for recall.\n' +
       '  --kind         rule | tool | fact | preference | experience | failure_lesson.\n' +
-      '  --outcome      success | failure, or a short stated result — only when stated.')
+      '  --outcome      success | failure, or a short stated result — only when stated.\n' +
+      '  --commitment   exploring | leaning | decided | locked | draft.\n' +
+      '  --locked-reason    why this memory is locked (used with --commitment locked).\n' +
+      '  --contraindications  JSON string array or semicolon-separated list of when NOT to apply.\n' +
+      '  --measured-under     JSON object of measurement dimensions (model, dataset, hardware, ...).\n' +
+      '  --verticals          JSON object of namespaced vertical bags (e.g. {"trading":{...}}).\n' +
+      '  --epistemic          JSON epistemic block ({"status":"falsified",...}).\n' +
+      '  --reconsider-when    JSON string array or semicolon-separated trigger conditions.\n' +
+      '  --strict             reject writes missing rationale, claim_class, kind, or domain.')
   }
 
   // Build the context conditionally: when --scope is absent, OMIT the scope key
@@ -166,6 +221,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
           ...(outcome !== undefined ? { outcome } : {}),
         } }
       : {}),
+    ...richFlags,
     // A CLI invocation is a session too, so sources[].session_id is never null.
     // PLUR_SESSION_ID lets a wrapping harness thread its own id through;
     // otherwise the run identifies itself as a CLI run.
@@ -233,6 +289,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   // With learn.reinforce_exact on, an exact restatement
   // reinforced an existing engram instead of writing a new one.
   const reinforced = plur.reinforcementOf(engram)
+  const completeness = assessLearnCompleteness(engram)
 
   if (shouldOutputJson(flags)) {
     outputJson({
@@ -242,6 +299,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       scope: engram.scope,
       type: engram.type,
       domain: engram.domain ?? null,
+      completeness,
       delivery: delivered.delivery,
       ...(held ? { held_by: held } : {}),
       ...extensionFields({ extensions: plur.extensionsOf(engram) }),
@@ -305,6 +363,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       )
     }
     for (const w of changeWarnings([], engram.statement)) outputInfo(`  Warning: ${w}`, flags)
+    for (const w of completeness.warnings) outputInfo(`  Completeness: ${w}`, flags)
     if (domainHint) {
       outputInfo(`  Hint: ${domainHint}`, flags)
     }

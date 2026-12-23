@@ -6,6 +6,8 @@ import type { InjectionSource } from './history.js'
 import type { RequestTrigger } from './request-trigger.js'
 import type { RecallRemoteReport } from './remote-recall.js'
 import type { LearnStructuredData } from './enrich.js'
+import type { LearnCompleteness } from './learn-completeness.js'
+export type { LearnCompleteness, LearnCompletenessTier } from './learn-completeness.js'
 export type { Engram, Epistemic, EpistemicFailureCause, EpistemicStatus, KnowledgeAnchor, Association, MeasuredUnder, Verticals } from './schemas/engram.js'
 export type { Episode } from './schemas/episode.js'
 export type { PlurConfig } from './schemas/config.js'
@@ -79,6 +81,8 @@ export interface LearnContext {
   supersedes_unless_locked?: boolean
   /** Related engram IDs written to `relations.related` on this engram only. */
   related?: string[]
+  /** Conditions under which this engram does NOT apply. */
+  contraindications?: string[]
   /** Measurement context for numeric or benchmark claims (omitted when absent). */
   measured_under?: MeasuredUnder
   /** Namespaced domain-vertical extension bags (Open Engram Standard v2.1). */
@@ -87,6 +91,8 @@ export interface LearnContext {
   epistemic?: Epistemic
   /** Trigger conditions under which this claim or falsified result should be reconsidered (Open Engram Standard v2.1). */
   reconsider_when?: string[]
+  /** Reject writes missing core richness fields (`rationale`, `claim_class`, `kind`, `domain`). Not persisted. */
+  strict?: boolean
   /** Session key resolving per-session default scope from `SessionScopeRegistry`. Not persisted. */
   session?: string
   /** Per-call fallback scope when no explicit `scope` or session scope exists. Not persisted. */
@@ -134,6 +140,8 @@ export interface LearnAsyncResult {
   }
   /** Index in the `learnBatch` input array (undefined for single calls), since `results` omits failures. */
   input_index?: number
+  /** Richness completeness assessment of the written engram. */
+  completeness?: LearnCompleteness
 }
 
 /** A statement that threw in `learnBatch`, with its original array index. */

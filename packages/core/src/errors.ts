@@ -57,6 +57,7 @@ export type PlurErrorCode =
   | 'memory-locked'
   | 'sync_join_needed'
   | 'fixed_folder_binding'
+  | 'strict_learn_incomplete'
   | (string & {})
 
 export class PlurError extends Error {
