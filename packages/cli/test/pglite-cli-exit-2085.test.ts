@@ -85,4 +85,39 @@ describe('CLI exits with the PGLite index active (#2085)', () => {
       }
     }, 120_000)
   }
+
+  // A command that builds more than one Plur in a run opens an index per
+  // instance; each must be closed, not only the last one built. `rescope
+  // --apply --yes` and `pin apply --yes` build a readonly instance for the
+  // pinning-policy confirmation, then a writable one for the apply.
+  async function learnUnderPglite(): Promise<string> {
+    writeFileSync(join(store, 'config.yaml'), 'backend: pglite\n')
+    const learned = await expectExits(['learn', 'Use pnpm for installs in this repository'], SETUP_BOUND_MS)
+    const id = JSON.parse(learned.stdout).id as string
+    expect(id).toMatch(/^ENG-/)
+    return id
+  }
+
+  it('rescope --apply --yes exits, closing every instance it built (backend: pglite)', async () => {
+    await learnUnderPglite()
+    const planFile = join(dir, 'rescope-plan.json')
+    await expectExits(['rescope', '--plan', '--out', planFile])
+    expect(existsSync(planFile)).toBe(true)
+    const rescoped = await expectExits(['rescope', '--apply', planFile, '--yes'])
+    const result = JSON.parse(rescoped.stdout)
+    expect(result.applied).toBeInstanceOf(Array)
+    expect(result.refused).toBeInstanceOf(Array)
+  }, 120_000)
+
+  it('pin apply --yes exits, closing every instance it built (backend: pglite)', async () => {
+    const id = await learnUnderPglite()
+    const proposalFile = join(dir, 'pin-audit.json')
+    writeFileSync(proposalFile, JSON.stringify({
+      kind: 'plur.pins.audit', version: 1,
+      items: [{ id, statement: 'Use pnpm for installs in this repository', action: 'keep' }],
+    }))
+    const applied = await expectExits(['pin', 'apply', proposalFile, '--yes'])
+    const result = JSON.parse(applied.stdout)
+    expect(result.outcomes.map((o: { id: string }) => o.id)).toEqual([id])
+  }, 120_000)
 })
