@@ -242,4 +242,99 @@ describe('ext-harness-audit answer size (#2087)', () => {
     expect(rec.result.applied_total + rec.result.not_applied).toBe(500)
     expect(rec.result.not_applied_reason).toMatch(/fits in the answer/)
   })
+
+  // Review round 1 of #2087.
+  type ReconcileCtx = Parameters<NonNullable<typeof plurHarnessAuditExtension.operations>['reconcile']['run']>[1]
+  const CONFLICT_ROW = { statement: 'DeployService has been retired and replaced by ReleaseWorker', activation: { retrieval_strength: 0.9 } }
+  function reconcileCtx(clock: { remaining: number }, memory: Record<string, unknown>): ReconcileCtx {
+    return {
+      home,
+      remoteOnly: false,
+      deadline: { at: Date.now() + clock.remaining, remainingMs: () => clock.remaining },
+      memory: {
+        list: async () => [],
+        recall: async () => [],
+        getById: async () => null,
+        canNoteContradiction: async () => true,
+        learn: async () => ({ id: 'ENG-unused' }),
+        noteContradiction: async () => {},
+        similarity: async () => ({ mode: 'keyword', pairs: [] }),
+        now: () => new Date(),
+        ...memory,
+      },
+      llm: async () => '',
+    } as unknown as ReconcileCtx
+  }
+  const conflictEntry = (i: number) => ({
+    source: 'inline', topic: `deploy-${i}`, description: 'DeployService runs on primary cluster',
+    body: `DeployService runs on primary cluster ${i} with automatic rollback.`, filepath: `/x/c${i}.md`, ageDays: 1,
+  })
+  const uniqueEntry = (i: number) => ({
+    source: 'inline', topic: `t${i}`, description: `rule ${i}`, body: `Unique rule number ${i}.`, filepath: `/x/u${i}.md`, ageDays: 1,
+  })
+
+  it('stops before a slow write could run past the time limit, and reports every id it wrote', async () => {
+    // Each tension write takes 20 s of the operation's time (learn 5 s, link 15 s), well past the
+    // 5 s a single save's hooks may take, so a fixed small margin would start a write it cannot finish.
+    const clock = { remaining: 100_000 }
+    const learned: string[] = []
+    const rec = await plurHarnessAuditExtension.operations!.reconcile.run(
+      { entries: Array.from({ length: 10 }, (_, i) => conflictEntry(i)), apply: true },
+      reconcileCtx(clock, {
+        recall: async () => [{ id: 'ENG-2026-1223-950', ...CONFLICT_ROW }],
+        learn: async () => {
+          clock.remaining -= 5_000
+          const id = `ENG-2026-12-23-${String(learned.length + 1).padStart(3, '0')}`
+          learned.push(id)
+          return { id }
+        },
+        noteContradiction: async () => { clock.remaining -= 15_000 },
+      }),
+    ) as { result: ApplyAnswer & { not_applied_reason?: string } }
+    expect(clock.remaining).toBeGreaterThan(0)
+    expect(learned.length).toBeGreaterThan(0)
+    expect(rec.result.applied.map(a => a.engram_id)).toEqual(learned)
+    expect(rec.result.applied_total + rec.result.not_applied).toBe(10)
+    expect(rec.result.not_applied_reason).toMatch(/time/)
+  })
+
+  it('keeps an applied entry within its share even for an oversized matched id, and skips that write', async () => {
+    const longId = `ENG-${'x'.repeat(70_000)}`
+    let learnCalls = 0
+    const rec = await plurHarnessAuditExtension.operations!.reconcile.run(
+      { entries: [conflictEntry(0)], apply: true },
+      reconcileCtx({ remaining: 120_000 }, {
+        recall: async () => [{ id: longId, ...CONFLICT_ROW }],
+        learn: async () => { learnCalls++; return { id: 'ENG-2026-12-23-001' } },
+      }),
+    ) as { result: ApplyAnswer }
+    expect(bytes(rec)).toBeLessThanOrEqual(ANSWER_LIMIT)
+    expect(learnCalls).toBe(0)
+    expect(rec.result.applied_total).toBe(0)
+    expect(rec.result.skipped_total).toBe(1)
+    expect(rec.result.skipped[0].reason).toMatch(/too long/)
+  })
+
+  it('applies conflicts before drafts, so a stop leaves drafts, not tensions, undone', async () => {
+    const clock = { remaining: 120_000 }
+    const statements: string[] = []
+    const entries = [uniqueEntry(0), uniqueEntry(1), uniqueEntry(2), conflictEntry(0), conflictEntry(1), conflictEntry(2)]
+    const rec = await plurHarnessAuditExtension.operations!.reconcile.run(
+      { entries, apply: true },
+      reconcileCtx(clock, {
+        recall: async (q: string) => (q.includes('deploy') ? [{ id: 'ENG-2026-1223-950', ...CONFLICT_ROW }] : []),
+        learn: async (statement: string) => {
+          statements.push(statement)
+          if (statements.length === 3) clock.remaining = 1_000
+          return { id: `ENG-2026-12-23-00${statements.length}` }
+        },
+      }),
+    ) as { plan: PlanAnswer; result: ApplyAnswer }
+    expect(rec.plan.summary.record_tension).toBe(3)
+    expect(rec.plan.summary.promote_draft).toBe(3)
+    expect(statements).toHaveLength(3)
+    for (const s of statements) expect(s).toContain('DeployService')
+    expect(rec.result.applied.map(a => a.kind)).toEqual(['record_tension', 'record_tension', 'record_tension'])
+    expect(rec.result.not_applied).toBe(3)
+  })
 })
