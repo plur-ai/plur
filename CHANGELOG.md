@@ -90,7 +90,7 @@ Lean core, extensions & Engram Format v2.1.
     `evidence_refs`, and `contradictory_refs`. Falsified claims remain `status: active` and carry
     a `[FALSIFIED]` marker in injection and in MCP `plur_recall`. CLI `plur recall` does not
     show the marker yet.
-  - `reconsider_when` — concrete conditions (up to 10 strings) under which a decision should be
+  - `reconsider_when` — concrete conditions (up to 20 strings) under which a decision should be
     revisited, surfaced during injection and recall.
   - Open `structured_data` (#2064) — custom plain-JSON keys preserved end-to-end while blocking
     `_`-prefixed and reserved internal keys.
@@ -103,8 +103,8 @@ Lean core, extensions & Engram Format v2.1.
 - **Pack projection & versioned updates** (#1023, #1024, #1026): packs stay immutable under
   `~/.plur/packs/<name>/`, project into `~/.plur/packs/projected-engrams.yaml`, check SemVer
   upgrades/downgrades (`--allow-downgrade`), and clean up cleanly on uninstall.
-- **Remote recall telemetry headers (`X-Plur-Source`, `X-Plur-Client`)** (#1973, #2047,
-  #2048, #2049): sent consistently across core, CLI, MCP, and editor plugins.
+- **Remote recall telemetry headers (`X-Plur-Source`, `X-Plur-Client`)** (#1973, #2047, #2048, #2049):
+  sent consistently across core, CLI, MCP, and editor plugins.
 - **Hybrid query-store evaluation & performance (`REC-8`)** (#1787): query-store hybrid
   scoring, in-memory embedding cache, recall timings, and `deferReactivation`.
 - **Guarded extension loader export & association history** (#2045, #2061): exported guarded
@@ -120,15 +120,17 @@ Lean core, extensions & Engram Format v2.1.
 
 ### Fixes
 
-- CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085).
+- CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085, #2105).
 - `plur-harness-audit` `audit` and `reconcile` operations and the `audit-harnesses` job no longer fail over the 64 KB
-  answer limit at about 20-30 notes (#2087). Answers now hold summaries (topic, path, classification, ids, reason) with
+  answer limit at about 20-30 notes (#2087, #2100). Answers now hold summaries (topic, path, classification, ids, reason) with
   exact totals and `*_omitted` counts, not note bodies or statements. `result.advisory` is now a count. With `apply`,
   every written draft is reported; conflicts are written first, writes stop before the report would not fit or near
   the time limit, and the rest are counted in `not_applied`. `plur audit` output is unchanged.
+- Anonymised graph export in `@plur-ai/ext-graph` uses an ephemeral per-export HMAC key and noon-snapped recall timestamps so ids and recall times cannot be recovered (#2077, #2083).
+- Prevent inferred writes with extra metadata from crediting cross-scope recurrence, drop publisher-removed `structured_data` keys on pack updates while preserving host metadata, and report colliding or numeric/boolean custom `structured_data` keys in `unsentContent` / `lacksContent` (#2107).
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
-- plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086).
+- plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086, #2102).
 - Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),
   and fix config, device sign-in, doctor, and outbox edge cases.
 

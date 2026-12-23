@@ -22,12 +22,21 @@ const NOT_CONTENT: ReadonlySet<string> = new Set([
 /** Text, or a list or record with something in it. Counters and flags are not content. */
 const says = (v: unknown): boolean => typeof v === 'string' ? v.trim() !== '' : typeof v === 'object' && v !== null && Object.keys(v).length > 0
 
+/** Custom structured-data fields also carry numeric thresholds and boolean flags as content. */
+const saysStructured = (v: unknown): boolean =>
+  typeof v === 'number' || typeof v === 'boolean' || says(v)
+
+const BUILTIN_STRUCTURED_KEYS: ReadonlySet<string> = new Set(['body', 'outcome'])
+
 function unsent(engram: Engram): Record<string, unknown> {
   const sent = JSON.parse(buildWireBody(engram)) as Record<string, unknown>
   const { structured_data, ...row } = withoutExtensionSlots(engram) as Engram & { structured_data?: Record<string, unknown> }
-  const content = Object.entries(row).filter(([k]) => !NOT_CONTENT.has(k))
-  const structured = Object.entries(structured_data ?? {}).filter(([k]) => !k.startsWith('_') && k !== 'kind')
-  return Object.fromEntries([...content, ...structured].filter(([k, v]) => !k.startsWith('_') && !(k in sent) && says(v)))
+  const content = Object.entries(row)
+    .filter(([k, v]) => !NOT_CONTENT.has(k) && !k.startsWith('_') && !(k in sent) && says(v))
+  const structured = Object.entries(structured_data ?? {})
+    .filter(([k, v]) => !k.startsWith('_') && k !== 'kind' && saysStructured(v))
+    .map(([k, v]): [string, unknown] => [BUILTIN_STRUCTURED_KEYS.has(k) ? k : `structured_data.${k}`, v])
+  return Object.fromEntries([...content, ...structured])
 }
 
 /** The names of the parts a request would leave out. Extension slots are not among them: those stay here by design. */
@@ -51,7 +60,11 @@ export function lacksContent(there: Engram, engram: Engram): string[] {
   const text = (v: unknown): string => typeof v === 'string' ? v.trim() : stableJson(v) ?? ''
   const mine = all(engram), theirs = all(there)
   return [
-    ...Object.keys(mine).filter(k => !LABELS.has(k) && says(mine[k]) && text(mine[k]) !== text(theirs[k])),
+    ...Object.keys(mine).filter(k =>
+      !LABELS.has(k)
+      && (k.startsWith('structured_data.') ? saysStructured(mine[k]) : says(mine[k]))
+      && text(mine[k]) !== text(theirs[k]),
+    ),
     ...['valid_from', 'valid_until'].filter(k => (mine[k] ?? null) !== (theirs[k] ?? null)),
   ]
 }
