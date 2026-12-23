@@ -60,3 +60,11 @@ anchors:
     kind: guarantee
     rule: "A server that answers to a network name cannot also offer to open the store folder; constructing one is refused."
     tests: ["packages/ui/test/host-policy.test.ts::throws at construction for any non-loopback allowlist entry"]
+  packages/ext-graph/src/graph.ts#youngest:
+    kind: guarantee
+    rule: "In the graph over time, a link is never drawn before both its engrams exist."
+    tests: ["packages/ext-graph/test/graph.test.ts::are one per pair with the stronger side, and leave out targets that are not shown"]
+  packages/ext-graph/src/graph.ts#secretOrder:
+    kind: guarantee
+    rule: "An anonymised graph never orders or places engrams by anything computed from the store alone, so ids cannot be recovered from labels or layout; recall times are kept to the day."
+    tests: ["packages/ext-graph/test/graph-anonymise.test.ts::does not let an id be recovered from where an unlinked engram is placed", "packages/ext-graph/test/graph-anonymise.test.ts::does not number engrams born on one day in the order of their ids", "packages/ext-graph/test/graph-anonymise.test.ts::orders engrams born on one day afresh for every export", "packages/ext-graph/test/graph-anonymise.test.ts::keeps recall times to the day"]

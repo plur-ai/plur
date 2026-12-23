@@ -809,11 +809,12 @@ describe('Plur', () => {
     const plurWithPacks = new Plur({ path: dir })
     await plurWithPacks.feedback('ENG-2026-0101-001', 'positive')
 
-    // Verify the feedback was written to the pack engrams.yaml
+    // Feedback lands on the projected pack row while the pack artifact stays immutable (#1023)
+    const updated = await plurWithPacks.getById('ENG-2026-0101-001')
+    expect(updated?.feedback_signals.positive).toBe(1)
+    expect(updated?.activation.retrieval_strength).toBe(0.75)
     const raw = yaml.load(readFileSync(join(packDir, 'engrams.yaml'), 'utf8')) as any
-    const updated = raw.engrams.find((e: any) => e.id === 'ENG-2026-0101-001')
-    expect(updated.feedback_signals.positive).toBe(1)
-    expect(updated.activation.retrieval_strength).toBe(0.75)
+    expect(raw.engrams[0].feedback_signals.positive).toBe(0)
   })
 
   it('feedback on pack engram throws for unknown id', async () => {

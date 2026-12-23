@@ -68,17 +68,111 @@ function emptyCache(meta: EmbedderMeta): EmbeddingCache {
   }
 }
 
+interface InMemoryCacheEntry {
+  mainStamp: FileStamp | null
+  deltaStamp: FileStamp | null
+  embedderName: string
+  embedderDim: number
+  cache: EmbeddingCache
+}
+
+const MAX_IN_MEMORY_CACHES = 16
+const inMemoryCache = new Map<string, InMemoryCacheEntry>()
+let memoryCacheHits = 0
+let diskCacheLoads = 0
+
+function fileStampOf(path: string): FileStamp | null {
+  try {
+    const st = statSync(path)
+    return { size: st.size, mtimeMs: st.mtimeMs, ino: st.ino }
+  } catch {
+    return null
+  }
+}
+
+function sameNullableStamp(a: FileStamp | null, b: FileStamp | null): boolean {
+  return a === null ? b === null : b !== null && sameStamp(a, b)
+}
+
+function cloneCacheShallow(cache: EmbeddingCache): EmbeddingCache {
+  return { meta: { ...cache.meta }, entries: { ...cache.entries } }
+}
+
+function setInMemoryCache(cachePath: string, entry: InMemoryCacheEntry): void {
+  if (inMemoryCache.has(cachePath)) inMemoryCache.delete(cachePath)
+  else if (inMemoryCache.size >= MAX_IN_MEMORY_CACHES) {
+    const oldest = inMemoryCache.keys().next().value
+    if (oldest !== undefined) inMemoryCache.delete(oldest)
+  }
+  inMemoryCache.set(cachePath, entry)
+}
+
+function invalidateInMemoryCache(cachePath: string): void {
+  inMemoryCache.delete(cachePath)
+}
+
+/** Test seam: clear the in-process embedding cache and reset load counters. */
+export function _clearInMemoryEmbeddingCache(): void {
+  inMemoryCache.clear()
+  memoryCacheHits = 0
+  diskCacheLoads = 0
+}
+
+/** Test seam: counts of in-memory hits vs on-disk loads since process start or last clear. */
+export function _embeddingCacheLoadStats(): { memoryHits: number; diskLoads: number } {
+  return { memoryHits: memoryCacheHits, diskLoads: diskCacheLoads }
+}
+
+function isInMemoryCacheFresh(
+  cached: InMemoryCacheEntry | undefined,
+  active: EmbedderMeta,
+  mainStamp: FileStamp | null,
+  deltaStamp: FileStamp | null,
+): cached is InMemoryCacheEntry {
+  return Boolean(
+    cached
+    && cached.embedderName === active.name
+    && cached.embedderDim === active.dim
+    && sameNullableStamp(cached.mainStamp, mainStamp)
+    && sameNullableStamp(cached.deltaStamp, deltaStamp),
+  )
+}
+
 /**
- * Load cache from disk. When the on-disk header doesn't match `active`, the
- * cache is invalidated (returns an empty cache stamped with the active
+ * Load cache from disk (or reuse the in-memory copy while the main and delta
+ * file stamps are unchanged). When the on-disk header doesn't match `active`,
+ * the cache is invalidated (returns an empty cache stamped with the active
  * meta). Legacy flat-object files are also invalidated. Logs a one-line info
  * message on invalidation so users see why their first recall after a
  * config change takes longer.
  */
 export function loadCache(cachePath: string, active: EmbedderMeta): EmbeddingCache {
+  const mainStamp = fileStampOf(cachePath)
+  const deltaStamp = fileStampOf(deltaPath(cachePath))
+  const cached = inMemoryCache.get(cachePath)
+  if (isInMemoryCacheFresh(cached, active, mainStamp, deltaStamp)) {
+    memoryCacheHits++
+    return cloneCacheShallow(cached.cache)
+  }
+  diskCacheLoads++
   const cache = loadMainCache(cachePath, active)
   applyDelta(cache, cachePath, active)
-  return cache
+  const postMainStamp = fileStampOf(cachePath)
+  const postDeltaStamp = fileStampOf(deltaPath(cachePath))
+  // Only cache in memory if neither file changed mid-read; otherwise a concurrent
+  // writer's newer stamp would be pinned to stale pre-write bytes (A-14).
+  if (sameNullableStamp(mainStamp, postMainStamp) && sameNullableStamp(deltaStamp, postDeltaStamp)) {
+    setInMemoryCache(cachePath, {
+      mainStamp,
+      deltaStamp,
+      embedderName: active.name,
+      embedderDim: active.dim,
+      cache,
+    })
+  } else {
+    invalidateInMemoryCache(cachePath)
+  }
+  return cloneCacheShallow(cache)
 }
 
 /**
@@ -133,6 +227,7 @@ function appendEntries(cachePath: string, meta: EmbedderMeta, entries: Embedding
     // A line cut short by a killed process has no newline: start on a fresh
     // line, so it never swallows this record.
     appendFileSync(dp, (endsTorn(dp) ? '\n' : '') + lines, { mode: newFileMode(dp) })
+    invalidateInMemoryCache(cachePath)
   })
 }
 
@@ -254,6 +349,7 @@ function compactCache(cachePath: string, meta: EmbedderMeta, extra: EmbeddingCac
       if (others.length > 0) atomicWrite(dp, others.join('\n') + '\n', { durable: false })
       else unlinkSync(dp)
     } catch { /* none */ }
+    invalidateInMemoryCache(cachePath)
   })
 }
 
@@ -377,6 +473,7 @@ function saveCache(cachePath: string, cache: EmbeddingCache): void {
   // fsync is pure cost. Losing this cache to a power cut costs a re-embed, not
   // data.
   atomicWrite(cachePath, JSON.stringify(cache), { durable: false })
+  invalidateInMemoryCache(cachePath)
 }
 
 /**

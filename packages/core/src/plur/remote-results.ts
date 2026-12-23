@@ -1,6 +1,7 @@
 import { activeEmbedderIsRemote, backgroundModelLoadAllowed, fillEmbeddingCache } from '../embeddings.js'
 import { rrfMergeEngrams as pgliteRrfMerge } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { REMOTE_SETTLE_GRACE_MS } from './runtime-state.js'
 import { logger } from '../logger.js'
 import {
     buildRecallRemoteReport,
@@ -19,9 +20,12 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import { detectSecrets, sensitivityCategory } from '../secrets.js'
 import type { Engram } from '../schemas/engram.js'
+import type { RequestTrigger } from '../request-trigger.js'
 import { personalStoreEntry } from '../scope-target.js'
 import { isScopeWithin, isSharedScope, makeVisibilityPredicate, scopeAllowFilter } from '../scope-util.js'
 import { normalizeEndpointUrl } from '../store/remote-store.js'
+import { projectedPackMembership } from '../packs/projection.js'
+import { loadProjectedPackRows } from './pack-projection.js'
 import type {
     InjectOptions,
     RecallOptions,
@@ -33,7 +37,7 @@ export interface RemoteResultsMethods {
   _remoteRecallHosts(options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote_project?: RemoteProjectConfig }): RemoteRecallHost[]
 
   /** @internal Start remote recall leg (returns null when opted out or no host implicated; never rejects). */
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number; trigger?: RequestTrigger }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null
 
   /** @internal */
   _filterRemoteRows(rows: Engram[], options?: RecallOptions & { include_expired?: boolean }): Engram[]
@@ -204,7 +208,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     return hosts
   },
 
-  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
+  _startRemoteRecall(query: string, options?: { scope?: string; scopes?: string[]; context_scopes?: string[]; session?: string; defaultScope?: string | null; remote?: boolean; remote_timeout_ms?: number; remote_project?: RemoteProjectConfig; limit?: number; trigger?: RequestTrigger }, deadlineAt?: number): (Promise<RemoteRecallResult> & { hostUrls: string[]; skipped?: RecallRemoteSkip }) | null {
     if (options?.remote === false) return null
     // An origin-derived local/unknown default is a privacy boundary even for
     // always-dial stores. Explicit call/session scopes remain deliberate choices.
@@ -234,6 +238,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
       })
     }
     return Object.assign(remoteRecall(hosts, query, {
+      ...(options?.trigger !== undefined ? { trigger: options.trigger } : {}),
       timeoutMs: resolveRemoteRecallTimeoutMs(options?.remote_timeout_ms),
       limit: options?.limit,
       statePath: this.remoteHealthStatePath(),
@@ -267,7 +272,7 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
     if (!remotePromise) return { report: { state: 'not_dialed', hosts: [] } }
     if (remotePromise.skipped) return { report: { state: 'not_dialed', hosts: [], skipped: remotePromise.skipped } }
     const waited = Number.isFinite(deadlineAt)
-      ? await settleBy(remotePromise, deadlineAt + Plur.REMOTE_SETTLE_GRACE_MS)
+      ? await settleBy(remotePromise, deadlineAt + REMOTE_SETTLE_GRACE_MS)
       : { done: true as const, value: await remotePromise }
     if (!waited.done || !waited.value) {
       const hosts = (remotePromise.hostUrls ?? []).map(u => ({
@@ -400,10 +405,14 @@ export const remoteResultsMethods: RemoteResultsMethods & ThisType<Plur> = {
   },
 
   async _engramsOutsidePrimaryStore(options?: RecallOptions): Promise<Engram[]> {
-    // Delegates to the SAME loader `_loadAllEngrams` uses, so remote stores,
-    // id namespacing, scope narrowing and the containment guard cannot drift
-    // between the pushdown path and every other read path.
-    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows(await this._loadSecondaryAndPacks()))).filter(e => e.status === 'active')
+    // Delegates to the SAME loader `_loadAllEngrams` uses, including projected
+    // pack rows, so remote stores, pack projections, id namespacing, scope
+    // narrowing and the containment guard cannot drift between the pushdown path
+    // and every other read path.
+    const projected = await loadProjectedPackRows(this)
+    const excludeProjected = projectedPackMembership(projected)
+    const secondary = await this._loadSecondaryAndPacks({ excludeProjected })
+    let filtered = (await this._withoutPrimaryShadows(withoutShadowingRows([...projected, ...secondary]))).filter(e => e.status === 'active')
     if (options?.scopes !== undefined) {
       const allowed = scopeAllowFilter(options.scopes)
       filtered = filtered.filter(e => allowed(e.scope))

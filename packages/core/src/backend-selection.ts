@@ -13,9 +13,6 @@ export const BACKEND_TIERS: readonly BackendTier[] = ['yaml', 'sqlite', 'pglite'
 /** Engram count at or above which the SQLite index is selected by size. */
 export const SQLITE_MIN_ENGRAMS = 5_000
 
-/** @deprecated Since 0.25.0, PGLite is opt-in only and this constant is unused; removed in 0.26. */
-export const PGLITE_MIN_ENGRAMS = 5_000
-
 /** Estimated engram count at or above which a server Postgres is the right shape. */
 export const POSTGRES_MIN_ENGRAMS = 50_000
 

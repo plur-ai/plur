@@ -1,6 +1,5 @@
 /** Both injection selections admit exactly what the serving rule allows for automatic loading, and what they admitted before they used it. */
 import { describe, expect, it } from 'vitest'
-import { selectAndSpread } from '../src/inject.js'
 import { buildUnifiedPool } from '../src/inject-unified.js'
 import { EngramSchema, type Engram } from '../src/schemas/engram.js'
 import { compileServe, type ServableEngram } from '../src/serve-rule.js'
@@ -58,9 +57,6 @@ describe('injection admits what the serving rule allows', () => {
       const expiry = { mode, grace_days }
       const pool = buildUnifiedPool({ prompt: 'orchard note' }, rows, [], { expiry, now })
       expect([...pool.pins, ...pool.candidates].map(e => e.id).sort()).toEqual(allowed)
-
-      const legacy = selectAndSpread({ prompt: 'orchard note', maxTokens: 1_000_000 }, rows, [], { expiry, now, pinned_ratio: 1 })
-      expect([...legacy.directives, ...legacy.constraints, ...legacy.consider].map(e => e.id).sort()).toEqual(allowed)
     })
   }
 })

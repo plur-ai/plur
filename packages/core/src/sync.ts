@@ -12,7 +12,7 @@
  *
  * What never leaves this machine stays in the live file all the while.
  */
-import { newFileMode } from './store-access.js'
+import { newFileMode, storeFileMode } from './store-access.js'
 import { execFileSync } from 'child_process'
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'fs'
@@ -31,7 +31,7 @@ import { isRemoteOnlyQueued } from './remote-only-rows.js'
 import { PlurError } from './errors.js'
 import { isSharedScope } from './scope-util.js'
 import { assertLocksHeld, LockLostError } from './store/async-lock.js'
-import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, storeGitEnv } from './sync-git.js'
+import { assertOwnRepository, git, gitEnv, gitRaw, gitSafe, isGitRepo, repositoryProblem, SIBLING_STRIP_FILES, storeGitEnv } from './sync-git.js'
 import { repairOldSync } from './sync-interrupted.js'
 import { keepBeforeJoin, remoteBranch, SyncJoinNeededError } from './sync-join.js'
 import { assertNoUnrecordedLoss, idOf, removedRows } from './sync-loss.js'
@@ -148,6 +148,7 @@ const SECRET_PATHS = ['config.yaml', 'secrets.yaml', 'agent-keystore.json', 'out
  * and any deeper nesting.)
  */
 const PACK_ALLOW_NAMES = ['SKILL.md', 'engrams.yaml', 'INTEGRITY', 'metadata.json'] as const
+const PROJECTED_PACK_FILE = 'packs/projected-engrams.yaml'
 
 function hasGitCli(): boolean {
   try {
@@ -214,7 +215,7 @@ const YAML_DUMP_OPTS = { lineWidth: 120, noRefs: true, quotingType: '"' as const
 const SIBLING_DUMP_OPTS = { lineWidth: 120, noRefs: true }
 
 /** Side files that can hold text derived from memories: a record goes to the remote only with every memory it names. */
-export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
+export { SIBLING_STRIP_FILES }
 
 /**
  * Error thrown when sync finds an engrams.yaml it cannot parse.
@@ -268,6 +269,7 @@ function pushKeep(remoteType: SyncRemoteType): (e: EngramRecord) => boolean {
 
 export function syncablePath(file: string): boolean {
   if (file.split('/').some(part => part === '..' || part === '.' || part === '')) return false
+  if (file === PROJECTED_PACK_FILE) return true
   return file === 'packs' ? false : (SYNC_PATHS as readonly string[]).includes(file) ||
     (file.startsWith('packs/') && (PACK_ALLOW_NAMES as readonly string[]).includes(basename(file)))
 }
@@ -317,7 +319,7 @@ function assertOnlyStoreFiles(theirs: Tree, base: Tree): void {
 function parseFile(root: string, file: string, text: string | null, refuse: () => Error): { top: Record<string, unknown>; rows: unknown[] } {
   if (text === null) return { top: {}, rows: [] }
   try {
-    if (file !== 'engrams.yaml') {
+    if (file !== 'engrams.yaml' && file !== PROJECTED_PACK_FILE) {
       const rows = yaml.load(text)
       // An empty list serialises as `[]`; null means the bytes said nothing.
       if (!Array.isArray(rows)) throw new Error('not a list')
@@ -450,6 +452,35 @@ function makePlan(root: string, rules: StoreRules & { remote: boolean; removedTh
     if (!notes || f.t !== null || side.repo.length > 0) plan.repo.set(file, textFor(side.repo, null, [{ text: f.t, ...f.theirs }, { text: live, rows: side.live, top: {} }]))
   }
   planPacks(root, plan, base, theirs, rules.shared)
+  if (!rules.shared) {
+    const pv = versions(PROJECTED_PACK_FILE)
+    if (pv.l !== null || pv.t !== null) {
+      const pStore = mergeStore(
+        { base: pv.base.rows, live: pv.l === null ? pv.base.rows : pv.live.rows, theirs: pv.theirs.rows },
+        rules,
+      )
+      const pLiveIds = new Set(pStore.live.map(idOf))
+      const pRepoIds = new Set(pStore.repo.map(idOf))
+      const pBefore = new Set(pv.base.rows.map(idOf))
+      const pRemoved = assertNoUnrecordedLoss(root, pStore.goneHere.filter(r => !rules.removedThere(r)), pv.live.rows.filter(r => pBefore.has(idOf(r))).length, id => pLiveIds.has(id), 'the pull')
+      const pSent = rules.remote ? assertNoUnrecordedLoss(root, pStore.goneThere, pv.theirs.rows.length, id => pRepoIds.has(id), 'the push') : []
+      if (pv.l === null && pv.b !== null && pStore.goneThere.length > 0) {
+        for (const r of pStore.goneThere) { pStore.live.push(r); pStore.repo.push(r) }
+      } else pRemoved.push(...pSent)
+      if (pRemoved.length > 0) {
+        plan.losing.files.set('projected-removed.yaml', yaml.dump({ engrams: pRemoved }, YAML_DUMP_OPTS))
+        plan.losing.names.push(`projected pack rows removed with no record of a forget: ${some(pRemoved.map(r => String(idOf(r))))}`)
+      }
+      if (pStore.conflicts.length > 0) {
+        plan.losing.files.set('projected-conflicts.yaml', yaml.dump(pStore.conflicts, YAML_DUMP_OPTS))
+        plan.losing.names.push(`projected pack rows changed on two machines, and one text was taken: ${some([...new Set(pStore.conflicts.map(c => c.id))])}`)
+      }
+      const pTop = mergeValue(pv.base.top, pv.l === null ? pv.base.top : pv.live.top, pv.theirs.top) as Record<string, unknown>
+      const pLive = textFor(pStore.live, pTop, [{ text: pv.l, ...pv.live }, { text: pv.t, ...pv.theirs }])
+      plan.live.set(PROJECTED_PACK_FILE, pLive)
+      plan.repo.set(PROJECTED_PACK_FILE, textFor(pStore.repo, pTop, [{ text: pv.t, ...pv.theirs }, { text: pLive, rows: pStore.live, top: pTop }]))
+    }
+  }
   if (store.conflicts.length > 0) {
     plan.losing.files.set('conflicts.yaml', yaml.dump(store.conflicts, YAML_DUMP_OPTS))
     plan.losing.names.push(`changed on two machines, and one text was taken: ${some([...new Set(store.conflicts.map(c => c.id))])}`)
@@ -529,7 +560,9 @@ function planPacks(root: string, plan: Plan, base: Tree, theirs: Tree, shared: b
     if (entry && !blobs.has(entry[1])) blobs.set(entry[1], blobText(root, entry, file)!)
     return entry ? blobs.get(entry[1])! : null
   }
-  const files = [...new Set([...here.keys(), ...theirs.keys(), ...base.keys()])].filter(f => f.startsWith('packs/') && syncablePath(f))
+  const files = [...new Set([...here.keys(), ...theirs.keys(), ...base.keys()])].filter(
+    f => f.startsWith('packs/') && f !== PROJECTED_PACK_FILE && syncablePath(f),
+  )
   for (const pack of new Set(files.map(f => f.split('/').slice(0, 2).join('/')))) {
     const of = files.filter(f => f === pack || f.startsWith(`${pack}/`))
     const changedThere = of.some(f => text(theirs, f) !== text(base, f))
@@ -619,8 +652,11 @@ function replaceLive(root: string, plan: Plan): boolean {
   const changes = [...plan.live].filter(([file, text]) => text !== plan.read.get(file))
   const locked = (paths: string[], fn: () => boolean): boolean => paths.length === 0 ? fn() : withLock(paths[0], () => locked(paths.slice(1), fn))
   const packs = changes.map(([file]) => file).filter(file => file.startsWith('packs/'))
-  // A rating changes a pack's engrams.yaml under the lock of that file; an install or removal holds the one of the folder.
-  const own = packs.filter(file => file.endsWith('/engrams.yaml') && plan.read.get(file) !== null).map(file => join(root, file)).sort()
+  // A rating changes a pack's engrams.yaml or projected-engrams.yaml under its own lock; install/removal holds the folder lock.
+  const own = packs
+    .filter(file => file === PROJECTED_PACK_FILE || (file.endsWith('/engrams.yaml') && plan.read.get(file) !== null))
+    .map(file => join(root, file))
+    .sort()
   return locked(packs.length > 0 ? [join(root, 'packs'), ...own] : [], () => putInPlace(root, plan, changes))
 }
 
@@ -913,9 +949,4 @@ function runSync(root: string, options: SyncOptions, shared: boolean, state: { c
   }
 }
 
-/** security audit 2026-11-06: files derived from a store take the store file's mode (undefined when it cannot be stat'ed); in PLUR's own store, 0600. */
-export function storeFileMode(storeFile: string): number | undefined {
-  const own = newFileMode(storeFile)
-  if (own !== undefined) return own
-  try { return statSync(storeFile).mode & 0o777 } catch { return undefined }
-}
+export { storeFileMode }

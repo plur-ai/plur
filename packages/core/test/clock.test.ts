@@ -18,7 +18,6 @@ import { evaluationInstant } from '../src/validity.js'
 import { readHistory } from '../src/history.js'
 import { decayedStrength } from '../src/decay.js'
 import { fadedStrength } from '../src/feedback-order.js'
-import { scoreEngram } from '../src/inject.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 import { changeJournalPath } from '../src/change-journal.js'
 import { fuseLegs } from '../src/hybrid-search.js'
@@ -237,8 +236,6 @@ describe('decay follows the clock', () => {
     for (const days of [0, 1, 30, 60, 180]) {
       const at = new Date(T0_MS + days * DAY_MS)
       expect(fadedStrength(engram, at)).toBeCloseTo(decayedStrength(0.9, days), 12)
-      const score = (now: Date) => scoreEngram(engram as never, PROMPT, WORDS, [], undefined, false, undefined, now)
-      expect(score(at) / score(new Date(T0_MS))).toBeCloseTo(decayedStrength(0.9, days) / 0.9, 12)
     }
   })
 

@@ -28,17 +28,17 @@
  *     Undo is the change journal's.
  */
 import { createHash } from 'crypto'
-import type { Engram } from './schemas/engram.js'
 import { classifyPolarity } from './polarity.js'
 import { DEDUP_DECISION_GUIDE } from './dedup.js'
 import { computeContentHash } from './content-hash.js'
 import { collapseLineTerminators } from './sanitize.js'
-import type { LlmFunction } from './types.js'
 import { buildPinRequest, asPinRequested, pinRequestOf } from './pin-policy.js'
 import { cosineSimilarity } from './embeddings.js'
 import { readersKey } from './readers.js'
 import { effectiveVisibility, isStoredPrivate } from './visibility.js'
 import { PlurError, type PlurErrorCode } from './errors.js'
+import type { Engram } from './schemas/engram.js'
+import type { LlmFunction } from './types.js'
 
 /** Near-paraphrases written by `learn` are queued here for the next plan. */
 export const CONSOLIDATE_QUEUE_FILE = 'consolidate-queue.jsonl'
@@ -156,15 +156,49 @@ export function structuredBodyOf(e: Engram): string | undefined {
  * does not hold identically. The merged engram is built on the base, so such
  * a cluster is merged only with the owner's approval.
  */
+function nonEmptyString(s: unknown): string | undefined {
+  return typeof s === 'string' && s.trim() !== '' ? s : undefined
+}
+
+function nonEmptyArray<T>(xs: readonly T[] | undefined): readonly T[] | undefined {
+  return Array.isArray(xs) && xs.length > 0 ? xs : undefined
+}
+
+const IGNORED_SD_KEYS = new Set([
+  'body', 'kind', 'enrichment', 'consolidation', 'extraction',
+  'pin_request', 'pack_tombstone', 'meta', 'original_statement',
+])
+
+function customStructuredDataOf(e: Engram): Record<string, unknown> | undefined {
+  const sd = (e as { structured_data?: Record<string, unknown> }).structured_data
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(sd)) {
+    if (k.startsWith('_') || IGNORED_SD_KEYS.has(k) || v === undefined) continue
+    out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function memberDiffersFromBase(e: Engram, base: Engram): boolean {
+  const pairs: Array<[unknown, unknown]> = [
+    [structuredBodyOf(e), structuredBodyOf(base)],
+    [customStructuredDataOf(e), customStructuredDataOf(base)],
+    [nonEmptyString(e.rationale), base.rationale],
+    [e.dual_coding, base.dual_coding],
+    [e.verticals, base.verticals],
+    [e.epistemic, base.epistemic],
+    [nonEmptyArray(e.reconsider_when), base.reconsider_when],
+    [e.measured_under, base.measured_under],
+    [nonEmptyArray(e.contraindications), base.contraindications],
+  ]
+  return pairs.some(([val, baseVal]) => val != null && JSON.stringify(val) !== JSON.stringify(baseVal ?? null))
+}
+
 export function nonBaseMembersCarryContent(members: readonly Engram[]): boolean {
   if (members.length < 2) return false
   const base = mergeBase(members)
-  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
-  return members.some(e => e !== base && (
-    (structuredBodyOf(e) !== undefined && !same(structuredBodyOf(e), structuredBodyOf(base)))
-    || (typeof e.rationale === 'string' && e.rationale.trim() !== '' && !same(e.rationale, base.rationale))
-    || (e.dual_coding != null && !same(e.dual_coding, base.dual_coding))
-  ))
+  return members.some(e => e !== base && memberDiffersFromBase(e, base))
 }
 
 /** Every reason a cluster needs the owner's approval: its members' {@link protectedReasons}, and content only non-base members hold. */
@@ -674,13 +708,8 @@ const RELATION_KEYS = ['broader', 'narrower', 'related', 'conflicts', 'supersede
 type RelationKey = typeof RELATION_KEYS[number]
 type Relations = Record<RelationKey, string[]>
 
-function emptyRelations(): Relations {
-  return { broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] }
-}
-
-function uniq<T>(xs: Iterable<T>): T[] {
-  return [...new Set(xs)]
-}
+const emptyRelations = (): Relations => ({ broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [] })
+const uniq = <T>(xs: Iterable<T>): T[] => [...new Set(xs)]
 
 const COMMITMENT_RANK: Record<string, number> = { exploring: 0, leaning: 1, decided: 2, locked: 3 }
 /** Higher is more restrictive; an unknown value counts as private. */
@@ -739,6 +768,23 @@ export function mergeEngrams(
   out.associations = mergeAssociations(members.flatMap(e => e.associations ?? []), map, m.id)
 
   out.tags = uniq(members.flatMap(e => e.tags ?? []))
+  const mergedContra = uniq(members.flatMap(e => e.contraindications ?? []))
+  if (mergedContra.length > 0) out.contraindications = mergedContra
+  const mergedReconsider = uniq(members.flatMap(e => e.reconsider_when ?? []))
+  if (mergedReconsider.length > 0) out.reconsider_when = mergedReconsider
+  const mergedVerticals: Record<string, Record<string, unknown>> = {}
+  for (const e of members) {
+    if (!e.verticals) continue
+    for (const [ns, val] of Object.entries(e.verticals)) {
+      if (!(ns in mergedVerticals) || e === base) mergedVerticals[ns] = structuredClone(val)
+    }
+  }
+  if (Object.keys(mergedVerticals).length > 0) out.verticals = mergedVerticals
+  const falsifiedMember = members.find(e => e.epistemic?.status === 'falsified')
+  const epistemicChoice = falsifiedMember?.epistemic ?? base.epistemic ?? members.find(e => e.epistemic)?.epistemic
+  if (epistemicChoice) out.epistemic = structuredClone(epistemicChoice)
+  const measuredChoice = base.measured_under ?? members.find(e => e.measured_under)?.measured_under
+  if (measuredChoice) out.measured_under = structuredClone(measuredChoice)
   const anchors = new Map<string, Engram['knowledge_anchors'][number]>()
   for (const e of members) for (const a of e.knowledge_anchors ?? []) if (!anchors.has(a.path)) anchors.set(a.path, a)
   out.knowledge_anchors = [...anchors.values()]
@@ -796,9 +842,10 @@ export function mergeEngrams(
   delete (out as { pinned_tier?: unknown }).pinned_tier
   delete (out as { pinned_priority?: unknown }).pinned_priority
 
-  const sd = { ...((base as { structured_data?: Record<string, unknown> }).structured_data ?? {}) }
-  delete sd._outbox
-  delete sd.pin_request
+  const inheritedSd: Record<string, unknown> = {}
+  for (const member of members) Object.assign(inheritedSd, structuredClone(customStructuredDataOf(member) ?? {}))
+  const sd = { ...inheritedSd, ...((base as { structured_data?: Record<string, unknown> }).structured_data ?? {}) }
+  delete sd._outbox; delete sd.pin_request
   sd.consolidation = { from: members.map(e => e.id), plan_id: m.planId, cluster_id: m.clusterId, at: m.now }
   out.structured_data = sd
 

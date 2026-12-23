@@ -362,7 +362,7 @@ models:
       - packages/core/src/provenance-summary.ts
       - packages/core/src/provenance-licenses.ts
       - packages/core/src/internal-meta.ts
-      - packages/core/src/importers/engine.ts
+      - packages/ext-importers/src/engine.ts
       - packages/core/src/server-discovery.ts
   - model: PlurSpec/R2CoreB.lean
     covers:
@@ -385,7 +385,7 @@ models:
       - packages/core/src/embeddings.ts
       - packages/core/src/embedding-cache.ts
       - packages/core/src/hybrid-search.ts
-      - packages/core/src/importers/engine.ts
+      - packages/ext-importers/src/engine.ts
   - model: PlurSpec/R2Persist.lean
     tier: enforced
     required_theorems:
@@ -668,7 +668,6 @@ models:
   - model: PlurSpec/BackendScopes.lean
     covers:
       - packages/core/src/storage-pglite.ts
-      - packages/core/src/storage-postgres.ts
       - packages/core/src/storage-pg-shared.ts
       - packages/core/src/storage-indexed.ts
       - packages/core/src/store/remote-only-store-guard.ts

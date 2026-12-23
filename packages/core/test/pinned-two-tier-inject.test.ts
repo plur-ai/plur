@@ -9,9 +9,10 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  fillTokenBudget, selectAndSpread, estimateTokens, pinnedOriginRank, pinnedHardCap, pinnedShareRatio,
+  fillTokenBudget, estimateTokens, pinnedOriginRank, pinnedHardCap, pinnedShareRatio,
   type OmittedPinned,
 } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 type Scored = ReturnType<typeof mk>
@@ -136,7 +137,7 @@ describe('budgets and reporting', () => {
 
   it('hard-tier overflow reaches the injection result instead of vanishing', () => {
     const hard = Array.from({ length: 10 }, (_, i) => mk(`ENG-H-${i}`, { tier: 'hard', statement: `deploy rule ${i} ${'h'.repeat(400)}` }))
-    const res = selectAndSpread({ prompt: 'deploy', maxTokens: 2000 }, hard as never, [])
+    const res = selectUnified({ prompt: 'deploy', maxTokens: 2000 }, hard as never, [])
     expect(res.omitted_pinned.some(o => o.reason === 'hard-tier-cap')).toBe(true)
   })
 
@@ -165,7 +166,7 @@ describe('budgets and reporting', () => {
     const hardDirective = mk('ENG-HARD-DIR', { tier: 'hard', statement: `Always tag the release before deploy ${'d'.repeat(1100)}` })
     expect(estimateTokens(hardDirective as never)).toBeGreaterThan(200)
     expect(estimateTokens(hardDirective as never)).toBeLessThan(500)
-    const res = selectAndSpread({ prompt: 'deploy', maxTokens: 2000 }, [...softConstraints, hardDirective] as never, [])
+    const res = selectUnified({ prompt: 'deploy', maxTokens: 2000 }, [...softConstraints, hardDirective] as never, [])
     const loaded = [...res.directives, ...res.constraints].map(e => e.id)
     expect(loaded).toContain('ENG-HARD-DIR')
     expect(res.omitted_pinned.map(o => o.id)).not.toContain('ENG-HARD-DIR')
@@ -193,9 +194,9 @@ describe('ratio guards', () => {
     expect(pinnedHardCap(2000, 0.5, NaN)).toBe(500)
   })
 
-  it('selectAndSpread honours pinned_ratio', () => {
+  it('selectUnified honours pinned_ratio', () => {
     const soft = Array.from({ length: 8 }, (_, i) => mk(`ENG-S-${i}`, { statement: `deploy rule ${i} ${'s'.repeat(300)}` }))
-    const res = selectAndSpread({ prompt: 'deploy', maxTokens: 2000 }, soft as never, [], { pinned_ratio: 0.3 })
+    const res = selectUnified({ prompt: 'deploy', maxTokens: 2000 }, soft as never, [], { pinned_ratio: 0.3 })
     const loaded = [...res.directives, ...res.constraints].map(e => e.id)
     const used = soft.filter(e => loaded.includes(e.id)).reduce((n, e) => n + estimateTokens(e as never), 0)
     expect(used).toBeLessThanOrEqual(600)

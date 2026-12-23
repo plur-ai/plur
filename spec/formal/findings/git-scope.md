@@ -42,6 +42,17 @@ axiom declaration).
 ## Left out
 
 - The host comparison is an oracle `same`: the string rules (exact lower-case hostname, port
-  only for http(s) when `gitlab_host` has one, canonical bracketed IPv6 via `isSafeHost`) are
-  pinned by `packages/core/test/git-default-scope.test.ts`, not proved.
+  only for http(s) when `code_host` / `gitlab_host` has one, canonical bracketed IPv6 via
+  `isSafeHost`) are pinned by `packages/core/test/git-default-scope.test.ts`, not proved.
 - Reading git, parsing the url and `loadGitScopeSources` are inputs to the model.
+
+## 2026-12-20 re-check (#1980 — host-neutral `code_host` + subfolder hint)
+
+- `code_host` feeds the exact same `same` oracle (`isSafeHost` + exact hostname + http(s) port)
+  and the same `acceptedGitClaims` / `gitDefaultScope` flow as `gitlab_host`; mismatch reason is
+  now host-neutral (`not-company-host`, carrying the parsed origin host without naming GitLab).
+- The MCP `folder` hint is validated against realpath-canonical workspace roots and runs the same
+  `workspaceWriteScope` / trust gate; it never bypasses `folders.yaml` trust or `insteadOf` rules.
+- Every theorem in `spec/formal/PlurSpec/GitScope.lean` (`scope_sound`, `scope_unique`,
+  `problem_unknown`, `stale_never_scope`, `hostOk_iff`) continues to hold unchanged because `G` is
+  already polymorphic over the configured host value.

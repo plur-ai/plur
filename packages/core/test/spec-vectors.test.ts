@@ -94,7 +94,7 @@ let packsDir: string
 beforeEach(() => { packsDir = mkdtempSync(join(tmpdir(), 'plur-spec-vectors-')) })
 afterEach(() => rmSync(packsDir, { recursive: true, force: true }))
 
-const install = (v: Vector, opts?: Parameters<typeof installPack>[3]) => installPack(packsDir, dirOf(v), undefined, opts)
+const install = (v: Vector, opts?: Parameters<typeof installPack>[3]) => installPack(packsDir, dirOf(v), undefined, { acceptGlobal: true, ...opts })
 
 // ---------------------------------------------------------------------------
 

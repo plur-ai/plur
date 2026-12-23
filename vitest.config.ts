@@ -35,6 +35,18 @@ export default defineConfig({
       'packages/langchain-js',
       'packages/ui',
       'packages/gateway',
+      'packages/ext-importers',
+      'packages/ext-meta',
+      'packages/ext-harness-audit',
+      'packages/ext-graph',
+      {
+        test: {
+          name: 'examples',
+          root: 'examples',
+          include: ['*/*.test.ts'],
+          testTimeout: 30000,
+        },
+      },
       {
         test: {
           // Release tooling: the plugin core-range check, the plugin manifests
@@ -86,7 +98,6 @@ export default defineConfig({
           include: [
             'test/pglite-*.test.ts',
             'test/sync-index-error.test.ts',
-            'test/postgres-*.test.ts',
             'test/embedding-staleness-812.test.ts',
             'test/packs-url.test.ts',
             'test/primary-store-contract-kit.test.ts',

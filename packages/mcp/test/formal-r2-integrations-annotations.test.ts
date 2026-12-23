@@ -33,9 +33,9 @@ describe('R2 annotations: tools that write are not read-only', () => {
     const writers = [
       'plur_session_start', 'plur_session_end', 'plur_session_scope', 'plur_learn', 'plur_learn_batch',
       'plur_forget', 'plur_feedback', 'plur_pin', 'plur_capture', 'plur_ingest', 'plur_packs_install',
-      'plur_packs_uninstall', 'plur_sync', 'plur_outbox', 'plur_extract_meta', 'plur_validate_meta',
+      'plur_packs_uninstall', 'plur_sync', 'plur_outbox', 'plur_meta_extract', 'plur_meta_validate', 'plur_validate_meta',
       'plur_stores_add', 'plur_promote', 'plur_rescope', 'plur_tensions', 'plur_tensions_purge',
-      'plur_episode_to_engram', 'plur_report_failure', 'plur_packs_export',
+      'plur_episodes_promote', 'plur_report_failure', 'plur_packs_export',
     ]
     for (const name of writers) {
       const t = full.find(x => x.name === name)

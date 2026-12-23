@@ -7,17 +7,6 @@ anchors:
     tests:
       - "packages/core/test/lock-lost.test.ts::its save is kept (the stalled one tries again: %s)"
       - packages/core/test/lock-lost.test.ts::stops a write under either lock, and one of another file goes through
-  packages/core/src/store/async-fs.ts#asyncAtomicWrite:
-    kind: guarantee
-    rule: A completed write replaces the file in one step, and a failed write never leaves its temp file behind.
-    none: no test exercises the async atomic write
-  packages/core/src/store/async-fs.ts#AsyncAtomicWriteOptions:
-    kind: note
-    why: Instruction to callers about when fsync may be turned off; the code does not enforce it.
-  packages/core/src/store/async-fs.ts#fsyncDir:
-    kind: guarantee
-    rule: A directory fsync the platform rejects never fails the write.
-    none: no test makes the directory fsync fail
   packages/core/src/store/async-lock.ts#(module):
     kind: guarantee
     rule: >-

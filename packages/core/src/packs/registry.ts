@@ -2,7 +2,7 @@ import { makeStoreDir } from '../store-access.js'
 import * as fs from 'fs'
 import yaml from 'js-yaml'
 import * as path from 'path'
-import { isTransientPackDir, loadPack } from '../engrams.js'
+import { isTransientPackDir, loadPack } from './load.js'
 import { withLock } from '../file-lock.js'
 import { atomicWrite } from '../atomic-write.js'
 import { PlurError } from '../errors.js'
@@ -23,6 +23,8 @@ export interface RegistryEntry {
   integrity: string
   version?: string
   creator?: string
+  /** Target scope assigned to projected engrams at install time (#1024). */
+  target_scope?: string
   /**
    * Set when `integrity` is a v2 value that `migratePackIntegrity` carried
    * forward from a v1 row WITHOUT re-verifying the pack against its source

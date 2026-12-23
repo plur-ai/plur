@@ -37,6 +37,12 @@ Checked against 0.25.1 structural slim-down (wave 3): still holds. `sync.ts` and
 Checked against 0.25.1 structural slim-down (wave 2a-1): still holds. `sync.ts` and
 `sync-join.ts` changed only `SyncStoreUnreadableError` and `SyncJoinNeededError` to
 extend `PlurError`; no merge or sync branch changed.
+
+Checked against 0.26.0 (2026-12-21): still holds. `sync.ts` added personal-only
+(`!rules.shared`) 3-way row merge of `packs/projected-engrams.yaml` via `mergeStore`
+(excluding it from whole-pack `planPacks`) and moved `storeFileMode`/`SIBLING_STRIP_FILES`
+to leaf modules (re-exported unchanged); `engrams.yaml` merge, loss check, and shared-repo
+filtering are unchanged.
 -/
 
 namespace PlurSpec.SyncMerge

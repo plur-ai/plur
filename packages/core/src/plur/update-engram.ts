@@ -5,7 +5,8 @@
 import { randomUUID } from 'crypto'
 import { parseNamespacedId, storePrefix } from '../engrams.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import {
   cloneInternalMeta,
   internalMetaOf,
@@ -45,7 +46,8 @@ export function pushedContentSignature(engram: Engram): string {
   return JSON.stringify([
     engram.statement, engram.domain, engram.type, engram.tags, engram.pinned, engram.rationale, engram.commitment,
     engram.temporal, legacy.valid_from, legacy.valid_until, engram.relations?.supersedes, legacy.supersedes,
-    engram.locked_reason, engram.source, engram.provenance, engram.measured_under, engram.knowledge_anchors,
+    engram.locked_reason, engram.source, engram.provenance, engram.measured_under, engram.verticals,
+    engram.epistemic, engram.reconsider_when, engram.knowledge_anchors,
     engram.dual_coding, engram.attribution, engram.claim_class, sd?.['_scopeSource'],
   ])
 }
@@ -252,7 +254,13 @@ async function patchRemoteEngram(
       const patched = await driver.patch(serverId, {
         pinned: updated.pinned,
         status: updated.status,
-        ...(sendsText ? { statement: updated.statement } : {}),
+        ...(sendsText ? {
+          statement: updated.statement,
+          ...(updated.verticals !== undefined ? { verticals: updated.verticals } : {}),
+          ...(updated.epistemic !== undefined ? { epistemic: updated.epistemic } : {}),
+          ...(updated.reconsider_when !== undefined ? { reconsider_when: updated.reconsider_when } : {}),
+          ...(updated.measured_under !== undefined ? { measured_under: updated.measured_under } : {}),
+        } : {}),
       }, updated)
       if (patched) {
         if (updated.status === 'retired' && previous?.status !== 'retired') {
@@ -332,9 +340,9 @@ export function reconcileQueuedScope(plur: Plur, stored: Engram, toWrite: Engram
     changed = true
   }
 
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.status !== 'active') throw plur._queuedStaysRemote(stored)
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.scope !== stored.scope) throw plur._queuedStaysRemote(stored)
-  if (pending && Plur._isRemoteOnlyQueued(stored) && toWrite.scope === stored.scope) {
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.status !== 'active') throw plur._queuedStaysRemote(stored)
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.scope !== stored.scope) throw plur._queuedStaysRemote(stored)
+  if (pending && isRemoteOnlyQueued(stored) && toWrite.scope === stored.scope) {
     sd._outbox = pending
     changed = true
   }
@@ -347,7 +355,7 @@ export function reconcileQueuedScope(plur: Plur, stored: Engram, toWrite: Engram
     const target = resolveScopeTarget(newScope, stores)
     if (target.kind === 'conflict') throw new ScopeConflictError(newScope, target.servers)
     const writable = target.kind === 'remote' && target.writable ? target.entry : undefined
-    if (Plur._isRemoteOnlyQueued(stored) && (!writable || !plur._isDeliverableTeamScope(newScope))) throw plur._queuedStaysRemote(stored)
+    if (isRemoteOnlyQueued(stored) && (!writable || !plur._isDeliverableTeamScope(newScope))) throw plur._queuedStaysRemote(stored)
     const personalLocal = target.kind === 'local' && !!target.entry && newScope.toLowerCase().startsWith('user:')
     if (personalLocal) {
       delete sd._outbox

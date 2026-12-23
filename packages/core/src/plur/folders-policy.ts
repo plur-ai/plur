@@ -22,7 +22,7 @@ import {
     type FolderPolicy,
 } from '../folders.js'
 import { loadGitScopeSources, type GitScopeOutcome, type GitScopeSource } from '../git-origin.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { PinDeniedError, type PinActor } from '../pin-policy.js'
 import { logger } from '../logger.js'
 import { canonicalize } from '../project-config.js'

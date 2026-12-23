@@ -30,9 +30,10 @@ describe('agent-supplied llm_base_url is bound to configured or loopback endpoin
     await expect(tool('plur_profile').handler({ ...attacker, force_regenerate: true }, plur)).rejects.toThrow(/llm_base_url/)
     expect(calls).toEqual([])
   })
-  it('plur_extract_meta, plur_validate_meta, plur_tensions scan and plur_report_failure refuse it too', async () => {
+  it('plur_meta_extract, plur_meta_validate, plur_tensions scan and plur_report_failure refuse it too', async () => {
     const [e] = await plur.list()
-    await expect(tool('plur_extract_meta').handler({ ...attacker }, plur)).rejects.toThrow(/llm_base_url/)
+    await expect(tool('plur_meta_extract').handler({ ...attacker }, plur)).rejects.toThrow(/llm_base_url/)
+    await expect(tool('plur_meta_validate').handler({ ...attacker, meta_engram_id: e.id, test_domain: 'x' }, plur)).rejects.toThrow(/llm_base_url/)
     await expect(tool('plur_validate_meta').handler({ ...attacker, meta_engram_id: e.id, test_domain: 'x' }, plur)).rejects.toThrow(/llm_base_url/)
     await expect(tool('plur_tensions').handler({ ...attacker, scan: true }, plur)).rejects.toThrow(/llm_base_url/)
     await expect(tool('plur_report_failure').handler({ ...attacker, engram_id: e.id, failure_context: 'x' }, plur)).rejects.toThrow(/llm_base_url/)

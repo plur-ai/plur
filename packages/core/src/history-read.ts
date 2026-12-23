@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import { join } from 'path'
-import type { HistoryEvent } from './history.js'
+import type { HistoryEvent } from './history-core.js'
 
 /**
  * Read history events from a specific month's JSONL file.

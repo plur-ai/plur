@@ -35,11 +35,11 @@ describe('gitDefaultScope', () => {
 
   it('host must match exactly', () =>
     expect(gitDefaultScope('/r', [SRC], { now, read: at('https://gitlab.example.com.evil.example/team/backend') }))
-      .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+      .toEqual({ kind: 'local', reason: 'not-company-host', host: 'gitlab.example.com.evil.example' }))
 
   it('a host that only ends with the company host does not match', () =>
     expect(gitDefaultScope('/r', [SRC], { now, read: at('https://evilgitlab.example.com/team/backend') }))
-      .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+      .toEqual({ kind: 'local', reason: 'not-company-host', host: 'evilgitlab.example.com' }))
 
   it('host compare is case-insensitive', () =>
     expect(gitDefaultScope('/r', [SRC], { now, read: at('https://GitLab.Example.COM/team/backend') }))
@@ -124,7 +124,15 @@ describe('gitDefaultScope', () => {
 
   it('a source without a GitLab host matches nothing', () =>
     expect(gitDefaultScope('/r', [{ ...SRC, gitlab_host: null }], { now, read: at(BACKEND) }))
-      .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+      .toEqual({ kind: 'local', reason: 'not-company-host', host: 'gitlab.example.com' }))
+
+  it('matches a non-GitLab host via code_host (#1980)', () => {
+    const src: GitScopeSource = { ...SRC, gitlab_host: null, code_host: 'code.acme.test' }
+    expect(gitDefaultScope('/r', [src], { now, read: at('https://code.acme.test/team/backend.git') }))
+      .toEqual({ kind: 'scope', scope: 'project:acme/team/backend', server: 'https://plur.example.com' })
+    expect(gitDefaultScope('/r', [src], { now, read: at('https://github.com/team/backend.git') }))
+      .toEqual({ kind: 'local', reason: 'not-company-host', host: 'github.com' })
+  })
 
   it('git unreadable → unknown', () =>
     expect(gitDefaultScope('/r', [SRC], { now, read: () => ({ kind: 'error', detail: 'x' }) }))
@@ -137,9 +145,9 @@ describe('gitDefaultScope', () => {
     expect(gitDefaultScope('/r', [SRC], { now, read: () => ({ kind: 'no-remote' }) }))
       .toEqual({ kind: 'local', reason: 'no-remote' }))
 
-  it('an unparsable origin → local, not company GitLab', () =>
+  it('an unparsable origin → local, not company host', () =>
     expect(gitDefaultScope('/r', [SRC], { now, read: at('/srv/git/backend.git') }))
-      .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+      .toEqual({ kind: 'local', reason: 'not-company-host' }))
 
   describe('ports', () => {
     const P: GitScopeSource = { ...SRC, gitlab_host: 'gitlab.example.com:8443' }
@@ -147,10 +155,10 @@ describe('gitDefaultScope', () => {
       expect(gitDefaultScope('/r', [P], { now, read: at('https://gitlab.example.com:8443/team/backend') })).toMatchObject({ kind: 'scope' }))
     it('https with another port does not', () =>
       expect(gitDefaultScope('/r', [P], { now, read: at('https://gitlab.example.com:9443/team/backend') }))
-        .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+        .toEqual({ kind: 'local', reason: 'not-company-host', host: 'gitlab.example.com' }))
     it('https with no port is port 443, not 8443', () =>
       expect(gitDefaultScope('/r', [P], { now, read: at('https://gitlab.example.com/team/backend') }))
-        .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+        .toEqual({ kind: 'local', reason: 'not-company-host', host: 'gitlab.example.com' }))
     it('a gitlab_host with :443 matches an https origin with no port (the default port)', () =>
       expect(gitDefaultScope('/r', [{ ...SRC, gitlab_host: 'gitlab.example.com:443' }], { now, read: at(BACKEND) })).toMatchObject({ kind: 'scope' }))
     it('ssh ports are not compared (the GitLab web port is not its ssh port)', () => {
@@ -176,23 +184,26 @@ describe('gitDefaultScope', () => {
         .toEqual({ kind: 'scope', scope: 'project:acme/team/backend', server: 'https://plur.example.com' }))
     it('another address does not match', () =>
       expect(gitDefaultScope('/r', [V6], { now, read: at('https://[2001:db8::2]:8443/team/backend.git') }))
-        .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+        .toEqual({ kind: 'local', reason: 'not-company-host', host: '[2001:db8::2]' }))
     it('another port does not match', () =>
       expect(gitDefaultScope('/r', [V6], { now, read: at('https://[2001:db8::1]/team/backend.git') }))
-        .toEqual({ kind: 'local', reason: 'not-company-gitlab' }))
+        .toEqual({ kind: 'local', reason: 'not-company-host', host: '[2001:db8::1]' }))
   })
 
   it('a gitlab_host outside the host grammar matches nothing', () => {
     for (const h of ['gitlab.example.com/team', 'alice@gitlab.example.com', '[2001:DB8::1]', 'gitlab.example.com:99999', ''])
       expect(gitDefaultScope('/r', [{ ...SRC, gitlab_host: h }], { now, read: at(BACKEND) }))
-        .toEqual({ kind: 'local', reason: 'not-company-gitlab' })
+        .toEqual({ kind: 'local', reason: 'not-company-host', host: 'gitlab.example.com' })
   })
 
   it('a gitlab_host with an out-of-range port matches nothing, even for an ssh origin on that hostname', () => {
     for (const h of ['gitlab.example.com:99999', 'gitlab.example.com:0', '[2001:db8::1]:99999'])
-      for (const url of ['git@gitlab.example.com:team/backend.git', 'ssh://git@[2001:db8::1]/team/backend.git'])
+      for (const [url, expectedHost] of [
+        ['git@gitlab.example.com:team/backend.git', 'gitlab.example.com'],
+        ['ssh://git@[2001:db8::1]/team/backend.git', '[2001:db8::1]'],
+      ] as const)
         expect(gitDefaultScope('/r', [{ ...SRC, gitlab_host: h }], { now, read: at(url) }))
-          .toEqual({ kind: 'local', reason: 'not-company-gitlab' })
+          .toEqual({ kind: 'local', reason: 'not-company-host', host: expectedHost })
   })
 })
 

@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Plur } from '../src/index.js'
-import { runImport } from '../src/importers/engine.js'
+import { runImport } from '../../ext-importers/src/index.js'
 import type { Engram } from '../src/schemas/engram.js'
 
 class DelegatingStore {

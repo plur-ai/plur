@@ -282,7 +282,7 @@ describe('re-audit of #1521', () => {
 
   it('B-3: an unbound forget with an explicit local scope deletes a queued remote-only save outright', async () => {
     const { q } = await queuedSave('Queued client secret X2')
-    await new Plur({ path: root }).forget(q.id, 'x', { scope: 'primary', force: true }).catch(() => {})
+    await new Plur({ path: root }).forget(q.id, 'x', { store: 'primary', force: true }).catch(() => {})
     expect(rows().some(r => r.statement === 'Queued client secret X2')).toBe(false)
   })
 
@@ -381,7 +381,7 @@ describe('re-audit of #1521', () => {
 
 describe('re-audit of #1521, N-3: import in a remote-only folder', () => {
   it('reports each record on its own: the refused one is an error, the rest are queued, nothing aborts', async () => {
-    const { runImport } = await import('../src/importers/engine.js')
+    const { runImport } = await import('../../ext-importers/src/index.js')
     map([{ path: work, plur: 'remote-only', scope: TEAM }])
     const plur = new Plur({ path: root })
     plur.bindFolder(work)

@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "api_version": 1,
+  "release": "0.26.0",
+  "extensions": [
+    {
+      "package": "@plur-ai/ext-importers",
+      "name": "plur-importers",
+      "category": "migration",
+      "summary": "Import memories from Mem0, generic JSON/YAML, and GP-Engram exports with dry-run previews.",
+      "permissions": ["memory-text", "write-memories", "operations"],
+      "operations": ["sources", "preview", "import"],
+      "jobs": [],
+      "checks": [],
+      "cli": "plur import --from <mem0|generic|gp-engram> --file <path>",
+      "bundled_in": ["@plur-ai/cli"],
+      "directory": "packages/ext-importers"
+    },
+    {
+      "package": "@plur-ai/ext-meta",
+      "name": "plur-meta",
+      "category": "synthesis",
+      "summary": "6-stage meta-engram extraction, validation, and synthesis inventory checks.",
+      "permissions": ["memory-text", "write-memories", "model-calls", "operations"],
+      "operations": ["list", "extract", "validate"],
+      "jobs": ["extract-meta"],
+      "checks": ["meta-inventory"],
+      "cli": "plur ext plur-meta validate",
+      "bundled_in": ["@plur-ai/mcp"],
+      "directory": "packages/ext-meta"
+    },
+    {
+      "package": "@plur-ai/ext-harness-audit",
+      "name": "plur-harness-audit",
+      "category": "consistency",
+      "summary": "Multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).",
+      "permissions": ["memory-text", "write-memories", "operations", "local-records"],
+      "operations": ["audit", "reconcile"],
+      "jobs": ["audit-harnesses"],
+      "checks": ["harness-consistency"],
+      "cli": "plur audit --source <claude-code|hermes|cursor|all> [--reconcile [--apply]]",
+      "bundled_in": ["@plur-ai/cli"],
+      "directory": "packages/ext-harness-audit"
+    },
+    {
+      "package": "@plur-ai/ext-graph",
+      "name": "plur-graph",
+      "category": "visualization",
+      "summary": "Animated self-contained offline HTML knowledge-graph viewer with anonymised export.",
+      "permissions": ["memory-text", "operations"],
+      "operations": ["stats", "render"],
+      "jobs": [],
+      "checks": ["graph-readiness"],
+      "cli": "plur graph [--out <file>] [--anonymise] [--no-open]",
+      "bundled_in": ["@plur-ai/cli"],
+      "directory": "packages/ext-graph"
+    }
+  ],
+  "examples": [
+    {
+      "name": "example-provenance-hooks",
+      "directory": "examples/provenance-hooks",
+      "hooks": ["afterWrite"],
+      "operations": ["verify"],
+      "summary": "Hash-chained append-only write audit trail using afterWrite and ctx.records."
+    },
+    {
+      "name": "example-model-router",
+      "directory": "examples/model-router",
+      "hooks": ["beforeServe", "afterServe"],
+      "operations": ["route", "stats"],
+      "summary": "Serve-aware model tier routing using beforeServe, afterServe, and custom operations."
+    }
+  ]
+}

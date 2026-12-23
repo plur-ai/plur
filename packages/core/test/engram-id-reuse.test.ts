@@ -42,7 +42,7 @@ describe('engram ids are never reused after compaction (#816)', () => {
     const b = await plur.learn('the second fact of the day', { scope: 'global', type: 'behavioral' })
     expect(b.id).not.toBe(a.id)
 
-    await plur.forget(b.id, 'making room', { scope: 'primary', force: true })
+    await plur.forget(b.id, 'making room', { store: 'primary', force: true })
     await plur.compact()
 
     const c = await plur.learn('a third, unrelated fact', { scope: 'global', type: 'behavioral' })
@@ -54,7 +54,7 @@ describe('engram ids are never reused after compaction (#816)', () => {
     // The harm, asserted directly rather than through the id. This is what
     // `plur history <id>` reads, and it is where the interleaving showed.
     const a = await plur.learn('a fact that will be compacted away', { scope: 'global', type: 'behavioral' })
-    await plur.forget(a.id, 'gone', { scope: 'primary', force: true })
+    await plur.forget(a.id, 'gone', { store: 'primary', force: true })
     await plur.compact()
     await plur.learn('an entirely unrelated later fact', { scope: 'global', type: 'behavioral' })
 
@@ -70,7 +70,7 @@ describe('engram ids are never reused after compaction (#816)', () => {
       const e = await plur.learn(`cycle fact number ${i}`, { scope: 'global', type: 'behavioral' })
       expect(seen.has(e.id), `id ${e.id} was minted twice`).toBe(false)
       seen.add(e.id)
-      await plur.forget(e.id, 'cycling', { scope: 'primary', force: true })
+      await plur.forget(e.id, 'cycling', { store: 'primary', force: true })
       await plur.compact()
     }
     expect(seen.size).toBe(5)

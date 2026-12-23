@@ -58,30 +58,16 @@ cd "$WORK/app"
 cat > package.json <<'JSON'
 { "name": "plur-smoke", "private": true, "type": "module", "version": "1.0.0" }
 JSON
-# `pg` installed explicitly: it is an optionalDependency of core, and the point
-# of this check is that core RESOLVES it at runtime rather than having inlined
-# a copy at build time.
 npm install --silent --no-audit --no-fund \
   "$WORK"/tarballs/plur-ai-core-*.tgz \
   "$WORK"/tarballs/plur-ai-plur-*.tgz \
   "$WORK"/tarballs/plur-ai-mcp-*.tgz \
-  "$WORK"/tarballs/plur-ai-cli-*.tgz \
-  pg >/dev/null 2>&1 && ok "npm install from tarballs" || { bad "npm install"; exit 1; }
+  "$WORK"/tarballs/plur-ai-cli-*.tgz >/dev/null 2>&1 && ok "npm install from tarballs" || { bad "npm install"; exit 1; }
 
 say "3. Packaging invariants"
-# pg must NOT be inlined into core's dist — the bug this file exists for.
-# Every file: core has more than one entry (`.` and `./testing`), so shared code
-# sits in chunk files beside index.js.
-if grep -rqE "pg-pool|pg-protocol|pg-connection-string" --include='*.js' node_modules/@plur-ai/core/dist 2>/dev/null; then
-  bad "pg is INLINED into core's dist (the published PostgresAdapter would break)"
-else
-  ok "pg is external, not inlined"
-fi
 # The public entrypoints must actually load.
 node -e "import('@plur-ai/core').then(m => { if (!m.Plur) { console.error('no Plur export'); process.exit(1) } })" \
   && ok "@plur-ai/core imports and exports Plur" || bad "core import"
-node -e "import('@plur-ai/core').then(m => { if (!m.PostgresAdapter) { console.error('no PostgresAdapter'); process.exit(1) } })" \
-  && ok "PostgresAdapter is exported" || bad "PostgresAdapter export"
 node -e "import('@plur-ai/core/testing').then(m => { if (typeof m.runPrimaryStoreContract !== 'function') { console.error('no runPrimaryStoreContract'); process.exit(1) } })" \
   && ok "@plur-ai/core/testing exports the store contract kit" || bad "core/testing import"
 
@@ -174,82 +160,6 @@ else
   # Not every version ships the ./tools subpath; fall back to the main entry.
   node -e "import('@plur-ai/mcp').then(() => {})" 2>/dev/null \
     && ok "@plur-ai/mcp main entry imports" || bad "MCP import"
-fi
-
-if [ -n "${PLUR_SMOKE_POSTGRES_URL:-}" ]; then
-  say "7. End-to-end against a Postgres primary store"
-  cat > pg-smoke.mjs <<'JS'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { Plur, PostgresAdapter } from '@plur-ai/core'
-
-const url = process.env.PLUR_SMOKE_POSTGRES_URL
-const schema = 'plur_smoke_' + Math.floor(Date.now() / 1000)
-const adapter = new PostgresAdapter({ connectionString: url, schema, vectorIndex: 'exact' })
-const fails = []
-const check = (name, cond) => { if (!cond) fails.push(name) }
-
-try {
-  await adapter.save([])
-  const dir = mkdtempSync(join(tmpdir(), 'plur-smoke-pg-'))
-  const plur = new Plur({ path: dir, store: adapter })
-  await plur.ready()
-
-  check('engine adopted the Postgres store', plur.primaryStore.kind === 'postgres')
-  check('engine uses THIS adapter', plur.primaryStore === adapter)
-
-  const e = await plur.learn('postgres smoke: the deploy pipeline runs migrations', { scope: 'global' })
-  check('learn through Postgres', typeof e?.id === 'string')
-  check('getById through Postgres', (await plur.getById(e.id))?.id === e.id)
-
-  const hits = await plur.recall('deploy pipeline migrations')
-  check('recall through Postgres finds it', hits.some(h => h.id === e.id))
-
-  // Visible to a second engine over the same schema — the multi-process property.
-  const dir2 = mkdtempSync(join(tmpdir(), 'plur-smoke-pg2-'))
-  const other = new PostgresAdapter({ connectionString: url, schema, vectorIndex: 'exact' })
-  const plur2 = new Plur({ path: dir2, store: other })
-  await plur2.ready()
-  check('a second engine sees the write', (await plur2.getById(e.id))?.id === e.id)
-
-  // Concurrent writers must not destroy each other.
-  const [a, b] = await Promise.all([
-    plur.learn('written concurrently by engine one', { scope: 'global' }),
-    plur2.learn('written concurrently by engine two', { scope: 'global' }),
-  ])
-  const ids = (await adapter.load()).map(r => r.id)
-  check('concurrent write A survived', ids.includes(a.id))
-  check('concurrent write B survived', ids.includes(b.id))
-
-  // Authorization filter, pushed into SQL. Same vacuity trap as the YAML block
-  // above: assert presence as well as absence.
-  const alphaPg = await plur.learn('alpha tenant only', { scope: 'project:alpha' })
-  await plur.learn('beta tenant only', { scope: 'project:beta' })
-  const scoped = await plur.recall('tenant', { scopes: ['project:alpha'] })
-  check('allow-list returns the permitted engram', scoped.some(h => h.id === alphaPg.id))
-  check('allow-list enforced in Postgres', scoped.length > 0 && scoped.every(h => h.scope === 'project:alpha'))
-  check('empty allow-list returns nothing', (await plur.recall('tenant', { scopes: [] })).length === 0)
-  check('an absent allow-list is unrestricted', (await plur.recall('tenant')).length > scoped.length)
-
-  await other.close().catch(() => {})
-  rmSync(dir, { recursive: true, force: true })
-  rmSync(dir2, { recursive: true, force: true })
-} finally {
-  await adapter.dropSchema().catch(() => {})
-  await adapter.close().catch(() => {})
-}
-if (fails.length) { console.error('FAILED: ' + fails.join(', ')); process.exit(1) }
-console.log('pg-ok')
-JS
-  if PLUR_SMOKE_POSTGRES_URL="$PLUR_SMOKE_POSTGRES_URL" node pg-smoke.mjs 2>&1 | tail -1 | grep -q '^pg-ok$'; then
-    ok "Postgres store: adopt / learn / recall / cross-engine visibility / concurrent writes / allow-list"
-  else
-    bad "Postgres end-to-end"
-    PLUR_SMOKE_POSTGRES_URL="$PLUR_SMOKE_POSTGRES_URL" node pg-smoke.mjs 2>&1 | tail -3
-  fi
-else
-  say "7. Postgres store — SKIPPED (set PLUR_SMOKE_POSTGRES_URL to include it)"
 fi
 
 say "Result"

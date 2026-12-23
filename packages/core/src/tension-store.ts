@@ -8,7 +8,7 @@
  */
 import yaml from 'js-yaml'
 import { atomicWrite } from './atomic-write.js'
-import { storeFileMode } from './sync.js'
+import { storeFileMode } from './store-access.js'
 import { dirname, join } from 'path'
 import { parseRecordArrayFile } from './engrams.js'
 import { TensionRecordSchema, type TensionRecord, type TensionCategory } from './schemas/tension.js'

@@ -276,7 +276,7 @@ function createBlockRefresher(deps: RefresherDeps): BlockRefresher {
       const query = recallQueryFrom(events, turn, proposed)
       if (!query) return undefined
       const scope = await scopes.resolve(agentId, agent?.session?.header?.cwd)
-      const where = readScope(scope, config.includeGlobal)
+      const where = { ...readScope(scope, config.includeGlobal), trigger: 'hook:prompt' as const }
       // A waited first assembly does not also wait for the embedding model to
       // load: keyword search until it is loaded (core's own model state).
       const keywordOnly = waited && plur?.inject !== undefined && await modelNotLoaded()

@@ -43,7 +43,7 @@ const ENGINE = [
 const HELPERS = [
   'clock.ts', 'decay.ts', 'feedback.ts', 'feedback-order.ts', 'fresh-tail.ts', 'validity.ts', 'inject.ts',
   'inject-unified.ts', 'intent/apply.ts', 'hybrid-search.ts', 'learn-async.ts', 'engrams.ts', 'engram-ids.ts',
-  'history.ts', 'history-analytics.ts', 'history-attest.ts', 'history-read.ts',
+  'history.ts', 'history-core.ts', 'history-analytics.ts', 'history-attest.ts', 'history-read.ts',
 ]
 
 /** A direct read of the machine's clock: `new Date()` with no argument, or `Date.now`. */
@@ -109,16 +109,15 @@ const ALLOWED: Allowed[] = [
   { file: 'fresh-tail.ts', has: 'const today = now ?? new Date()', why: FALLBACK },
   { file: 'validity.ts', has: 'if (!now) return Date.now()', why: 'evaluationInstant with no value, or an empty one, is the present moment' },
   { file: 'inject.ts', has: 'nowMs: number = Date.now()', why: FALLBACK },
-  { file: 'inject.ts', has: 'const now = config?.now ?? new Date()', why: FALLBACK },
   { file: 'inject-unified.ts', has: 'config.now ? config.now.getTime() : Date.now()', why: FALLBACK },
   { file: 'intent/apply.ts', has: 'now ? now.getTime() : Date.now()', why: FALLBACK },
   { file: 'learn-async.ts', has: '(deps.now?.() ?? new Date()).toISOString()', lines: 2, why: FALLBACK },
   { file: 'engrams.ts', has: 'const timestamp = new Date().toISOString()', why: 'id-rename event written by the store loader and by sync, which run without an engine instance' },
   { file: 'engram-ids.ts', has: 'engramIdDatePrefix(now: Date = new Date())', why: FALLBACK },
   { file: 'engram-ids.ts', has: 'alsoAllocated: Iterable<string> = [], now: Date = new Date()', why: FALLBACK },
-  { file: 'history.ts', has: 'const current = new Date().toISOString().slice(0, 7)', why: 'chain guard: no month file later than the real month is started, whatever an event is stamped' },
-  { file: 'history.ts', has: 'Date.now() - st0.mtimeMs < 2000', why: 'torn-write check against a file mtime' },
-  { file: 'history.ts', has: 'return `EVT-${Date.now()}-', why: 'event id: unique by wall clock, process salt and counter' },
+  { file: 'history-core.ts', has: 'const current = new Date().toISOString().slice(0, 7)', why: 'chain guard: no month file later than the real month is started, whatever an event is stamped' },
+  { file: 'history-core.ts', has: 'Date.now() - st0.mtimeMs < 2000', why: 'torn-write check against a file mtime' },
+  { file: 'history-core.ts', has: 'return `EVT-${Date.now()}-', why: 'event id: unique by wall clock, process salt and counter' },
   { file: 'history-attest.ts', has: 'timestamp: new Date().toISOString(),', why: 'store_synced event written by sync, which runs without an engine instance' },
   { file: 'history-attest.ts', has: 'const ts = timestamp ?? new Date().toISOString()', why: 'checkpoint written by the session-end callers; they pass a timestamp when they have one' },
   { file: 'history-analytics.ts', has: 'return `INJ-${Date.now()}-', why: 'injection id: unique by wall clock, process salt and counter' },

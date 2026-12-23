@@ -1,9 +1,11 @@
 import { computeContentHash, findSameContent, sameContent } from '../content-hash.js'
 import { engramIdDatePrefix, generateEngramId } from '../engrams.js'
-import { validateLearnStructuredData } from '../enrich.js'
+import { RESERVED_STRUCTURED_DATA_KEYS, validateLearnStructuredData } from '../enrich.js'
+import { knownExtensionNames } from '../extensions/slots.js'
+import { deepJsonEqual, validateContraindications, validateEpistemic, validateReconsiderWhen, validateVerticals } from '../verticals.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { applyFeedbackSignal } from '../feedback.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import {
   asHydrated,
   internalMetaOf,
@@ -76,6 +78,24 @@ type PersistenceTarget = 'primary' | 'secondary' | 'in-memory'
 /** A draft waits for a person, and an unknown commitment is not ours: both are counted, not moved or copied (#1460). */
 const onLadder = (e: Engram): boolean =>
   e.commitment === undefined || ['exploring', 'leaning', 'decided', 'locked'].includes(e.commitment)
+
+function tryValidate<T>(fn: () => T): T | undefined {
+  try { return fn() } catch { return undefined }
+}
+
+function hasIncomingMetadataChange(hit: Engram, context: LearnContext | undefined): boolean {
+  const incoming = tryValidate(() => validateLearnStructuredData(context?.structured_data))
+  const sd = (hit.structured_data ?? {}) as Record<string, unknown>
+  if (incoming && Object.entries(incoming).some(([k, v]) => v !== undefined && !deepJsonEqual(v, sd[k]))) return true
+  const checks: Array<[unknown, unknown]> = [
+    [tryValidate(() => validateContraindications(context?.contraindications)), hit.contraindications],
+    [tryValidate(() => validateVerticals(context?.verticals)), hit.verticals],
+    [tryValidate(() => validateEpistemic(context?.epistemic)), hit.epistemic],
+    [tryValidate(() => validateReconsiderWhen(context?.reconsider_when)), hit.reconsider_when],
+    [context?.measured_under, hit.measured_under],
+  ]
+  return checks.some(([val, existing]) => val !== undefined && !deepJsonEqual(val, existing))
+}
 
 // The recurrence ladder never widens a memory bound for a team store to global.
 function applyRecurrenceMutation(
@@ -311,6 +331,14 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
       ? await ps.nextEngramId!(engramIdDatePrefix(this._now()))
       : generateEngramId(engrams, this._mintedTodayIds(), this._now())
     this._rememberMintedId(id)
+    const extNames = knownExtensionNames(this.paths.root)
+    const nonInternalSd = hit.structured_data && typeof hit.structured_data === 'object'
+      ? Object.fromEntries(
+        Object.entries(hit.structured_data as Record<string, unknown>).filter(
+          ([k]) => !k.startsWith('_') && !RESERVED_STRUCTURED_DATA_KEYS.has(k) && !extNames.has(k),
+        ),
+      )
+      : undefined
     const copy: Engram = {
       ...this._buildEngramShape(hit.statement, 'global', {
         scope: 'global',
@@ -322,11 +350,18 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
         dual_coding: hit.dual_coding,
         derived_from: hit.id,
         commitment: hit.commitment,
+        claim_class: hit.claim_class,
+        verticals: hit.verticals,
+        epistemic: hit.epistemic,
+        reconsider_when: hit.reconsider_when,
+        measured_under: hit.measured_under,
+        structured_data: nonInternalSd && Object.keys(nonInternalSd).length > 0 ? nonInternalSd : undefined,
       } as LearnContext, now, {
         ...(hit.temporal?.valid_from ? { valid_from: hit.temporal.valid_from } : {}),
         ...(hit.temporal?.valid_until ? { valid_until: hit.temporal.valid_until } : {}),
       }, eid => this._ancestorsOf(engrams, eid), 'default'),
       id,
+      ...(hit.contraindications?.length ? { contraindications: [...hit.contraindications] } : {}),
     }
     copy.recurrence_count = hitCount + 1
     copy.write_count = (hit.write_count ?? 1) + 1
@@ -459,15 +494,7 @@ export const learnDedupMethods: LearnDedupMethods & ThisType<Plur> = {
   },
 
   _incomingCarriesNewContent(hit: Engram, context: LearnContext | undefined): boolean {
-    let incoming: ReturnType<typeof validateLearnStructuredData>
-    try { incoming = validateLearnStructuredData(context?.structured_data) } catch { incoming = undefined }
-    const sd = (hit.structured_data ?? {}) as Record<string, unknown>
-    if (incoming) {
-      for (const key of ['body', 'kind', 'outcome'] as const) {
-        const v = incoming[key]
-        if (v !== undefined && v !== sd[key]) return true
-      }
-    }
+    if (hasIncomingMetadataChange(hit, context)) return true
     const why = typeof context?.rationale === 'string' ? context.rationale.trim() : ''
     return why !== '' && why !== (hit.rationale ?? '').trim()
   },

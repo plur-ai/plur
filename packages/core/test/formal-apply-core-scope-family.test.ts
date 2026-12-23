@@ -95,20 +95,20 @@ describe('Decision E4 (amended, O5) — forget reaches the url store that claims
 
   it('forget(scope: project:plur) reaches the url store that claims it exactly', async () => {
     const plur = new Plur({ path: dir })
-    await plur.forget('ENG-REMOTE-ONLY', 'exact scope', { scope: 'project:plur', force: true })
+    await plur.forget('ENG-REMOTE-ONLY', 'exact scope', { store: 'project:plur', force: true })
     expect(calls('DELETE')).toHaveLength(1)
   })
 
   it('forget(scope: project:plur/sub) stays local: a containing url store does not claim it (amended E4)', async () => {
     const plur = new Plur({ path: dir })
-    await expect(plur.forget('ENG-REMOTE-ONLY', 'contained descendant', { scope: 'project:plur/sub', force: true }))
+    await expect(plur.forget('ENG-REMOTE-ONLY', 'contained descendant', { store: 'project:plur/sub', force: true }))
       .rejects.toThrow(/not found in the local store/)
     expect(calls('DELETE')).toHaveLength(0)
   })
 
   it('an uncovered project scope still never reaches the network', async () => {
     const plur = new Plur({ path: dir })
-    await expect(plur.forget('ENG-REMOTE-ONLY', 'x', { scope: 'project:other', force: true }))
+    await expect(plur.forget('ENG-REMOTE-ONLY', 'x', { store: 'project:other', force: true }))
       .rejects.toThrow(/not found in the local store/)
     expect(calls('DELETE')).toHaveLength(0)
   })

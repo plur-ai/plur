@@ -7,7 +7,8 @@ import { parseNamespacedId, type LoadedPack } from '../engrams.js'
 import { scoresInOrder } from '../feedback-order.js'
 import { searchEngramsScored } from '../fts.js'
 import { fuseLegs, type FusedHit, type RerankOptions } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { DEGRADED_MESSAGES } from '../plur/runtime-state.js'
 import {
   UNIFIED_RECALL_LIMIT,
   buildUnifiedPool,
@@ -18,7 +19,7 @@ import {
   type UnifiedPool,
   type UnifiedResult,
 } from '../inject-unified.js'
-import { isEntityDomain, isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
+import { isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
 import { logger } from '../logger.js'
 import type { ServePass } from '../plur/serve-pass.js'
 import { withoutRemoteOnlyQueued } from '../remote-only-rows.js'
@@ -131,68 +132,14 @@ async function searchCorpusVector(
   return results
 }
 
-async function applyLegacyRerankAndIntent(
-  plur: Plur,
-  query: string,
-  options: InjectOptions | undefined,
-  results: SimilarityResult[],
-): Promise<Map<string, number> | undefined> {
-  let ranked = results
-  const rerank = await plur._resolveRerankOptions(options?.rerank)
-  if (rerank && ranked.length > 0) {
-    const topK = Math.max(1, Math.min(ranked.length, rerank.topK ?? 50))
-    const head = ranked.slice(0, topK)
-    try {
-      const scores = await rerank.reranker!.scoreBatch(query, head.map(r => r.engram.statement))
-      if (scores.length === head.length) {
-        const min = Math.min(...scores)
-        const max = Math.max(...scores)
-        const span = max - min
-        for (let i = 0; i < head.length; i++) {
-          head[i] = { engram: head[i].engram, score: span > 0 ? (scores[i] - min) / span : 0.5 }
-        }
-        head.sort((a, b) => b.score - a.score)
-        ranked = [...head, ...ranked.slice(topK)]
-      }
-    } catch (err) {
-      logger.warning(`[plur] injectHybrid reranker "${rerank.reranker!.name}" failed: ${(err as Error).message}. Falling back to cosine boosts.`)
-    }
-  }
-  if (ranked.length === 0) return undefined
-  const embeddingBoosts = new Map<string, number>()
-  for (const r of ranked) embeddingBoosts.set(r.engram.id, r.score)
-
-  const intent = plur._resolveIntentProfile(query, options?.intentOverride)
-  if (intent) {
-    for (const e of ranked.map(r => r.engram)) {
-      let mult = 1.0
-      if (intent.profile.entityBoost !== 1.0 && isEntityDomain(e.domain)) mult *= intent.profile.entityBoost
-      if (intent.profile.episodeBoost !== 1.0 && Array.isArray(e.episode_ids) && e.episode_ids.length > 0) mult *= intent.profile.episodeBoost
-      if (intent.profile.recencyBoost !== 1.0) {
-        const ts = e.activation?.last_accessed ?? e.temporal?.learned_at
-        if (ts) {
-          const days = (plur._now().getTime() - Date.parse(ts)) / (1000 * 60 * 60 * 24)
-          if (Number.isFinite(days) && days >= 0) {
-            mult *= 1.0 + Math.exp(-days / 30) * (intent.profile.recencyBoost - 1.0)
-          }
-        }
-      }
-      if (mult !== 1.0) embeddingBoosts.set(e.id, Math.min(1.0, (embeddingBoosts.get(e.id) ?? 0) * mult))
-    }
-  }
-  return embeddingBoosts
-}
-
 /**
  * Meaning leg over the whole read corpus: PGLite vector search when active,
- * else the embeddings cache; then, for legacy selection, cosine-stage rerank
- * and intent boosts. Throws when the embedder fails.
+ * else the embeddings cache. Throws when the embedder fails.
  */
 export async function computeCorpusMeaningBoosts(
   plur: Plur,
   query: string,
   options: InjectOptions | undefined,
-  unifiedSelection: boolean,
   signal: AbortSignal | undefined,
   deadlineAt: number | undefined,
 ): Promise<Map<string, number> | undefined> {
@@ -200,10 +147,7 @@ export async function computeCorpusMeaningBoosts(
   if (engrams.length === 0) return plur.embedderStatus().available ? new Map() : undefined
   if (plur._embeddingsDisabled) return undefined
   const results = await searchCorpusVector(plur, engrams, query, options, signal, deadlineAt)
-  if (unifiedSelection) {
-    return results.length > 0 ? new Map(results.map(r => [r.engram.id, r.score])) : undefined
-  }
-  return applyLegacyRerankAndIntent(plur, query, options, results)
+  return results.length > 0 ? new Map(results.map(r => [r.engram.id, r.score])) : undefined
 }
 
 async function applyExtensionRanking(
@@ -383,8 +327,11 @@ async function runStoreSearchLegs(
     if (!answer.done) {
       abandoned = true
       meaningHits = []
-      if (early) { keyword = early; ranked = early }
-      degraded = { embedder_error: Plur.DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      // #1975: deadline already elapsed — return any early keyword leg or empty
+      // rather than launching a fresh unbounded `_primaryKeywordLeg`.
+      keyword = early ?? []
+      ranked = keyword
+      degraded = { embedder_error: DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
     } else if (answer.error !== undefined) {
       return null
     } else if ('result' in answer.value!) {
@@ -395,7 +342,20 @@ async function runStoreSearchLegs(
     }
   }
   if (!ranked) {
-    keyword = await plur._primaryKeywordLeg(store, lexical, size, restrict, undefined, s => { rankingScores = s })
+    const kwCall = plur._primaryKeywordLeg(store, lexical, size, restrict, undefined, s => { rankingScores = s })
+    if (deadlineAt === undefined) {
+      keyword = await kwCall
+    } else {
+      const settled = await settleBy(kwCall, deadlineAt)
+      if (settled.done && settled.error === undefined) {
+        keyword = settled.value!
+      } else if (settled.done && settled.error !== undefined) {
+        throw settled.error
+      } else {
+        keyword = []
+        degraded = degraded ?? { embedder_error: DEGRADED_MESSAGES.semantic_deadline, degraded_reason: 'semantic_deadline' }
+      }
+    }
     ranked = keyword
   }
   return { keyword, meaningHits, ranked, rankingScores, degraded }

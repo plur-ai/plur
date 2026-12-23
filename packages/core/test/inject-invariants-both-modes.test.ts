@@ -27,7 +27,7 @@ const rel = (over: Record<string, string[]>) => ({
   broader: [], narrower: [], related: [], conflicts: [], supersedes: [], superseded_by: [], ...over,
 })
 
-describe.each(['legacy', 'unified'] as const)('injection invariants — %s mode', (mode) => {
+describe.each(['unified'] as const)('injection invariants — %s mode', (mode) => {
   let dir: string
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), `plur-inv-${mode}-`)) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))

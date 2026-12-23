@@ -222,7 +222,7 @@ export class SuppressionMatcher {
 /** The fields of a memory, a save or a timeline entry that hold what somebody wrote. Ids, dates and counters are not text. */
 const TEXT_FIELDS = [
   'summary', 'context', 'rationale', 'source', 'domain', 'tags', 'contraindications', 'abstract', 'locked_reason', 'applies_when',
-  'dual_coding', 'knowledge_anchors', 'entities', 'measured_under', 'structured_data',
+  'dual_coding', 'knowledge_anchors', 'entities', 'measured_under', 'verticals', 'epistemic', 'reconsider_when', 'structured_data',
 ] as const
 
 function textsIn(value: unknown, into: string[], depth = 0): string[] {

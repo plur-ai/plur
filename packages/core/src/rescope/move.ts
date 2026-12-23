@@ -2,10 +2,12 @@
  * Single-engram rescope execution, move-record bookkeeping, and batch
  * finalization extracted from `plur/forget-rescope.ts`.
  */
+import * as fs from 'fs'
 import { randomUUID } from 'crypto'
 import { computeContentHash, sameContent } from '../content-hash.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { loadProjectedPackRows, packProjectionsPath } from '../plur/pack-projection.js'
 import {
   cloneInternalMeta,
   internalMetaOf,
@@ -28,6 +30,44 @@ import { safeOrigin } from '../store-expand.js'
 import type { RemoteStore } from '../store/remote-store.js'
 import { lacksContent, movedContent, unsentContent } from '../unsent-content.js'
 import { isStoredPrivate, STORED_PRIVATE_REASON } from '../visibility.js'
+
+async function removeSentFromProjectedStore(
+  plur: Plur,
+  remainingIds: string[],
+  replaced: Map<string, MoveSend[]>,
+): Promise<void> {
+  if (remainingIds.length === 0 || plur._remoteOnly) return
+  const projPath = packProjectionsPath(plur)
+  if (!fs.existsSync(projPath)) return
+  const remainingSet = new Set(remainingIds)
+  await plur._withStoreLock(projPath, async () => {
+    const fresh = await plur._storeAt(projPath).load()
+    let touched = false
+    for (const row of fresh) {
+      if (!remainingSet.has(row.id)) continue
+      removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
+      touched = true
+    }
+    if (touched) await plur._writeEngrams(projPath, fresh, { allowShrink: false })
+  })
+}
+
+async function applyReplacedRemovals(plur: Plur, replaced: Map<string, MoveSend[]>): Promise<void> {
+  if (replaced.size === 0) return
+  const updatedPrimary = new Set<string>()
+  await plur._withStoreLock(plur.paths.engrams, async () => {
+    const fresh = await plur._loadTargeted([...replaced.keys()])
+    const changed = fresh.filter(e => replaced.has(e.id))
+    for (const row of changed) {
+      removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
+      updatedPrimary.add(row.id)
+    }
+    await plur._updateEngrams(fresh, changed)
+  })
+  const remainingIds = [...replaced.keys()].filter(id => !updatedPrimary.has(id))
+  await removeSentFromProjectedStore(plur, remainingIds, replaced)
+  for (const [id, old] of replaced) forgetMove(plur.paths.root, id, old.map(m => m.key))
+}
 
 /** The local half of one engram's rescope, made later with the others. */
 export interface RescopeStep {
@@ -112,7 +152,9 @@ export async function recordRescopeMoves(
   opts: { keepLocal: boolean; includePrivate: boolean },
 ): Promise<Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>> {
   const sends = new Map<string, MoveSend & { again?: boolean; unsettled?: boolean }>()
-  const rows = (await plur._loadCached(plur.paths.engrams)).filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
+  const primaryRows = await plur._loadCached(plur.paths.engrams)
+  const projectedRows = await loadProjectedPackRows(plur)
+  const rows = [...primaryRows, ...projectedRows].filter(e => ids.includes(e.id) && e.status !== 'retired' && e.scope !== target)
   const replaced = new Map<string, MoveSend[]>()
   const record = (edit: Parameters<typeof editMoves>[1]): void => {
     try { editMoves(plur.paths.root, edit) } catch (err) { throw new Error(`Nothing was sent: the move could not be recorded. ${(err as Error).message}`) }
@@ -139,16 +181,45 @@ export async function recordRescopeMoves(
       sends.set(row.id, { ...send, again: same !== undefined, unsettled })
     }
   })
-  if (replaced.size > 0) {
-    await plur._withStoreLock(plur.paths.engrams, async () => {
-      const fresh = await plur._loadTargeted([...replaced.keys()])
-      const changed = fresh.filter(e => replaced.has(e.id))
-      for (const row of changed) removeSent(row, replaced.get(row.id)!, plur._now().toISOString())
-      await plur._updateEngrams(fresh, changed)
-    })
-    for (const [id, old] of replaced) forgetMove(plur.paths.root, id, old.map(m => m.key))
-  }
+  await applyReplacedRemovals(plur, replaced)
   return sends
+}
+
+async function applyOneProjectionStep(
+  fresh: Engram[],
+  step: RescopeStep,
+  changed: Set<RescopeStep>,
+  touched: Set<string>,
+): Promise<void> {
+  const at = fresh.findIndex(e => e.id === step.id)
+  if (at === -1) return
+  if (step.after !== undefined && ![...changed].some(s => s.id === step.after)) return
+  const row = structuredClone(fresh[at])
+  if (!(await step.change(row))) return
+  fresh[at] = row
+  changed.add(step)
+  touched.add(step.id)
+}
+
+async function applyStepsToProjectionStore(
+  plur: Plur,
+  steps: RescopeStep[],
+  changed: Set<RescopeStep>,
+): Promise<string[]> {
+  const remaining = steps.filter(s => !changed.has(s))
+  const projPath = packProjectionsPath(plur)
+  if (remaining.length === 0 || plur._remoteOnly || !fs.existsSync(projPath)) return []
+  let retired: string[] = []
+  await plur._withStoreLock(projPath, async () => {
+    const fresh = await plur._storeAt(projPath).load()
+    const touched = new Set<string>()
+    for (const step of remaining) await applyOneProjectionStep(fresh, step, changed, touched)
+    if (touched.size === 0) return
+    await plur._writeEngrams(projPath, fresh)
+    retired = fresh.filter(e => e.status === 'retired' && touched.has(e.id)).map(e => e.id)
+    await plur._syncIndex()
+  })
+  return retired
 }
 
 export async function finishRescopeBatch(
@@ -157,7 +228,8 @@ export async function finishRescopeBatch(
 ): Promise<{ results: RescopeResult[]; success: boolean }> {
   const steps = pending.filter((r): r is RescopeStep => 'change' in r)
   const changed = new Set<RescopeStep>()
-  let failed: Error | undefined
+  let primaryFailed: Error | undefined
+  let projFailed: Error | undefined
   let retired: string[] = []
   if (steps.length > 0) {
     try {
@@ -178,11 +250,23 @@ export async function finishRescopeBatch(
         await plur._syncIndex()
       })
     } catch (err) {
-      failed = err as Error
+      primaryFailed = err as Error
       changed.clear()
     }
+    if (!primaryFailed) {
+      const beforeProj = new Set(changed)
+      try {
+        const projRetired = await applyStepsToProjectionStore(plur, steps, changed)
+        if (projRetired.length > 0) retired = [...retired, ...projRetired]
+      } catch (err) {
+        projFailed = err as Error
+        for (const s of [...changed]) {
+          if (!beforeProj.has(s)) changed.delete(s)
+        }
+      }
+    }
   }
-  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), failed) : r)
+  const results = pending.map(r => 'change' in r ? r.done(changed.has(r), changed.has(r) ? undefined : (primaryFailed ?? projFailed)) : r)
   if (retired.length > 0) for (const message of plur._dropQuotes(retired)) logger.warning(`[plur] rescope: ${message}`)
   return { results, success: results.every(r => r.status !== 'error') }
 }
@@ -260,9 +344,9 @@ async function validateRescopeSource(
   lockedRefusal: (row: Engram) => RescopeResult | null,
 ): Promise<{ source: Engram } | { early: RescopeResult }> {
   const action = route === 'remote' ? ('remote_push' as const) : ('local_rewrite' as const)
-  // Rescope only ever moves a memory held in the local primary store; secondary/remote rows are never moved.
+  // Rescope only ever moves a memory held in the local primary or projected pack store; secondary/remote rows are never moved.
   const engrams = await plur._loadCached(plur.paths.engrams)
-  const source = engrams.find(e => e.id === id)
+  const source = engrams.find(e => e.id === id) ?? (await loadProjectedPackRows(plur)).find(e => e.id === id)
   if (!source) {
     const elsewhere = await plur.rowForChange(id)
     return {
@@ -448,6 +532,7 @@ async function rescopeOneRemote(
   if (refusedBy) return refusedBy
 
   const current = (await plur._loadTargeted([id])).find(e => e.id === id)
+    ?? (await loadProjectedPackRows(plur)).find(e => e.id === id)
   if (current && withdrawn(current)) return notMoved()
   if (!current || current.status === 'retired' || current.scope !== source.scope || textHash(movedContent(current)) !== send.content || textHash(movedContent(source)) !== send.content) {
     return {

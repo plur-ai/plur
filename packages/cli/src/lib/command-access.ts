@@ -29,7 +29,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   pin: 'gated', unpin: 'gated', pins: 'gated',
   // read
   recall: 'gated', inject: 'gated', list: 'gated', 'similarity-search': 'gated', timeline: 'gated',
-  provenance: 'gated', receipt: 'gated', ui: 'gated', dashboard: 'gated', audit: 'gated', manifest: 'gated',
+  provenance: 'gated', receipt: 'gated', ui: 'gated', dashboard: 'gated', graph: 'gated', audit: 'gated', manifest: 'gated',
   ext: 'gated',
   // move memories, or rewrite the store
   sync: 'gated', outbox: 'gated', upload: 'gated', restore: 'gated', checkpoint: 'gated',

@@ -182,38 +182,6 @@ anchors:
       marker.
     tests:
       - packages/core/test/pinned-quota.test.ts::a row cannot claim primary origin by shipping its own marker
-  packages/core/src/inject.ts#remainingAfterSections:
-    kind: guarantee
-    rule: The whole injection, including the consider pool and spreading activation, never exceeds the token budget.
-    lean:
-      - PlurSpec/ScopeInject.lean:total_le_budget
-      - PlurSpec/ScopeInject.lean:tokens_used_bound
-      - PlurSpec/ScopeInject.lean:sections_le_budget
-      - PlurSpec/ScopeInject.lean:pools_le_budget
-    tests:
-      - packages/core/test/formal-apply-budget-inject.test.ts::holds across budgets, including tiny ones
-      - packages/core/test/formal-inject-budget-sections.test.ts::holds across pinned shares and budgets
-    promises:
-      - INJ-2
-  packages/core/src/inject.ts#scoreEngram:
-    kind: guarantee
-    rule: >-
-      Under a project scope filter, personal scopes and scopes granted by mounted stores stay visible; only shared
-      scopes matching neither are excluded.
-    tests:
-      - packages/core/test/inject-scopes.test.ts::the mounted scope passes a project-scope VISIBILITY filter
-      - "packages/core/test/inject-scopes.test.ts::REGRESSION: without a mount the same group scope stays excluded"
-  packages/core/src/inject.ts#selectAndSpread:
-    kind: guarantee
-    rule: A visible pinned memory is delivered even when it shares no keywords with the task.
-    lean:
-      - PlurSpec/ScopeInject.lean:good_case_reachable
-      - PlurSpec/ScopeInject.lean:tokens_used_bound
-    tests:
-      - packages/core/test/inject.test.ts::pinned engram with no keyword overlap survives the minRelevance filter
-      - >-
-        packages/core/test/formal-inject-budget-sections.test.ts::pinned_ratio 1: pins fill the budget, the constraints
-        floor gets nothing more
   packages/core/src/inject.ts#pinAlwaysLoads:
     kind: guarantee
     rule: >-
@@ -1133,7 +1101,7 @@ anchors:
         packages/core/test/provenance.test.ts::fails closed on the schema default, as it already did on an unknown
         licence
       - packages/core/test/provenance.test.ts::never reports a proprietary memory as reusable
-  packages/core/src/provenance.ts#isWithheld:
+  packages/core/src/provenance-licenses.ts#isWithheld:
     kind: guarantee
     rule: >-
       A memory counts as not cleared to leave this machine when it is private, or when its scope stays on the machine
@@ -1271,7 +1239,7 @@ anchors:
     lean:
       - PlurSpec/RemoteHealth.lean:complete_means_reached
       - PlurSpec/RemoteHealth.lean:deadline_neutral
-  packages/core/src/remote-recall.ts#BudgetExpiry:
+  packages/core/src/remote-recall-dial.ts#BudgetExpiry:
     kind: guarantee
     rule: A timeout caused by this process's own blocked event loop is not counted against the server's breaker.
     tests:
@@ -1303,7 +1271,7 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::an HTTP 500 outcome detail carries the status only,
         never the server's text
-  packages/core/src/remote-recall.ts#MAX_STARVATION_CREDIT_MS:
+  packages/core/src/remote-recall-dial.ts#MAX_STARVATION_CREDIT_MS:
     kind: guarantee
     rule: Extra time credited for a blocked event loop is capped, so a starved request still ends.
     tests:
@@ -1413,6 +1381,15 @@ anchors:
       - packages/core/test/remote-recall.test.ts::403 requires 2 CONSECUTIVE before reading as revocation (forbidden)
     lean:
       - PlurSpec/RemoteHealth.lean:refusal_never_counts
+  packages/core/src/request-trigger.ts#requestTriggerHeaders:
+    kind: guarantee
+    rule: A trigger outside the fixed list is never sent to a team server; with no trigger, no X-Plur-Source header is sent.
+    tests:
+      - packages/core/test/request-trigger.test.ts::a value outside the list is not sent
+      - >-
+        packages/core/test/request-trigger.test.ts::a value outside the list (plain JavaScript caller) sends no source
+        header
+      - packages/core/test/request-trigger.test.ts::a recall with no trigger never reports a hook
   packages/core/src/remote-recall.ts#hookRemoteHeaderLine:
     kind: guarantee
     rule: Cooldown and unsupported states never print a line into a prompt header.
@@ -1484,7 +1461,7 @@ anchors:
       - >-
         packages/core/test/formal-remote-health-breaker.test.ts::never rejects: a rejection comes back as a result, a
         slow promise as not done
-  packages/core/src/remote-recall.ts#stampStoreRow:
+  packages/core/src/remote-recall-dial.ts#stampStoreRow:
     kind: guarantee
     rule: >-
       Loader markers on a remote row are set by the loader; any the row ships itself are dropped, so a server row cannot

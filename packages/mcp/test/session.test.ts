@@ -245,7 +245,7 @@ describe('Session & store tools', () => {
         '      last_accessed: "2026-01-01"',
         '',
       ].join('\n'))
-      await plur.installPack(packSource)
+      await plur.installPack(packSource, { acceptGlobal: true })
 
       const startResult = await callTool('plur_session_start', { task: 'write TypeScript code' }) as any
       const endResult = await callTool('plur_session_end', {

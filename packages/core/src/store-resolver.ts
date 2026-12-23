@@ -1,5 +1,4 @@
 import type { StoreEntry } from './schemas/config.js'
-import { personalStoreEntry } from './scope-target.js'
 import { normalizeEndpointUrl } from './store/remote-store.js'
 import { scopeOrg } from './remote-recall.js'
 import { PlurError } from './errors.js'
@@ -115,4 +114,25 @@ export function resolveScopeTarget(scope: string, stores: readonly StoreEntry[])
 
   const local = stores.find(s => !s.url && s.scope === scope)
   return local ? { kind: 'local', entry: local } : { kind: 'local' }
+}
+
+/**
+ * The ONE configured store a personal `user:` scope selects, or null (non-`user:`
+ * scopes never match). Candidates: exact scope matches, else case-folded ones (incl.
+ * Unicode folds). Preference is fail-safe — local path store, then writable url,
+ * then readonly url; config order breaks ties — so a remote is never chosen over a
+ * matching local. Used for read, write and own-namespace checks so they agree.
+ */
+export function personalStoreEntry<T extends { scope: string; url?: string; readonly?: boolean }>(
+  scope: string | null | undefined,
+  entries: readonly T[],
+): T | null {
+  if (!scope || !scope.toLowerCase().startsWith('user:')) return null
+  const rank = (e: T): number => (!e.url ? 0 : e.readonly !== true ? 1 : 2)
+  const best = (xs: readonly T[]): T | null =>
+    xs.reduce<T | null>((b, e) => (b === null || rank(e) < rank(b) ? e : b), null)
+  const exact = entries.filter(e => e.scope === scope)
+  if (exact.length > 0) return best(exact)
+  const folded = scope.toLowerCase()
+  return best(entries.filter(e => typeof e.scope === 'string' && e.scope.toLowerCase() === folded))
 }

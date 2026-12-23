@@ -1,5 +1,5 @@
 import { namespaceEngramId } from '../engrams.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'

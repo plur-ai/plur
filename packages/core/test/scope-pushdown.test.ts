@@ -16,7 +16,7 @@
  * pass-through).
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { buildFilterClause } from '../src/storage-postgres.js'
+import { buildPgFilterClause as buildFilterClause } from '../src/storage-pg-shared.js'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
@@ -329,16 +329,6 @@ describe('Plur read paths — permitted-scope pushdown', () => {
 })
 
 describe('LIKE metacharacters in a caller-supplied scope or domain', () => {
-  // `buildFilterClause` puts `filter.scope` and `filter.domain` into LIKE
-  // patterns. Unescaped, a caller's `%` WIDENS the match instead of narrowing
-  // it — verified against a live database: `{ domain: '%' }` returned every
-  // domain, and `{ scope: '%' }` returned engrams from two unrelated groups,
-  // which is precisely the segment-aware containment the #383 guard exists to
-  // enforce.
-  //
-  // Both adapters are checked, because the scope rules have drifted between the
-  // Postgres and PGLite copies before and that drift was an authorization
-  // bypass.
   it('a wildcard domain matches literally, not everything', () => {
     const { where, params } = buildFilterClause({ status: 'active', domain: '%' })
     expect(where).toMatch(/ESCAPE/)
@@ -348,7 +338,6 @@ describe('LIKE metacharacters in a caller-supplied scope or domain', () => {
   it('a wildcard scope matches literally, not across namespaces', () => {
     const { where, params } = buildFilterClause({ status: 'active', scope: '%' })
     expect(where).toMatch(/ESCAPE/)
-    // The equality arm keeps the raw value; the two LIKE arms are escaped.
     expect(params.filter(p => p === '\\%').length).toBe(2)
   })
 
@@ -363,25 +352,22 @@ describe('LIKE metacharacters in a caller-supplied scope or domain', () => {
   })
 })
 
-describe('buildFilterClause — mounted-scope visibility grants (#775)', () => {
+describe('buildPgFilterClause — mounted-scope visibility grants (#775)', () => {
   it('each grant appends one segment-aware containment triple to the visibility clause', () => {
     const { where, params } = buildFilterClause({
       scope: 'project:a',
       visibilityGrants: ['group:acme/eng'],
     })
-    // 3 params for the filter scope + 3 per grant, in order.
     expect(params).toEqual([
       'project:a', 'project:a', 'project:a',
       'group:acme/eng', 'group:acme/eng', 'group:acme/eng',
     ])
-    // Two LIKE arms per triple, all escaped.
     expect((where.match(/LIKE \$\d+ \|\| ':%' ESCAPE/g) ?? []).length).toBe(2)
     expect((where.match(/LIKE \$\d+ \|\| '\/%' ESCAPE/g) ?? []).length).toBe(2)
   })
 
   it('a wildcard grant matches literally, not across namespaces', () => {
     const { params } = buildFilterClause({ scope: 'project:a', visibilityGrants: ['group:%'] })
-    // The equality arm keeps the raw grant; both LIKE arms are escaped.
     expect(params.filter(p => p === 'group:%').length).toBe(1)
     expect(params.filter(p => p === 'group:\\%').length).toBe(2)
   })
@@ -395,8 +381,6 @@ describe('buildFilterClause — mounted-scope visibility grants (#775)', () => {
 
   it('grants never touch the scopes authorization clause', () => {
     const { where, params } = buildFilterClause({ scopes: [], visibilityGrants: ['group:acme/eng'] })
-    // The empty allow-list still compiles to `= ANY` over the empty array —
-    // matching nothing — and no grant parameter appears anywhere.
     expect(where).toContain('= ANY')
     expect(params).toEqual([[]])
   })

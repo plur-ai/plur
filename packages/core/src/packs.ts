@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { isTransientPackDir, loadEngrams, loadPack } from './engrams.js'
+import { loadEngrams } from './engrams.js'
+import { isTransientPackDir, loadPack } from './packs/load.js'
 import { withLock } from './file-lock.js'
 import { resolveInside } from './packs/collision.js'
 import { cleanupDownloadedPack, downloadAndExtractPack, isPackUrl } from './packs/download.js'
@@ -24,8 +25,20 @@ export { type PrivacyIssue, type PrivacyScanResult, containsEmail, sanitizePackE
 export { PackRegistryUnreadableError, type RegistryEntry } from './packs/registry.js'
 export { type PackProvenanceView, readPackProvenance } from './packs/provenance.js'
 export { PACK_TRUST_NOTE, type PackInfo, listPacks } from './packs/list.js'
+export {
+  type PackScopeGateResult,
+  type ProjectedPackMembership,
+  type ProjectionDiff,
+  buildProjectedEngram,
+  checkPackGlobalScopeGate,
+  comparePackVersions,
+  isPackProjected,
+  projectPackEngramsIntoRows,
+  projectedPackMembership,
+  retirePackProjectionsInRows,
+} from './packs/projection.js'
 export { type ConflictItem, type InstallOptions, type InstallProvenanceCounts, type InstallResult, type NeutralizedCounts, type PreviewResult }
-export { loadAllPacks } from './engrams.js'
+export { loadAllPacks } from './packs/load.js'
 export { isTransientPackDir }
 
 /**
@@ -82,7 +95,13 @@ export interface UninstallResult {
    * returned result is already proof of removal.
    */
   removed: true
+  /** Canonical on-disk directory basename under `packsDir` that was removed. */
+  dir: string
   engram_count: number
+  /** Manifest name of the uninstalled pack, used to retire projected rows. */
+  manifest_name?: string
+  /** Count of projected primary-store rows retired via tombstone on uninstall. */
+  retired_engrams?: number
 }
 
 export function uninstallPack(packsDir: string, name: string): UninstallResult {
@@ -112,10 +131,11 @@ export function uninstallPack(packsDir: string, name: string): UninstallResult {
     let manifestName: string | undefined
     try { manifestName = loadPack(packDir).manifest.name } catch {}
 
+    const dir = path.basename(packDir)
     // Remove this directory's row only, never another pack's baseline, under the same lock as rmSync.
-    removeFromRegistry(packsDir, path.basename(packDir), manifestName ?? path.basename(packDir))
+    removeFromRegistry(packsDir, dir, manifestName ?? dir)
     fs.rmSync(packDir, { recursive: true, force: true })
 
-    return { name, removed: true, engram_count: count }
+    return { name, dir, removed: true, engram_count: count, ...(manifestName ? { manifest_name: manifestName } : {}) }
   })
 }

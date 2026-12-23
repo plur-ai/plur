@@ -753,3 +753,9 @@ anchors:
       - "packages/mcp/test/init-is-plur-init.test.ts::writes what plur init writes, passes its flags on"
       - "packages/mcp/test/init-is-plur-init.test.ts::hooks an older plur-mcp init left are upgraded, each once"
       - "packages/mcp/test/init-claude-user-mcp-1561.test.ts::an unparseable ~/.claude.json is refused; neither file is touched"
+  packages/mcp/src/folder-gate.ts#resolveWorkspaceSubfolder:
+    kind: guarantee
+    rule: Refuses any folder hint outside the open workspace roots (including traversal and symlinks) and applies the same trust rules.
+    tests:
+      - "packages/mcp/test/git-origin-code-host-and-folder-1980.test.ts::refuses a folder hint outside workspace roots (direct path, traversal, and symlink escape)"
+      - "packages/mcp/test/git-origin-code-host-and-folder-1980.test.ts::keeps an untrusted checkout local even when folder hint points directly at it"

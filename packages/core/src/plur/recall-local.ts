@@ -17,14 +17,16 @@ import {
   storePrefix,
 } from '../engrams.js'
 import { feedbackShare } from '../feedback-order.js'
+import { roundStrength, type AssociationChange } from '../association-history.js'
 import { extendCorpusStats, ftsTokenize, searchEngramsScored } from '../fts.js'
 import {
   assembleRrfHybridResult,
+  elapsedMs,
   hybridSearchWithMeta,
   type HybridSearchResult,
   type RerankOptions,
 } from '../hybrid-search.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
 import { isQueryRewriteDisabled, rewriteLexicalQuery } from '../intent/index.js'
 import { originalIdOf, packNameOf, storeScopeOf } from '../internal-meta.js'
 import { logger } from '../logger.js'
@@ -114,6 +116,7 @@ export async function pgliteHybridRecall(
   if (filtered.length === 0) {
     return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
   }
+  const startedAt = performance.now()
   const { embed } = await import('../embeddings.js')
   const queryVec = plur._embeddingsDisabled ? null : await embed(query, 'query')
   const status = plur.embedderStatus()
@@ -124,6 +127,7 @@ export async function pgliteHybridRecall(
   const embLimit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 2)
   let pgHits: Engram[] = []
   const cosine = new Map<string, number>()
+  const vecStart = performance.now()
   try {
     const allowed = new Map<string, Engram>(filtered.map(e => [e.id, e]))
     const hits = await plur._permittedVectorHits(n => plur.pgliteAdapter!.searchVector(queryVec, n, {
@@ -137,12 +141,15 @@ export async function pgliteHybridRecall(
     logger.warning(`[plur] PGLite searchVector failed in hybrid: ${(err as Error).message}.`)
     return hybridSearchWithMeta(filtered, query, limit, plur.paths.root, rerank, { now: plur._now() })
   }
+  const vector_ms = elapsedMs(vecStart)
   if (pgHits.length === 0) {
     return hybridSearchWithMeta(filtered, query, limit, plur.paths.root, rerank, { now: plur._now() })
   }
   const bm25Limit = Math.min(filtered.length, wantReranker ? Math.max(limit * 3, 50) : limit * 3)
   const lexicalQuery = isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query)
+  const kwStart = performance.now()
   const bm25Hits = searchEngramsScored(filtered, lexicalQuery, bm25Limit)
+  const keyword_ms = elapsedMs(kwStart)
   return await assembleRrfHybridResult({
     query,
     limit,
@@ -151,6 +158,8 @@ export async function pgliteHybridRecall(
     closeness: cosine,
     mode: status.disabled ? 'bm25-only' : 'hybrid',
     rerank,
+    timings: { vector_ms, keyword_ms },
+    startedAt,
   })
 }
 
@@ -240,20 +249,23 @@ export async function primaryHybridRecall(
   onKeyword?: (engrams: Engram[]) => void,
   legsOpts?: PrimaryHybridExtra,
 ): Promise<{ result: HybridSearchResult } | { fallback: DegradedReason | null }> {
+  const startedAt = performance.now()
   const wantReranker = rerank?.reranker && !isRerankerOff(rerank.reranker)
   const embLimit = wantReranker ? Math.max(limit * 3, 50) : limit * 2
   const bm25Limit = wantReranker ? Math.max(limit * 3, 50) : limit * 3
   const lexicalQuery = legsOpts?.lexicalQuery ?? (isQueryRewriteDisabled() ? query : rewriteLexicalQuery(query))
 
   const keywordEarly = (async () => {
+    const kwStart = performance.now()
     const outsiders = await plur._engramsOutsidePrimaryStore(options)
     let scores: ReadonlyMap<string, number> = new Map()
     const keyword = await plur._primaryKeywordLeg(adapter, lexicalQuery, bm25Limit, options, outsiders, s => { scores = s })
     onKeyword?.(keyword)
-    return { outsiders, keyword, scores }
+    return { outsiders, keyword, scores, keyword_ms: elapsedMs(kwStart) }
   })()
   keywordEarly.catch(() => {})
 
+  const vecStart = performance.now()
   const { embed } = await import('../embeddings.js')
   const queryVec = plur._embeddingsDisabled ? null : await embed(query, 'query')
   if (!queryVec) return { fallback: null }
@@ -283,9 +295,10 @@ export async function primaryHybridRecall(
     const primaryScored: SimilarityResult[] = hits.map(h => ({ engram: h.engram, score: Math.max(0, Math.min(1, h.score)) }))
     if (primaryScored.length === 0 && !gated) return { fallback: null }
 
-    const { outsiders, keyword, scores } = await keywordEarly
+    const { outsiders, keyword, scores, keyword_ms } = await keywordEarly
     const extra = await plur._servedRows(outsiders, options)
     const outsiderScored = extra.length > 0 ? await embeddingSearchWithScores(extra, query, embLimit, plur.paths.root) : []
+    const vector_ms = elapsedMs(vecStart)
     const meaningScored = [...primaryScored, ...outsiderScored].sort((a, b) => b.score - a.score).slice(0, embLimit)
     legsOpts?.onLegs?.(keyword, meaningScored)
     const result = await assembleRrfHybridResult({
@@ -297,6 +310,8 @@ export async function primaryHybridRecall(
       mode: 'hybrid',
       rerank,
       onFused,
+      timings: { vector_ms, keyword_ms },
+      startedAt,
     })
     return { result }
   } catch (err) {
@@ -395,13 +410,16 @@ export async function filterEngramsForRead(
 ): Promise<Engram[]> {
   let engrams: Engram[]
   if (plur.indexedStorage && !plur._remoteOnly) {
-    engrams = await plur.indexedStorage.loadFiltered({
+    const indexed = await plur.indexedStorage.loadFiltered({
       status: 'active',
       scope: options?.scope,
       scopes: options?.scopes,
       visibilityGrants: plur._grantedScopes(),
       domain: options?.domain,
     })
+    const seen = new Set(indexed.map(e => e.id))
+    const outsiders = (await plur._engramsOutsidePrimaryStore(options)).filter(e => !seen.has(e.id))
+    engrams = [...indexed, ...outsiders]
   } else {
     const adapter = plur._remoteOnly ? null : plur._primaryQueryAdapter()
     if (adapter && typeof adapter.loadFiltered === 'function' && !plur.pgliteAdapter) {
@@ -432,7 +450,8 @@ function updateCoAccessEdges(
   results: Engram[],
   today: string,
   touched: Map<string, Engram>,
-): void {
+): AssociationChange[] {
+  const changes: AssociationChange[] = []
   const topHalf = results.slice(0, Math.max(2, Math.ceil(results.length / 2)))
   const topIds = topHalf.map(e => e.id)
   for (const sourceId of topIds) {
@@ -443,15 +462,20 @@ function updateCoAccessEdges(
       if (targetId === sourceId) continue
       const existing = source.associations.find(a => a.type === 'co_accessed' && a.target === targetId)
       if (existing) {
+        const was = roundStrength(existing.strength)
         existing.strength = Math.min(0.95, existing.strength + 0.05)
+        const now = roundStrength(existing.strength)
+        if (now !== was) changes.push([sourceId, targetId, was, now])
         existing.updated_at = today
         touched.set(source.id, source)
       } else if (source.associations.filter(a => a.type === 'co_accessed').length < 5) {
         source.associations.push({ target_type: 'engram', target: targetId, type: 'co_accessed', strength: 0.3, updated_at: today })
+        changes.push([sourceId, targetId, null, 0.3])
         touched.set(source.id, source)
       }
     }
   }
+  return changes
 }
 
 export async function reactivateRecallResults(
@@ -493,12 +517,17 @@ export async function reactivateRecallResults(
         touched.set(e.id, e)
       }
     }
+    let linkChanges: AssociationChange[] = []
     if (results.length >= 2 && plur.config.injection?.co_access !== false) {
-      updateCoAccessEdges(allEngrams, results, today, touched)
+      linkChanges = updateCoAccessEdges(allEngrams, results, today, touched)
     }
     if (touched.size === 0 || tooLate()) return
     if (canTarget) await store.updateMany!([...touched.values()])
     else await plur._writeEngrams(plur.paths.engrams, allEngrams)
+    // After the store write: the log tells what the store holds.
+    if (linkChanges.length > 0) {
+      plur._appendHistory({ event: 'associations_changed', engram_id: '', timestamp: plur._now().toISOString(), data: { links: linkChanges } })
+    }
     await plur._syncIndex()
   }, lockOptions)
 
@@ -530,7 +559,11 @@ export async function hybridCandidatesForRead(
         visibilityGrants: plur._grantedScopes(),
         ...readerFilter(options),
       })
-      if (narrowed.exhausted) return await plur._servedRows(narrowed.rows, options)
+      if (narrowed.exhausted) {
+        const seen = new Set(narrowed.rows.map(e => e.id))
+        const outsiders = (await plur._engramsOutsidePrimaryStore(options)).filter(e => !seen.has(e.id))
+        return await plur._servedRows([...narrowed.rows, ...outsiders], options)
+      }
     } catch { /* fallback to in-memory read */ }
   }
   return await plur._filterEngrams(options)

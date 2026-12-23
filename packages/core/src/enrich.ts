@@ -29,6 +29,7 @@
  * model itself.
  */
 import type { Engram } from './schemas/engram.js'
+import { MAX_JSON_EXTENSION_DEPTH, sanitizeBoundedJsonValue } from './verticals.js'
 
 export const ENRICH_KINDS = ['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson'] as const
 export type EngramKind = (typeof ENRICH_KINDS)[number]
@@ -59,13 +60,35 @@ export const ENRICHER_VERSION = 'plur-enrich-1'
 export const MAX_STRUCTURED_BODY_CHARS = 2000
 /** Longest stated outcome. An outcome is a word or a phrase, not a story. */
 export const MAX_OUTCOME_CHARS = 200
+/** Maximum UTF-8 byte size of a single custom key in `structured_data`. */
+export const MAX_CUSTOM_STRUCTURED_KEY_BYTES = 8 * 1024
+/** Maximum total keys allowed in caller-supplied `structured_data`. */
+export const MAX_STRUCTURED_DATA_KEYS = 32
+/** Maximum aggregate UTF-8 byte size of caller-supplied `structured_data`. */
+export const MAX_STRUCTURED_DATA_TOTAL_BYTES = 32 * 1024
+/** Maximum nesting depth of a custom value in `structured_data`. */
+export const MAX_CUSTOM_STRUCTURED_DEPTH = MAX_JSON_EXTENSION_DEPTH
 
-/** The `structured_data` a write may supply. */
+/** Top-level `structured_data` keys reserved by PLUR (in addition to all `_`-prefixed keys). */
+export const RESERVED_STRUCTURED_DATA_KEYS: ReadonlySet<string> = new Set([
+  'pin_request',
+  'enrichment',
+  'pack_tombstone',
+  'meta',
+  'extraction',
+  'consolidation',
+  'original_statement',
+  'constructor',
+  'prototype',
+])
+
+/** The `structured_data` a write may supply: validated core fields plus bounded custom domain keys. */
 export interface LearnStructuredData {
   body?: string
   kind?: EngramKind
   /** `success` / `failure`, or a short phrase when the source states something more specific. */
   outcome?: string
+  [key: string]: unknown
 }
 
 /** Thrown for a `structured_data` that does not validate. */
@@ -76,53 +99,108 @@ export class StructuredDataError extends TypeError {
   }
 }
 
+function validateCustomStructuredValue(
+  key: string,
+  value: unknown,
+  extraReservedKeys?: ReadonlySet<string>,
+): unknown {
+  if (key.startsWith('_')) {
+    throw new StructuredDataError(`"${key}" is reserved for PLUR's own bookkeeping`)
+  }
+  if (RESERVED_STRUCTURED_DATA_KEYS.has(key)) {
+    throw new StructuredDataError(`"${key}" is reserved by PLUR`)
+  }
+  if (extraReservedKeys?.has(key)) {
+    throw new StructuredDataError(`"${key}" is reserved for extension "${key}"`)
+  }
+  const clean = sanitizeBoundedJsonValue(
+    value,
+    `key "${key}"`,
+    MAX_CUSTOM_STRUCTURED_DEPTH,
+    msg => new StructuredDataError(msg),
+  )
+  const bytes = Buffer.byteLength(JSON.stringify(clean), 'utf8')
+  if (bytes > MAX_CUSTOM_STRUCTURED_KEY_BYTES) {
+    throw new StructuredDataError(
+      `key "${key}" is ${bytes} bytes; keep each custom key under ${MAX_CUSTOM_STRUCTURED_KEY_BYTES} bytes`,
+    )
+  }
+  return clean
+}
+
+function validateBodyField(value: unknown): string | undefined {
+  if (typeof value !== 'string') throw new StructuredDataError('body must be a string')
+  const body = value.trim()
+  if (body.length > MAX_STRUCTURED_BODY_CHARS) {
+    throw new StructuredDataError(`body is ${body.length} characters; keep it under ${MAX_STRUCTURED_BODY_CHARS} (about 300 tokens) — split the memory or link the source instead`)
+  }
+  return body || undefined
+}
+
+function validateOutcomeField(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new StructuredDataError('outcome must be a non-empty string')
+  const outcome = value.trim()
+  if (outcome.length > MAX_OUTCOME_CHARS) throw new StructuredDataError(`outcome must be under ${MAX_OUTCOME_CHARS} characters`)
+  // A one-word outcome must be one of the two the router understands;
+  // anything longer is a stated result ("p95 fell to 2 s") kept verbatim.
+  if (!/\s/.test(outcome) && !(OUTCOMES as readonly string[]).includes(outcome.toLowerCase())) {
+    throw new StructuredDataError(`a one-word outcome must be ${OUTCOMES.join(' or ')}`)
+  }
+  return !/\s/.test(outcome) ? outcome.toLowerCase() : outcome
+}
+
+function assignStructuredField(
+  out: LearnStructuredData,
+  key: string,
+  value: unknown,
+  extraReservedKeys?: ReadonlySet<string>,
+): void {
+  if (key === 'body') {
+    const body = validateBodyField(value)
+    if (body) out.body = body
+    return
+  }
+  if (key === 'kind') {
+    if (typeof value !== 'string' || !(ENRICH_KINDS as readonly string[]).includes(value)) {
+      throw new StructuredDataError(`kind must be one of ${ENRICH_KINDS.join(', ')}`)
+    }
+    out.kind = value as EngramKind
+    return
+  }
+  if (key === 'outcome') {
+    out.outcome = validateOutcomeField(value)
+    return
+  }
+  out[key] = validateCustomStructuredValue(key, value, extraReservedKeys)
+}
+
 /**
  * Validate a write's `structured_data`; returns a clean copy (only the keys
- * present) or undefined. Throws {@link StructuredDataError}.
+ * present) or undefined. Core keys (`body`, `kind`, `outcome`) are strictly
+ * validated; custom JSON keys are preserved within depth, count, and byte limits;
+ * `_`-prefixed, reserved PLUR, and known extension slot keys are rejected.
+ * Throws {@link StructuredDataError}.
  */
-export function validateLearnStructuredData(sd: unknown): LearnStructuredData | undefined {
+export function validateLearnStructuredData(
+  sd: unknown,
+  opts?: { extraReservedKeys?: ReadonlySet<string> },
+): LearnStructuredData | undefined {
   if (sd === undefined || sd === null) return undefined
-  if (typeof sd !== 'object' || Array.isArray(sd)) throw new StructuredDataError('must be an object with body, kind and/or outcome')
-  const out: LearnStructuredData = {}
-  for (const [key, value] of Object.entries(sd as Record<string, unknown>)) {
-    if (value === undefined) continue
-    switch (key) {
-      case 'body': {
-        if (typeof value !== 'string') throw new StructuredDataError('body must be a string')
-        const body = value.trim()
-        if (body.length > MAX_STRUCTURED_BODY_CHARS) {
-          throw new StructuredDataError(`body is ${body.length} characters; keep it under ${MAX_STRUCTURED_BODY_CHARS} (about 300 tokens) — split the memory or link the source instead`)
-        }
-        if (body) out.body = body
-        break
-      }
-      case 'kind':
-        if (typeof value !== 'string' || !(ENRICH_KINDS as readonly string[]).includes(value)) {
-          throw new StructuredDataError(`kind must be one of ${ENRICH_KINDS.join(', ')}`)
-        }
-        out.kind = value as EngramKind
-        break
-      case 'outcome': {
-        if (typeof value !== 'string' || !value.trim()) throw new StructuredDataError('outcome must be a non-empty string')
-        const outcome = value.trim()
-        if (outcome.length > MAX_OUTCOME_CHARS) throw new StructuredDataError(`outcome must be under ${MAX_OUTCOME_CHARS} characters`)
-        // A one-word outcome must be one of the two the router understands;
-        // anything longer is a stated result ("p95 fell to 2 s") kept verbatim.
-        if (!/\s/.test(outcome) && !(OUTCOMES as readonly string[]).includes(outcome.toLowerCase())) {
-          throw new StructuredDataError(`a one-word outcome must be ${OUTCOMES.join(' or ')}`)
-        }
-        out.outcome = !/\s/.test(outcome) ? outcome.toLowerCase() : outcome
-        break
-      }
-      default:
-        throw new StructuredDataError(
-          key.startsWith('_')
-            ? `"${key}" is reserved for PLUR's own bookkeeping`
-            : `unknown key "${key}"; a write may set body, kind and outcome`,
-        )
-    }
+  if (typeof sd !== 'object' || Array.isArray(sd)) throw new StructuredDataError('must be an object')
+  const entries = Object.entries(sd as Record<string, unknown>).filter(([, v]) => v !== undefined)
+  if (entries.length > MAX_STRUCTURED_DATA_KEYS) {
+    throw new StructuredDataError(`at most ${MAX_STRUCTURED_DATA_KEYS} keys allowed (got ${entries.length})`)
   }
-  return Object.keys(out).length > 0 ? out : undefined
+  const out: LearnStructuredData = {}
+  for (const [key, value] of entries) assignStructuredField(out, key, value, opts?.extraReservedKeys)
+  if (Object.keys(out).length === 0) return undefined
+  const totalBytes = Buffer.byteLength(JSON.stringify(out), 'utf8')
+  if (totalBytes > MAX_STRUCTURED_DATA_TOTAL_BYTES) {
+    throw new StructuredDataError(
+      `total size is ${totalBytes} bytes; keep structured_data under ${MAX_STRUCTURED_DATA_TOTAL_BYTES} bytes`,
+    )
+  }
+  return out
 }
 
 // --- enrichment ---------------------------------------------------------

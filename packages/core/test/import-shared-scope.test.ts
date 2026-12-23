@@ -4,7 +4,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
-import { runImport } from '../src/importers/engine.js'
+import { runImport } from '../../ext-importers/src/index.js'
 
 /**
  * Owner decision F1 (2026-09-29, round-2 board): the importer follows A1. A

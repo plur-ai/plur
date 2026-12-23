@@ -23,13 +23,12 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
-import { Plur } from '../src/index.js'
-import type { Engram } from '../src/schemas/engram.js'
+import { Plur, pinRequestOf, type Engram } from '../src/index.js'
 import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/embeddings.js'
 import { ChangeConflictError } from '../src/change-journal.js'
 import { ConsolidateApplyDisabledError, ConsolidateTrialRequiredError, type ConsolidationPlan } from '../src/consolidate.js'
+import { consolidateApply, consolidatePlan } from '../src/consolidate-runner.js'
 import { axis, near } from './fixtures/consolidate-vectors.js'
-import { pinRequestOf } from '../src/pin-policy.js'
 
 const DIM = 32
 
@@ -107,12 +106,12 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Release notes name every behaviour change', v: axis(1, DIM) },
     ])
     const { llm } = mergingModel()
-    const plan = await plur.consolidatePlan({ llm })
+    const plan = await consolidatePlan(plur, { llm })
     expect(plan.clusters.length).toBe(1)
     expect(plan.clusters[0].members.map(m => m.id).sort()).toEqual([a.id, b.id].sort())
     expect(plan.clusters[0].decision).toBe('merge')
 
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     expect(res.applied.length).toBe(1)
     const { merged_id, change_id } = res.applied[0]
     const merged = (await plur.getById(merged_id))!
@@ -140,15 +139,15 @@ describe('plur consolidate: plan, apply, undo', () => {
     const first = (await plur.list())[0]
     await plur.updateEngramAsync(first)
     const before = storeBytes()
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     expect(storeBytes()).not.toBe(before)
     await plur.undoChange(res.applied[0].change_id)
     expect(storeBytes()).toBe(before)
 
     // Apply again (a fresh plan), then drift the merged engram: undo refuses.
-    const plan2 = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res2 = await plur.consolidateApply(plan2, { limit: 1 })
+    const plan2 = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res2 = await consolidateApply(plur, plan2, { limit: 1 })
     const merged = (await plur.getById(res2.applied[0].merged_id))!
     await plur.updateEngramAsync({ ...merged, statement: 'Someone edited this afterwards' })
     const drifted = storeBytes()
@@ -171,8 +170,8 @@ describe('plur consolidate: plan, apply, undo', () => {
       relations: { broader: [], narrower: [], related: [a.id], conflicts: [], supersedes: [], superseded_by: [] },
       associations: [{ target_type: 'engram', target: b.id, strength: 0.4, type: 'semantic' }],
     })
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     const m = res.applied[0].merged_id
     const merged = (await plur.getById(m))!
     expect(merged.relations?.related).toEqual([x.id])
@@ -200,8 +199,8 @@ describe('plur consolidate: plan, apply, undo', () => {
       activation: { ...rb.activation, retrieval_strength: 0.6, frequency: 7 },
       feedback_signals: { positive: 1, negative: 2, neutral: 3 },
     })
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     const merged = (await plur.getById(res.applied[0].merged_id))!
     expect(merged.injection_count).toBe(8)
     expect(merged.write_count).toBe(3)
@@ -215,18 +214,18 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Never commit secrets to the repository', v: axis(0, DIM), pinned: true },
       { s: 'Never put secrets in a commit', v: near(axis(0, DIM), 5, 0.95) },
     ])
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     const cl = plan.clusters[0]
     expect(cl.requires_owner_approval).toBe(true)
     expect(cl.protected_reasons).toEqual(expect.arrayContaining(['pinned', 'prohibition']))
     expect(cl.approved).toBe(false)
 
-    const skipped = await plur.consolidateApply(plan, { limit: 1 })
+    const skipped = await consolidateApply(plur, plan, { limit: 1 })
     expect(skipped.applied).toEqual([])
     expect(skipped.skipped[0]).toMatchObject({ cluster_id: cl.id, reason: 'needs_approval' })
 
     const approved: ConsolidationPlan = { ...plan, clusters: [{ ...cl, approved: true }] }
-    const res = await plur.consolidateApply(approved, { limit: 1 })
+    const res = await consolidateApply(plur, approved, { limit: 1 })
     const merged = (await plur.getById(res.applied[0].merged_id))!
     expect(merged.pinned).toBeFalsy()
     // One pin_request shape (pin-policy's), so `plur pins review` lists it.
@@ -248,7 +247,7 @@ describe('plur consolidate: plan, apply, undo', () => {
     const row = (await plur.getById(b.id))!
     await plur.updateEngramAsync({ ...row, rationale: 'A missed migration took the API down', structured_data: { body: 'Pitfall: the staging migrator times out after 60s' } } as Engram)
     const model = mergingModel()
-    await plur.consolidatePlan({ llm: model.llm })
+    await consolidatePlan(plur, { llm: model.llm })
     expect(model.calls[0]).toContain(JSON.stringify('A missed migration took the API down'))
     expect(model.calls[0]).toContain(JSON.stringify('Pitfall: the staging migrator times out after 60s'))
   })
@@ -263,10 +262,10 @@ describe('plur consolidate: plan, apply, undo', () => {
     await plur.updateEngramAsync({ ...ra, activation: { ...ra.activation, retrieval_strength: 0.99 } })
     const rb = (await plur.getById(b.id))!
     await plur.updateEngramAsync({ ...rb, rationale: 'The changelog generator keys on the tag' } as Engram)
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     expect(plan.clusters[0].requires_owner_approval).toBe(true)
     expect(plan.clusters[0].protected_reasons).toContain('member_content')
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     expect(res.skipped[0]).toMatchObject({ reason: 'needs_approval' })
   })
 
@@ -279,8 +278,8 @@ describe('plur consolidate: plan, apply, undo', () => {
     await plur.updateEngramAsync({ ...ra, visibility: 'public', activation: { ...ra.activation, retrieval_strength: 0.99 } })
     const rb = (await plur.getById(b.id))!
     await plur.updateEngramAsync({ ...rb, visibility: 'private' })
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     expect((await plur.getById(res.applied[0].merged_id))!.visibility).toBe('private')
   })
 
@@ -296,8 +295,8 @@ describe('plur consolidate: plan, apply, undo', () => {
     config(`consolidate:\n  apply_enabled: true\nstores:\n  - path: ${teamPath}\n    scope: project:team\n    shared: false\n    readonly: false\n`)
     plur = new Plur({ path: dir, autoDiscover: false })
     installStub(vectors)
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
-    const res = await plur.consolidateApply(plan, { limit: 1 })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
+    const res = await consolidateApply(plur, plan, { limit: 1 })
     expect(res.applied).toHaveLength(1)
     // The row is named by its namespaced id (the store it lives in).
     expect(res.applied[0].still_referencing).toHaveLength(1)
@@ -311,12 +310,12 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Use UTC timestamps in logs', v: axis(0, DIM) },
       { s: 'Log timestamps in UTC', v: near(axis(0, DIM), 5, 0.95) },
     ])
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     const leaky: ConsolidationPlan = { ...plan, clusters: [{ ...plan.clusters[0], merged_statement: 'Use UTC in logs; key AKIAIOSFODNN7EXAMPLE' }] }
-    const refused = await plur.consolidateApply(leaky, { limit: 1 })
+    const refused = await consolidateApply(plur, leaky, { limit: 1 })
     expect(refused.skipped[0]).toMatchObject({ reason: 'sensitive' })
     const multi: ConsolidationPlan = { ...plan, clusters: [{ ...plan.clusters[0], merged_statement: 'Use UTC timestamps\r\nin every log line\u2029always' }] }
-    const res = await plur.consolidateApply(multi, { limit: 1 })
+    const res = await consolidateApply(plur, multi, { limit: 1 })
     expect((await plur.getById(res.applied[0].merged_id))!.statement).toBe('Use UTC timestamps in every log line always')
   })
 
@@ -332,21 +331,21 @@ describe('plur consolidate: plan, apply, undo', () => {
       await plur.updateEngramAsync({ ...row, attribution: { ...(row.attribution ?? {}), asserted_by: who } } as Engram)
     }
     await by(a.id, 'alice'); await by(b.id, 'alice'); await by(c.id, 'bob')
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     expect(plan.clusters).toHaveLength(1)
     expect(plan.clusters[0].members.map(m => m.id).sort()).toEqual([a.id, b.id].sort())
     // A hand-edited plan adds bob's row to alice's cluster.
     const cRow = (await plur.getById(c.id))!
     const forged: ConsolidationPlan = { ...plan, clusters: [{ ...plan.clusters[0], members: [...plan.clusters[0].members, { ...plan.clusters[0].members[0], id: c.id, statement: cRow.statement, statement_hash: (cRow as any).content_hash ?? plan.clusters[0].members[0].statement_hash }] }] }
-    const { computeContentHash } = await import('../src/content-hash.js')
+    const { computeContentHash } = await import('@plur-ai/core')
     forged.clusters[0].members[2].statement_hash = computeContentHash(cRow.statement)
-    const refused = await plur.consolidateApply(forged, { limit: 1 })
+    const refused = await consolidateApply(plur, forged, { limit: 1 })
     expect(refused.applied).toEqual([])
     expect(refused.skipped[0]).toMatchObject({ reason: 'drifted' })
     expect(refused.skipped[0].detail).toMatch(/author/)
     // The author of a member changed after the plan: refused too.
     await by(b.id, 'mallory')
-    const drifted = await plur.consolidateApply(plan, { limit: 1 })
+    const drifted = await consolidateApply(plur, plan, { limit: 1 })
     expect(drifted.applied).toEqual([])
     expect(drifted.skipped[0].detail).toMatch(/author/)
   })
@@ -358,9 +357,9 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Use UTC timestamps in logs', v: axis(0, DIM) },
       { s: 'Log timestamps in UTC', v: near(axis(0, DIM), 5, 0.95) },
     ])
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     const before = storeBytes()
-    await expect(plur.consolidateApply(plan, { limit: 1 })).rejects.toBeInstanceOf(ConsolidateApplyDisabledError)
+    await expect(consolidateApply(plur, plan, { limit: 1 })).rejects.toBeInstanceOf(ConsolidateApplyDisabledError)
     expect(storeBytes()).toBe(before)
   })
 
@@ -371,12 +370,12 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Name branches after the issue number', v: axis(1, DIM) },
       { s: 'Branch names carry the issue number', v: near(axis(1, DIM), 6, 0.95) },
     ])
-    const plan = await plur.consolidatePlan({ llm: mergingModel().llm })
+    const plan = await consolidatePlan(plur, { llm: mergingModel().llm })
     expect(plan.clusters.length).toBe(2)
-    await expect(plur.consolidateApply(plan, {})).rejects.toBeInstanceOf(ConsolidateTrialRequiredError)
-    const trial = await plur.consolidateApply(plan, { limit: 1 })
+    await expect(consolidateApply(plur, plan, {})).rejects.toBeInstanceOf(ConsolidateTrialRequiredError)
+    const trial = await consolidateApply(plur, plan, { limit: 1 })
     expect(trial.applied.length).toBe(1)
-    const rest = await plur.consolidateApply(plan, {})
+    const rest = await consolidateApply(plur, plan, {})
     expect(rest.applied.length).toBe(1)
     expect(rest.skipped.some(s => s.reason === 'already_applied')).toBe(true)
   })
@@ -387,16 +386,16 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'The staging server listens on port 8081', v: near(axis(0, DIM), 5, 0.88) },
     ])
     const before = storeBytes()
-    const noModel = await plur.consolidatePlan({})
+    const noModel = await consolidatePlan(plur, {})
     expect(noModel.clusters.length).toBe(1)
     expect(noModel.clusters[0].decision).toBe('pending')
-    const r0 = await plur.consolidateApply(noModel, { limit: 1 })
+    const r0 = await consolidateApply(plur, noModel, { limit: 1 })
     expect(r0.applied).toEqual([])
     expect(r0.skipped[0].reason).toBe('not_decided')
 
-    const split = await plur.consolidatePlan({ llm: mergingModel({ splitIf: s => s.some(x => x.includes('8081')) }).llm })
+    const split = await consolidatePlan(plur, { llm: mergingModel({ splitIf: s => s.some(x => x.includes('8081')) }).llm })
     expect(split.clusters[0].decision).toBe('split')
-    const r1 = await plur.consolidateApply(split, { limit: 1 })
+    const r1 = await consolidateApply(plur, split, { limit: 1 })
     expect(r1.applied).toEqual([])
     expect(storeBytes()).toBe(before)
   })
@@ -409,7 +408,7 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Commit messages are written in English', v: near(axis(1, DIM), 6, 0.97), scope: 'project:other' },
     ])
     const { llm, calls } = mergingModel()
-    const plan = await plur.consolidatePlan({ llm })
+    const plan = await consolidatePlan(plur, { llm })
     expect(plan.clusters).toEqual([])
     expect(plan.stats.mixed_polarity).toBe(1)
     expect(calls.length).toBe(0)
@@ -422,8 +421,8 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Name branches after the issue number', v: axis(1, DIM) },
     ])
     const now = new Date('2026-11-10T03:00:00Z')
-    const p1 = await plur.consolidatePlan({ nightly: true, now, sampleSize: 2 })
-    const p2 = await plur.consolidatePlan({ nightly: true, now, sampleSize: 2 })
+    const p1 = await consolidatePlan(plur, { nightly: true, now, sampleSize: 2 })
+    const p2 = await consolidatePlan(plur, { nightly: true, now, sampleSize: 2 })
     expect(p1.seed).toBe('2026-11-10')
     expect(p1.nightly?.sampled_ids).toEqual(p2.nightly?.sampled_ids)
     expect(p1.nightly?.sampled_ids.length).toBe(2)
@@ -435,12 +434,12 @@ describe('plur consolidate: plan, apply, undo', () => {
       { s: 'Use UTC timestamps in logs', v: axis(0, DIM) },
       { s: 'Log timestamps in UTC', v: near(axis(0, DIM), 5, 0.95) },
     ])
-    const first = await plur.consolidatePlan({ nightly: true, now: new Date('2026-11-09T03:00:00Z'), llm: mergingModel().llm, sampleSize: 0 })
+    const first = await consolidatePlan(plur, { nightly: true, now: new Date('2026-11-09T03:00:00Z'), llm: mergingModel().llm, sampleSize: 0 })
     expect(first.progress.complete).toBe(true)
     // The next night the model fails: the plan is unfinished.
-    const failed = await plur.consolidatePlan({ nightly: true, now: new Date('2026-11-10T03:00:00Z'), llm: mergingModel({ failAfter: 0 }).llm, sampleSize: 0 })
+    const failed = await consolidatePlan(plur, { nightly: true, now: new Date('2026-11-10T03:00:00Z'), llm: mergingModel({ failAfter: 0 }).llm, sampleSize: 0 })
     expect(failed.nightly?.changed_since).toBe('2026-11-09T03:00:00.000Z')
-    const next = await plur.consolidatePlan({ nightly: true, now: new Date('2026-11-11T03:00:00Z'), sampleSize: 0 })
+    const next = await consolidatePlan(plur, { nightly: true, now: new Date('2026-11-11T03:00:00Z'), sampleSize: 0 })
     expect(next.nightly?.changed_since).toBe('2026-11-09T03:00:00.000Z')
   })
 
@@ -458,11 +457,11 @@ describe('plur consolidate: plan, apply, undo', () => {
     writeFileSync(join(dir, 'consolidate-queue.jsonl'), all.map(e => JSON.stringify({ at: '2026-11-01T00:00:00.000Z', id: e.id, neighbour_id: e.id, score: 0.95, scope: 'global' })).join('\n') + '\n')
     // Dates after the rows were written, so the second plan sees none as changed.
     const later = (days: number) => new Date(Date.now() + days * 86_400_000)
-    const first = await plur.consolidatePlan({ nightly: true, now: later(1), llm: mergingModel().llm, sampleSize: 0 })
+    const first = await consolidatePlan(plur, { nightly: true, now: later(1), llm: mergingModel().llm, sampleSize: 0 })
     expect(first.clusters).toHaveLength(1)
     const keptIds = new Set(first.clusters[0].members.map(m => m.id))
     const droppedIds = all.map(e => e.id).filter(id => !keptIds.has(id))
-    const second = await plur.consolidatePlan({ nightly: true, now: later(2), llm: mergingModel().llm, sampleSize: 0 })
+    const second = await consolidatePlan(plur, { nightly: true, now: later(2), llm: mergingModel().llm, sampleSize: 0 })
     expect(second.clusters).toHaveLength(1)
     expect(second.clusters[0].members.map(m => m.id).sort()).toEqual(droppedIds.sort())
   })
@@ -480,7 +479,7 @@ describe('plur consolidate: plan, apply, undo', () => {
       writeFileSync(queue, readFileSync(queue, 'utf8') + JSON.stringify({ at: '2026-11-01T00:00:00.000Z', id: 'ENG-LATER', neighbour_id: a.id, score: 0.95, scope: 'global' }) + '\n')
       return inner(prompt)
     }
-    const plan = await plur.consolidatePlan({ nightly: true, now: new Date('2026-11-10T03:00:00Z'), llm, sampleSize: 0 })
+    const plan = await consolidatePlan(plur, { nightly: true, now: new Date('2026-11-10T03:00:00Z'), llm, sampleSize: 0 })
     expect(plan.nightly?.queued_ids).toEqual([b.id, a.id])
     expect(plan.progress.complete).toBe(true)
     const left = readFileSync(queue, 'utf8').trim().split('\n').map(l => JSON.parse(l).id)
@@ -495,12 +494,12 @@ describe('plur consolidate: plan, apply, undo', () => {
     }
     await teach(rows)
     const flaky = mergingModel({ failAfter: 1 })
-    const partial = await plur.consolidatePlan({ llm: flaky.llm, batchSize: 1 })
+    const partial = await consolidatePlan(plur, { llm: flaky.llm, batchSize: 1 })
     expect(partial.clusters.filter(c => c.decision === 'merge').length).toBe(1)
     expect(partial.clusters.filter(c => c.decision === 'pending').length).toBe(2)
     expect(partial.progress.complete).toBe(false)
     const good = mergingModel()
-    const resumed = await plur.consolidatePlan({ llm: good.llm, batchSize: 1, resumeFrom: partial })
+    const resumed = await consolidatePlan(plur, { llm: good.llm, batchSize: 1, resumeFrom: partial })
     expect(resumed.plan_id).toBe(partial.plan_id)
     expect(resumed.clusters.every(c => c.decision === 'merge')).toBe(true)
     expect(good.calls.length).toBe(2)

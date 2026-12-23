@@ -13,10 +13,9 @@ import { atomicWrite } from './atomic-write.js'
 import { BACKUP_DIR } from './backup.js'
 import { engramStoreEntries, mergeHeldRecords, readHeldMergeRenames, readHeldRecovery, recordIdRenames, renameEngramIdRefs, sameEngramContent, SYNC_HELD_RENAME_REASON, writeHeldRecovery, type HeldFile, type IdRename } from './engrams.js'
 import { reattachExtensionSlots } from './extensions/slots.js'
-import { git, gitRaw, gitSafe } from './sync-git.js'
+import { git, gitRaw, gitSafe, SIBLING_STRIP_FILES } from './sync-git.js'
 import { idOf, isOther } from './sync-loss.js'
 import { mergeValue, same } from './sync-merge.js'
-import { SIBLING_STRIP_FILES } from './sync.js'
 
 const read = (path: string): string | null => existsSync(path) ? readFileSync(path, 'utf8') : null
 

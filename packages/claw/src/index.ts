@@ -80,6 +80,7 @@ function registerEventHooks(api: OpenClawPluginApi, path: string, workspacePath:
     const injection = await e.plur.inject(task, {
       budget: e.plur.injectionBudget(),
       include_pinned: true,
+      trigger: 'hook:prompt', // #2048
       requester: requesterOf(ctx?.sessionKey),
     })
     maybeFlushAfter(recordEvent('recall'))
@@ -128,8 +129,12 @@ async function handlePacksCommand(ctx: OpenClawCommandContext, path: string, wor
   const paused = e.paused()
   if (paused) return { text: paused }
   if (sub === 'install' && args[1]) {
-    const result = await e.plur.installPack(args[1], { requireIntegrity: true })
+    // Path first, as documented: a flag in the path position is a usage error, not a path.
+    const opts = args[1].startsWith('--') ? null : parsePacksInstallFlags(args.slice(2))
+    if (!opts) return { text: PACKS_USAGE }
+    const result = await e.plur.installPack(args[1], { requireIntegrity: true, ...opts })
     let text = `Installed "${result.name}": ${result.installed} engrams`
+    if (result.target_scope) text += ` into scope ${result.target_scope}`
     if (result.conflicts?.length) text += `\n${result.conflicts.length} conflicts detected — use /recall to review`
     return { text }
   }
@@ -137,7 +142,20 @@ async function handlePacksCommand(ctx: OpenClawCommandContext, path: string, wor
     const result = e.plur.uninstallPack(args[1])
     return { text: `Uninstalled "${result.name}": ${result.engram_count} engrams removed` }
   }
-  return { text: 'Usage: /packs [list | install <path> | uninstall <name>]' }
+  return { text: PACKS_USAGE }
+}
+
+const PACKS_USAGE = 'Usage: /packs [list | install <path> [--scope <scope>] [--accept-global] | uninstall <name>]'
+
+// `/packs install` flags (#2070). Returns null on an unknown flag or a --scope without a value.
+function parsePacksInstallFlags(flags: string[]): { scope?: string; acceptGlobal?: true } | null {
+  const out: { scope?: string; acceptGlobal?: true } = {}
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === '--accept-global') out.acceptGlobal = true
+    else if (flags[i] === '--scope' && flags[i + 1] && !flags[i + 1].startsWith('--')) out.scope = flags[++i]
+    else return null
+  }
+  return out
 }
 
 function registerMemorySlashCommands(api: OpenClawPluginApi, path: string, workspacePath: string): void {
@@ -237,7 +255,7 @@ function registerOpsSlashCommands(api: OpenClawPluginApi, path: string, workspac
   api.registerCommand({
     name: 'packs',
     requiredScopes: ['operator.admin'],
-    description: 'Manage knowledge packs: list, install <path>, uninstall <name>',
+    description: 'Manage knowledge packs: list, install <path> [--scope <scope>] [--accept-global], uninstall <name>',
     acceptsArgs: true,
     handler: (ctx) => handlePacksCommand(ctx, path, workspacePath),
   })

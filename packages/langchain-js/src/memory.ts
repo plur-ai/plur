@@ -68,10 +68,10 @@ export const configOf = (plur: Plur) => loadConfig(join(plur.storageRoot, 'confi
 export const messageOf = (err: unknown): string => err instanceof Error ? err.message : String(err)
 
 export const inject = (plur: Plur, task: string, scope?: string, budget?: number) =>
-  plur.injectHybrid(task, { scope, budget, dial_session: SESSION })
+  plur.injectHybrid(task, { scope, budget, dial_session: SESSION, trigger: 'hook:prompt' })
 
 export async function recall(plur: Plur, query: string, options: { scope?: string; domain?: string; limit: number; remote?: boolean }) {
-  const result = await plur.recallHybridWithMeta(query, { ...options, session: SESSION })
+  const result = await plur.recallHybridWithMeta(query, { ...options, session: SESSION, trigger: 'tool' })
   return { rows: result.engrams.slice(0, options.limit), injectionId: injectionId(result) }
 }
 

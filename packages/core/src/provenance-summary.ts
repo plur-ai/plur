@@ -2,8 +2,14 @@
  * Human-readable and machine-actionable summary of a W3C PROV JSON-LD
  * provenance record (extracted from `provenance.ts`).
  */
-import { bidiIsolate, LICENCE_MEANING } from './provenance-licenses.js'
-import { isWithheld, LICENSE_SOURCES, readableAgent, type LicenseSource } from './provenance.js'
+import {
+  bidiIsolate,
+  isWithheld,
+  LICENCE_MEANING,
+  LICENSE_SOURCES,
+  readableAgent,
+  type LicenseSource,
+} from './provenance-licenses.js'
 
 type Node = Record<string, unknown>
 

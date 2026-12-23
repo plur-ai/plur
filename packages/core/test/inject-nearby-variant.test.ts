@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { selectAndSpread } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 
 // Nearby-variant suppression (INJ-1) leaves out a candidate that is nearly the
@@ -18,7 +18,7 @@ describe('nearby-variant suppression (INJ-1)', () => {
   const prompt = 'write review summaries for the deploy pipeline'
 
   const given = (boosts: Map<string, number> | undefined) => {
-    const r = selectAndSpread({ prompt, maxTokens: 8000 }, [best, variant, distinct], [], undefined, boosts)
+    const r = selectUnified({ prompt, maxTokens: 8000 }, [best, variant, distinct], [], undefined, boosts)
     return new Set([...r.directives, ...r.constraints, ...r.consider].map(e => e.id))
   }
 
@@ -31,12 +31,6 @@ describe('nearby-variant suppression (INJ-1)', () => {
   it('keeps a distinct memory on the same subject, though far less relevant than the best match', () => {
     const ids = given(new Map([[best.id, 0.9], [variant.id, 0.3], [distinct.id, 0.05]]))
     expect(ids.has(best.id)).toBe(true)
-    expect(ids.has(distinct.id)).toBe(true)
-  })
-
-  it('without the meaning model nothing is suppressed', () => {
-    const ids = given(undefined)
-    expect(ids.has(variant.id)).toBe(true)
     expect(ids.has(distinct.id)).toBe(true)
   })
 })

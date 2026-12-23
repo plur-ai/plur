@@ -38,4 +38,17 @@ describe('device sign-in link', () => {
     await expect(startDeviceSignIn({ server: ORIGIN, fetch: serverAnswering({ verification_uri: `${ORIGIN}/me/device?d=${DEVICE_CODE}` }) }))
       .rejects.toThrow()
   })
+
+  it('catches percent-encoded and case-changed copies of the device code (#1989)', async () => {
+    const encoded = encodeURIComponent(DEVICE_CODE.toUpperCase()).replace(/[A-Z]/g, c => `%${c.charCodeAt(0).toString(16)}`)
+    const s = await startDeviceSignIn({ server: ORIGIN, fetch: serverAnswering({ verification_uri_complete: `${ORIGIN}/approve?d=${encoded}` }) })
+    expect(s.link).toBe(`${ORIGIN}/me/device`)
+    await expect(startDeviceSignIn({ server: ORIGIN, fetch: serverAnswering({ verification_uri: `${ORIGIN}/me/device?d=${DEVICE_CODE.toUpperCase()}` }) }))
+      .rejects.toThrow()
+  })
+
+  it('refuses a short device_code under 16 characters (#1989)', async () => {
+    await expect(startDeviceSignIn({ server: ORIGIN, fetch: serverAnswering({ device_code: 'me' }) }))
+      .rejects.toThrow()
+  })
 })

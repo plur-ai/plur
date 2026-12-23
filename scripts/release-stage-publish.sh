@@ -68,7 +68,8 @@ VERS=("$VERSION" "$VERSION" "$VERSION" "$VERSION")
 if [ -n "$CLAW_VERSION" ]; then PKGS+=(claw); VERS+=("$CLAW_VERSION"); fi
 if [ -n "$DSH_VERSION" ]; then PKGS+=(dsh); VERS+=("$DSH_VERSION"); fi
 if [ -n "$OPENCODE_VERSION" ]; then PKGS+=(opencode); VERS+=("$OPENCODE_VERSION"); fi
-PKGS+=(langchain); VERS+=("$VERSION")
+PKGS+=(langchain ext-graph ext-harness-audit ext-importers ext-meta)
+VERS+=("$VERSION" "$VERSION" "$VERSION" "$VERSION" "$VERSION")
 COUNT=${#PKGS[@]}
 
 # Where a package is packed from. packages/cli and packages/mcp hold the source

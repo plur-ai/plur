@@ -14,7 +14,7 @@ import { readApprovals, type ExtensionApproval } from './approvals.js'
 import { importApproved } from './module-loader.js'
 import { hashPackageTree, packageDir, readExtensionManifest, type ExtensionManifest, type PackageTree } from './package-tree.js'
 import { policesOf, policyStandIn, registeredHooks, type Polices } from './policy-fallback.js'
-import type { ExtensionRegistration, PlurExtension } from './types.js'
+import type { ExtensionRegistration, PlurExtension, PolicyHook } from './types.js'
 import type { ConfiguredExtension } from '../schemas/config.js'
 
 /** Set to `off` (or `0`, `false`, `no`, `none`), PLUR runs with no extensions at all, whoever asked for them. */
@@ -124,6 +124,84 @@ export interface LoadedExtensions {
 
 /** What this process imported, by folder and hash: an import is done once, and a failed one stays failed. */
 const imports = new Map<string, { hash: string; extension: Promise<unknown> }>()
+
+/** Approval record supplied by a host that tracks approvals outside `extensions-approved.yaml`. */
+export interface ApprovedExtensionTarget {
+  hash: string
+  manifest: ExtensionManifest
+}
+
+/** Optional runtime settings for {@link loadApprovedExtension}. */
+export interface LoadApprovedExtensionOptions {
+  timeoutMs?: number
+  options?: Record<string, unknown>
+  policies?: readonly PolicyHook[]
+  llm_calls_per_day?: number
+  rank_cap?: number
+  before_write_timeout_ms?: number
+}
+
+const DEFAULT_LOAD_TIMEOUT_MS = 10_000
+
+function verifyApprovedTree(dir: string, approval: ApprovedExtensionTarget): PackageTree {
+  if (!lstatSync(dir, { throwIfNoEntry: false })) {
+    throw new Error(`extension "${approval.manifest.name}" is not installed at ${dir}`)
+  }
+  const tree = hashPackageTree(dir)
+  if (tree.hash !== approval.hash) {
+    throw new Error(`extension "${approval.manifest.name}" files changed since approval (expected ${approval.hash}, found ${tree.hash})`)
+  }
+  const onDisk = readExtensionManifest(dir, tree)
+  if (onDisk.name !== approval.manifest.name || onDisk.version !== approval.manifest.version) {
+    throw new Error(
+      `extension manifest on disk (${onDisk.name}@${onDisk.version}) does not match the approved manifest (${approval.manifest.name}@${approval.manifest.version})`,
+    )
+  }
+  return tree
+}
+
+function buildRegistration(
+  extension: PlurExtension,
+  permissions: ExtensionManifest['permissions'],
+  options: LoadApprovedExtensionOptions,
+): ExtensionRegistration {
+  const reg: ExtensionRegistration = { extension, permissions }
+  if (options.llm_calls_per_day !== undefined) reg.llm_calls_per_day = options.llm_calls_per_day
+  if (options.policies) reg.policies = options.policies
+  if (options.options) reg.options = options.options
+  if (options.rank_cap !== undefined) reg.rank_cap = options.rank_cap
+  if (options.before_write_timeout_ms !== undefined) reg.before_write_timeout_ms = options.before_write_timeout_ms
+  return reg
+}
+
+/**
+ * Load one approved extension package from `dir` using the same per-file
+ * guarded module loader and manifest verification that core uses for
+ * `config.yaml` extensions (#2045).
+ */
+export async function loadApprovedExtension(
+  dir: string,
+  approval: ApprovedExtensionTarget,
+  options: LoadApprovedExtensionOptions = {},
+): Promise<ExtensionRegistration> {
+  const tree = verifyApprovedTree(dir, approval)
+  const key = realpathSync(dir)
+  let started = imports.get(key)
+  if (!started) {
+    started = { hash: tree.hash, extension: importApproved(key, tree) }
+    started.extension.catch(() => {})
+    imports.set(key, started)
+  }
+  if (started.hash !== tree.hash) {
+    throw new Error('another version of this extension was already loaded in this process; restart to use this one')
+  }
+  const timeoutMs = options.timeoutMs ?? DEFAULT_LOAD_TIMEOUT_MS
+  const value = await withDeadline(started.extension, Math.max(1, timeoutMs))
+  if (value === DEADLINE_MISSED) {
+    throw new Error(`extension "${approval.manifest.name}" did not load within ${timeoutMs} ms`)
+  }
+  return buildRegistration(checkAgainstManifest(value, approval.manifest), approval.manifest.permissions, options)
+}
 
 /**
  * Import every configured extension that may run. One that may not, or that

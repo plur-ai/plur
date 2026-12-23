@@ -22,7 +22,9 @@ describe('plur_learn structured_data', () => {
   it('declares the field with only body, kind and outcome', () => {
     const sd = (learnTool.inputSchema as any).properties.structured_data
     expect(Object.keys(sd.properties).sort()).toEqual(['body', 'kind', 'outcome'])
-    expect(sd.additionalProperties).toBe(false)
+    // Open Engram Standard v2.1 (PR #2064): custom domain keys are allowed and
+    // validated in core (reserved/underscore keys still refused).
+    expect(sd.additionalProperties).toBe(true)
     expect(sd.properties.kind.enum).toEqual(['rule', 'tool', 'fact', 'preference', 'experience', 'failure_lesson'])
   })
 

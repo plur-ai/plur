@@ -110,7 +110,7 @@ export class ServePass {
     let rows = ids.flatMap(id => found.get(id) ?? []).filter(e => decide(e as ServableEngram).serve && current.has(e.id) && this.matches(e))
     if (this.operation === 'recall') return plur._filterRemoteRows(rows, this.narrowed(options as RecallOptions))
     const onRequest = new Set(plur._loadInstalledPacks().filter(p => getPackMetadata(p.manifest).injection_policy === 'on_request').map(p => p.manifest.name))
-    rows = rows.filter(e => isInjectVisible(e.scope, options?.scope, plur._grantedScopes()) && !onRequest.has((e as { _pack?: string })._pack ?? ''))
+    rows = rows.filter(e => isInjectVisible(e.scope, options?.scope, plur._grantedScopes()) && !onRequest.has((e as { _pack?: string })._pack ?? e.pack ?? ''))
     return (options as InjectOptions | undefined)?.include_pinned === false ? rows.filter(e => e.pinned !== true) : rows
   }
 

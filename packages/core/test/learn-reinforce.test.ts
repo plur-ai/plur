@@ -15,7 +15,7 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '../src/index.js'
 import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/embeddings.js'
-import { CONSOLIDATE_QUEUE_FILE } from '../src/consolidate.js'
+import { CONSOLIDATE_QUEUE_FILE } from '../src/prng.js'
 import { axis, near } from './fixtures/consolidate-vectors.js'
 
 describe('learn: reinforce on an exact normalised restatement', () => {

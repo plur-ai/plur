@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { Plur } from '@plur-ai/core'
 import type { Engram } from '@plur-ai/core'
+import { plurMetaExtension } from '@plur-ai/ext-meta'
 import { getToolDefinitions } from '../src/tools.js'
 
 /**
@@ -106,7 +107,7 @@ describe('MCP meta-engram tool integration', () => {
 
     await plur.saveMetaEngrams([meta])
 
-    const result = await callTool('plur_meta_engrams', {}) as any
+    const result = await callTool('plur_meta_list', {}) as any
     expect(result.count).toBe(1)
     expect(result.total_meta_engrams).toBe(1)
     expect(result.results[0].id).toBe('META-tool-list-test')
@@ -124,5 +125,65 @@ describe('MCP meta-engram tool integration', () => {
     expect(all.length).toBe(2)
     expect(all.some(e => e.id.startsWith('ENG-'))).toBe(true)
     expect(all.some(e => e.id.startsWith('META-'))).toBe(true)
+  })
+})
+
+describe('#2086: MCP meta tools read the field the plur-meta extension writes', () => {
+  let tempDir: string
+  afterEach(() => { vi.restoreAllMocks(); rmSync(tempDir, { recursive: true, force: true }) })
+
+  it('plur_meta_list and plur_meta_validate use the slot once the extension has written it', async () => {
+    tempDir = mkdtempSync(join(tmpdir(), 'plur-mcp-meta-slot-'))
+    const noMatch = JSON.stringify({ prediction_held: false, matching_engram_id: null, alignment_score: 0, rationale: 'no match' })
+    const plur = new Plur({
+      path: tempDir,
+      autoDiscover: false,
+      extensionLlm: async () => noMatch,
+      extensions: [{ extension: plurMetaExtension, permissions: ['memory-text', 'write-memories', 'model-calls', 'operations'] }],
+    })
+    await plur.ready()
+    const tools = getToolDefinitions('full')
+    const call = (name: string, args: Record<string, unknown>) => tools.find(t => t.name === name)!.handler(args, plur)
+
+    await plur.saveMetaEngrams([makeMeta('META-legacy-slot', 'Check invariants before irreversible transitions', {
+      derivation_count: 2,
+      structured_data: { meta: {
+        structure: { goal_type: 'safety', constraint_type: 'timing', outcome_type: 'reliability', template: '[action] + [check] -> [safe]' },
+        evidence: [
+          { engram_id: 'ENG-1', domain: 'ops', mapping_rationale: 'match', alignment_score: 0.9 },
+          { engram_id: 'ENG-2', domain: 'finance', mapping_rationale: 'match', alignment_score: 0.85 },
+        ],
+        domain_coverage: { validated: ['ops', 'finance'], failed: [], predicted: [] },
+        falsification: { expected_conditions: 'high stakes', expected_exceptions: 'trivial' },
+        confidence: { evidence_count: 2, domain_count: 2, structural_depth: 2, validation_ratio: 0, composite: 0.65 },
+        hierarchy: { level: 'mop', parent: null, children: [] },
+        pipeline_version: '1.0.0',
+      } },
+    })])
+    for (const d of ['cooking', 'gardening', 'music']) {
+      await plur.learn(`A tip about ${d} that has nothing to do with safety checks or invariants`, { scope: 'global', domain: d })
+    }
+    // Two failed domains through the extension: the result lives in its slot.
+    let viaExtension: Record<string, unknown> = {}
+    for (const d of ['cooking', 'gardening']) {
+      viaExtension = await plur.callExtension('plur-meta', 'validate', { meta_engram_id: 'META-legacy-slot', test_domain: d }) as Record<string, unknown>
+    }
+
+    const listed = await call('plur_meta_list', {}) as { results: Array<{ id: string; confidence: number }> }
+    expect(listed.results.find(r => r.id === 'META-legacy-slot')?.confidence).toBe(viaExtension.updated_confidence)
+
+    const prompts: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url: any, init: any) => {
+      prompts.push(String(init?.body ?? ''))
+      return new Response(JSON.stringify({ choices: [{ message: { content: noMatch } }] }), { status: 200 })
+    })
+    const validated = await call('plur_meta_validate', {
+      meta_engram_id: 'META-legacy-slot', test_domain: 'music', llm_base_url: 'http://127.0.0.1:11434/v1', llm_api_key: 'k',
+    }) as Record<string, unknown>
+    expect(prompts).toHaveLength(1)
+    // The third failed domain counts on top of the two in the slot, so it retires.
+    expect(validated.retired).toBe(true)
+    expect(validated.updated_confidence).not.toBe(0.65)
+    expect((await plur.list()).some(e => e.id === 'META-legacy-slot')).toBe(false)
   })
 })

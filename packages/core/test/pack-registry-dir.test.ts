@@ -57,12 +57,12 @@ const status = () => Object.fromEntries(listPacks(packs).map(p => [p.path.split(
 
 describe('registry rows keyed by directory', () => {
   it('an install whose registry row cannot be written leaves the pack that was there, or none', async () => {
-    await installPack(packs, source('pack-one', 'n', 'First.'))
+    await installPack(packs, source('pack-one', 'n', 'First.'), undefined, { acceptGlobal: true })
     const before = rows()
     full.disk = true
     try {
-      await expect(installPack(packs, source('pack-one', 'n', 'Second.'))).rejects.toThrow('ENOSPC')
-      await expect(installPack(packs, source('pack-new', 'm'))).rejects.toThrow('ENOSPC')
+      await expect(installPack(packs, source('pack-one', 'n', 'Second.'), undefined, { acceptGlobal: true })).rejects.toThrow('ENOSPC')
+      await expect(installPack(packs, source('pack-new', 'm'), undefined, { acceptGlobal: true })).rejects.toThrow('ENOSPC')
     } finally { full.disk = false }
     expect(readFileSync(join(packs, 'pack-one', 'SKILL.md'), 'utf8')).toContain('First.')
     expect(rows()).toEqual(before)
@@ -71,31 +71,31 @@ describe('registry rows keyed by directory', () => {
   })
 
   it('a failed install is undone before another one can change the folder', async () => {
-    await installPack(packs, source('pack-one', 'n'))
+    await installPack(packs, source('pack-one', 'n'), undefined, { acceptGlobal: true })
     let free = true
     full.disk = true
     full.then = () => { try { withLock(packs, () => {}, { maxRetries: 0 }) } catch { free = false } }
-    try { await expect(installPack(packs, source('pack-one', 'n', 'Second.'))).rejects.toThrow('ENOSPC') } finally { full.disk = false; full.then = undefined }
+    try { await expect(installPack(packs, source('pack-one', 'n', 'Second.'), undefined, { acceptGlobal: true })).rejects.toThrow('ENOSPC') } finally { full.disk = false; full.then = undefined }
     expect(free).toBe(false)
   })
 
   it('install records the directory in the row', async () => {
-    const r = await installPack(packs, source('pack-one', 'shared-name'))
+    const r = await installPack(packs, source('pack-one', 'shared-name'), undefined, { acceptGlobal: true })
     expect(r.registry.dir).toBe('pack-one')
     expect(rows()).toEqual([expect.objectContaining({ name: 'shared-name', dir: 'pack-one' })])
   })
 
   it('two directories whose manifests share a name keep separate baselines', async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir).sort()).toEqual(['pack-one', 'pack-two'])
     // The replay in the finding reported pack-one `modified` here.
     expect(status()).toEqual({ 'pack-one': 'ok', 'pack-two': 'ok' })
   })
 
   it('uninstalling one leaves the other ok, not unverified', async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     uninstallPack(packs, 'pack-one')
     expect(rows().map(r => r.dir)).toEqual(['pack-two'])
     // The replay in the finding reported pack-two `unverified` here.
@@ -103,16 +103,16 @@ describe('registry rows keyed by directory', () => {
   })
 
   it('reinstalling the same directory replaces its own row only', async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir).sort()).toEqual(['pack-one', 'pack-two'])
     expect(status()).toEqual({ 'pack-one': 'ok', 'pack-two': 'ok' })
   })
 
   it('tampering is still detected per directory', async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     const p = join(packs, 'pack-one', 'engrams.yaml')
     writeFileSync(p, readFileSync(p, 'utf8').replace('Migrations', 'Deployments'))
     expect(status()).toEqual({ 'pack-one': 'modified', 'pack-two': 'ok' })
@@ -129,7 +129,7 @@ describe('legacy rows without `dir` still resolve by name', () => {
   }
 
   it('an old registry file loads and list verifies against it', async () => {
-    await installPack(packs, source('legacy-pack', 'legacy'))
+    await installPack(packs, source('legacy-pack', 'legacy'), undefined, { acceptGlobal: true })
     makeLegacy()
     expect(rows()[0].dir).toBeUndefined()
     expect(status()).toEqual({ 'legacy-pack': 'ok' })
@@ -140,15 +140,15 @@ describe('legacy rows without `dir` still resolve by name', () => {
 
   it('reinstalling a legacy pack upgrades its row in place rather than adding a second', async () => {
     const src = source('legacy-pack', 'legacy')
-    await installPack(packs, src)
+    await installPack(packs, src, undefined, { acceptGlobal: true })
     makeLegacy()
-    await installPack(packs, src)
+    await installPack(packs, src, undefined, { acceptGlobal: true })
     expect(rows()).toEqual([expect.objectContaining({ name: 'legacy', dir: 'legacy-pack' })])
   })
 
   it('uninstalling a legacy pack removes its legacy row', async () => {
-    await installPack(packs, source('legacy-pack', 'legacy'))
-    await installPack(packs, source('other', 'other-name'))
+    await installPack(packs, source('legacy-pack', 'legacy'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('other', 'other-name'), undefined, { acceptGlobal: true })
     makeLegacy()
     uninstallPack(packs, 'legacy-pack')
     expect(rows().map(r => r.name)).toEqual(['other-name'])
@@ -159,8 +159,8 @@ describe('legacy rows without `dir` still resolve by name', () => {
     // Legacy state from the old defect: one row, two directories. Which one it
     // belongs to cannot be told, so removing either directory must not take the
     // baseline away from the other.
-    await installPack(packs, source('pack-one', 'shared-name', 'Same.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Same.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'Same.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Same.'), undefined, { acceptGlobal: true })
     const regPath = join(packs, 'registry.yaml')
     const reg = yaml.load(readFileSync(regPath, 'utf8')) as { packs: Row[] }
     reg.packs = [{ ...reg.packs[1], dir: undefined }]
@@ -177,8 +177,8 @@ describe('legacy rows without `dir` still resolve by name', () => {
 describe('integrity migration follows the directory key (stacked on sha256:v2)', () => {
   it('two directories sharing a manifest name are migrated against their own rows', async () => {
     const { computePackHash, migratePackIntegrity } = await import('../src/packs.js')
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     // Force both rows back to their v1 form, as an install before v2 wrote them.
     const reg = yaml.load(readFileSync(join(packs, 'registry.yaml'), 'utf8')) as { packs: Row[] }
     for (const r of reg.packs) r.integrity = `sha256:${computePackHash(join(packs, r.dir!))}`
@@ -213,14 +213,14 @@ describe('a legacy row next to a new same-name dir row is not ambiguous (finding
   // same manifest name, was installed since and owns a `dir` row. pack-two
   // cannot own the legacy row, so it is pack-one's and nobody else's.
   beforeEach(async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
     makeRowLegacy('pack-one')
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir ?? '(legacy)').sort()).toEqual(['(legacy)', 'pack-two'])
   })
 
   it('reinstall upgrades the legacy row in place (2 rows, not 3)', async () => {
-    await installPack(packs, join(tmp, 'src', 'pack-one'))
+    await installPack(packs, join(tmp, 'src', 'pack-one'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir).sort()).toEqual(['pack-one', 'pack-two'])
     expect(status()).toEqual({ 'pack-one': 'ok', 'pack-two': 'ok' })
   })
@@ -256,8 +256,8 @@ describe('a legacy row shared by two directories (findings 3 and 4)', () => {
   // The state the original defect left: one legacy row, two directories. It
   // belongs to one of them and nothing says which.
   beforeEach(async () => {
-    await installPack(packs, source('pack-one', 'shared-name', 'First.'))
-    await installPack(packs, source('pack-two', 'shared-name', 'Second.'))
+    await installPack(packs, source('pack-one', 'shared-name', 'First.'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('pack-two', 'shared-name', 'Second.'), undefined, { acceptGlobal: true })
     const regPath = join(packs, 'registry.yaml')
     const reg = yaml.load(readFileSync(regPath, 'utf8')) as { packs: Row[] }
     reg.packs = [reg.packs.find(r => r.dir === 'pack-two')!]
@@ -304,7 +304,7 @@ describe('a legacy row shared by two directories (findings 3 and 4)', () => {
 
   it('after that uninstall, reinstalling the survivor replaces the marked row (#1245)', async () => {
     uninstallPack(packs, 'pack-two')
-    await installPack(packs, join(tmp, 'src', 'pack-one'))
+    await installPack(packs, join(tmp, 'src', 'pack-one'), undefined, { acceptGlobal: true })
     expect(rows()).toEqual([expect.objectContaining({ dir: 'pack-one' })])
     expect(rows()[0]).not.toHaveProperty('ambiguous')
     expect(status()).toEqual({ 'pack-one': 'ok' })
@@ -317,8 +317,8 @@ describe('a legacy row shared by two directories (findings 3 and 4)', () => {
   })
 
   it('reinstalling each pack resolves it: both get their own rows', async () => {
-    await installPack(packs, join(tmp, 'src', 'pack-one'))
-    await installPack(packs, join(tmp, 'src', 'pack-two'))
+    await installPack(packs, join(tmp, 'src', 'pack-one'), undefined, { acceptGlobal: true })
+    await installPack(packs, join(tmp, 'src', 'pack-two'), undefined, { acceptGlobal: true })
     const dirs = rows().map(r => r.dir ?? '(legacy)').sort()
     expect(dirs).toContain('pack-one')
     expect(dirs).toContain('pack-two')
@@ -338,16 +338,16 @@ describe('case-insensitive filesystems: the row follows the directory (finding 2
   })()
 
   it.skipIf(!caseInsensitive)('uninstall spelled in another case removes the directory AND its row', async () => {
-    await installPack(packs, source('pack-one', 'n1'))
-    await installPack(packs, source('other', 'n2'))
+    await installPack(packs, source('pack-one', 'n1'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('other', 'n2'), undefined, { acceptGlobal: true })
     uninstallPack(packs, 'PACK-ONE')
     expect(existsSync(join(packs, 'pack-one'))).toBe(false)
     expect(rows().map(r => r.dir)).toEqual(['other'])
   })
 
   it.skipIf(!caseInsensitive)('install from a case-variant source over an existing pack replaces its row', async () => {
-    await installPack(packs, source('pack-one', 'n1'))
-    await installPack(packs, source('Pack-One', 'n1'))
+    await installPack(packs, source('pack-one', 'n1'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('Pack-One', 'n1'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir)).toEqual(['pack-one'])
     expect(readdirSync(packs).filter(e => e.toLowerCase() === 'pack-one')).toEqual(['pack-one'])
     expect(status()).toEqual({ 'pack-one': 'ok' })
@@ -368,8 +368,8 @@ describe('normalization-insensitive filesystems: the row follows the directory (
   })()
 
   it.skipIf(!normalizationInsensitive)('uninstall spelled in another normalization removes the directory AND its row', async () => {
-    await installPack(packs, source(nfd, 'n1'))
-    await installPack(packs, source('other', 'n2'))
+    await installPack(packs, source(nfd, 'n1'), undefined, { acceptGlobal: true })
+    await installPack(packs, source('other', 'n2'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir).sort()).toEqual([nfd, 'other'].sort())
     uninstallPack(packs, nfc)
     expect(readdirSync(packs).some(e => e.normalize('NFC') === nfc)).toBe(false)
@@ -377,8 +377,8 @@ describe('normalization-insensitive filesystems: the row follows the directory (
   })
 
   it.skipIf(!normalizationInsensitive)('install from a normalization-variant source over an existing pack replaces its row', async () => {
-    await installPack(packs, source(nfd, 'n1'))
-    await installPack(packs, source(nfc, 'n1'))
+    await installPack(packs, source(nfd, 'n1'), undefined, { acceptGlobal: true })
+    await installPack(packs, source(nfc, 'n1'), undefined, { acceptGlobal: true })
     expect(rows().map(r => r.dir)).toEqual([nfd])
     expect(status()).toEqual({ [nfd]: 'ok' })
   })

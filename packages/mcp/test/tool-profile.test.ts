@@ -27,12 +27,12 @@ describe('tool profiles', () => {
     // joined the direct set — the cap grew from 12 to 14 for that reason only.
     // TOOL-4 (2026-10-18): plur_report_failure rewrites a procedure's text, so
     // it is destructive and therefore direct — 14 to 15 for that reason only.
-    expect(lean.length).toBeLessThanOrEqual(15)
+    expect(lean.length).toBeLessThanOrEqual(16)
     expect(lean.some(t => t.name === 'plur_admin')).toBe(true)
     expect(lean.some(t => t.name === 'plur_packs_install')).toBe(false)
   })
 
-  it('lean profile stays at or under 15 tools and includes plur_admin', () => {
+  it('lean profile stays at or under 16 tools and includes plur_admin', () => {
     const lean = getToolDefinitions('lean')
     // 14 = 13 direct tools + plur_admin. Owner decision I_tensions_resolve
     // (formal R2, 2026-09-27): every tool that can retire memory is destructive
@@ -41,7 +41,9 @@ describe('tool profiles', () => {
     // joined the direct set — the cap grew from 12 to 14 for that reason only.
     // TOOL-4 (2026-10-18): plur_report_failure rewrites a procedure's text, so
     // it is destructive and therefore direct — 14 to 15 for that reason only.
-    expect(lean.length).toBeLessThanOrEqual(15)
+    // 0.26 transition: plur_meta_validate is canonical and plur_validate_meta
+    // stays as a 1-minor standalone destructive alias (removed in 0.27) -> 16.
+    expect(lean.length).toBeLessThanOrEqual(16)
     const names = lean.map(t => t.name)
     expect(names).toContain('plur_session_start')
     expect(names).toContain('plur_learn')
@@ -50,6 +52,7 @@ describe('tool profiles', () => {
     expect(names).toContain('plur_packs_uninstall')
     expect(names).toContain('plur_tensions_purge')
     expect(names).toContain('plur_tensions')
+    expect(names).toContain('plur_meta_validate')
     expect(names).toContain('plur_validate_meta')
     expect(names).not.toContain('plur_packs_install')
   })
@@ -69,8 +72,9 @@ describe('tool profiles', () => {
     // + plur_tensions/plur_validate_meta (they retire memory — owner decision
     // I_tensions_resolve, formal R2, 2026-09-27: every removal is gated)
     // + plur_report_failure (TOOL-4, 2026-10-18)
+    // + plur_meta_validate (0.26 canonical; plur_validate_meta alias drops in 0.27)
     // + plur_admin, still far under Cursor's ~40-tool-per-workspace cap.
-    expect(cursor.length).toBeLessThanOrEqual(15)
+    expect(cursor.length).toBeLessThanOrEqual(16)
     const names = cursor.map(t => t.name)
     expect(names).toContain('plur_session_start')
     expect(names).toContain('plur_learn')
@@ -103,8 +107,9 @@ describe('tool profiles', () => {
       const { tools } = await client.listTools()
       // 12 → 14: plur_tensions and plur_validate_meta became direct tools
       // (decision I_tensions_resolve, formal R2). 14 → 15: plur_report_failure
-      // became a direct tool (TOOL-4, 2026-10-18).
-      expect(tools.length).toBeLessThanOrEqual(15)
+      // became a direct tool (TOOL-4, 2026-10-18). 15 → 16 for 0.26 transition
+      // while plur_validate_meta aliases plur_meta_validate (removed in 0.27).
+      expect(tools.length).toBeLessThanOrEqual(16)
     })
 
     // Audit fix (evaluator review, 2026-07-08): destructive tools must keep

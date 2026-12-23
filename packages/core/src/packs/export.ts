@@ -25,7 +25,6 @@ export interface ExportOptions {
   domain?: string
   scope?: string
   tags?: string[]
-  type?: string
 }
 
 
@@ -117,7 +116,7 @@ function selectExportableEngrams(
   nowMs: number,
   kept: Pick<ServeContext, 'suppressed'>,
 ): { engrams: Engram[]; notServed: NonNullable<ExportResult['not_served']> } {
-  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && e.scope !== 'local'
+  const own = engrams.filter(e => !(e as { _pack?: unknown })._pack && !e.pack && e.scope !== 'local'
     && ((e as { _fromRemoteStore?: boolean })._fromRemoteStore !== true || e.scope === manifest.scope))
   if (engrams.length > 0 && own.length === 0) {
     throw new Error('Nothing to export: these memories are from installed packs, a team server whose scope was not named, or the scope local.')
@@ -274,14 +273,16 @@ export function exportPack(
   const shipsProvenance = manifest.provenance !== false
   const frontmatter = yaml.dump({
     name: manifest.name,
-    version: manifest.version,
     description: manifest.description,
     creator: manifest.creator,
     // Always present: export refuses to run without a chosen licence (never the schema default).
     license: packLicense,
+    ...(manifest.tags && manifest.tags.length > 0 ? { tags: manifest.tags } : {}),
     metadata: {
+      version: String(manifest.version),
       injection_policy: 'on_match',
       match_terms: matchTerms,
+      ...(manifest.domain ? { domain: manifest.domain } : {}),
       engram_count: safeEngrams.length,
       ...(shipsProvenance ? { provenance: true } : {}),
     },

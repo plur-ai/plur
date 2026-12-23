@@ -3,7 +3,8 @@ import { join } from 'path'
 import { createHash } from 'crypto'
 import { extensionNameProblem } from './extensions/names.js'
 import type { ExtensionActivity } from './extensions/types.js'
-import { listHistoryMonths, readHistory, type HistoryEvent } from './history.js'
+import { listHistoryMonths, readHistory } from './history-read.js'
+import type { HistoryEvent } from './history-core.js'
 
 /**
  * Injection provenance, cross-process dedup, co-injection analytics, and

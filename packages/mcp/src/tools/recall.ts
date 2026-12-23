@@ -161,6 +161,7 @@ async function recallHandlerInner(args: RecallArgs, plur: Plur): Promise<Record<
     remote_timeout_ms: 2000,
     deadline_at,
     session_id: _resolveInjectionSession(args),
+    trigger: 'tool' as const, // #1973: the agent called a tool
     ...hintsOf(args),
     session: readTarget.session,
     ...(readTarget.defaultScope !== undefined ? { defaultScope: readTarget.defaultScope } : {}),
@@ -203,6 +204,7 @@ async function injectHandler(args: InjectArgs, plur: Plur): Promise<Record<strin
     budget: args.budget ?? plur.injectionBudget(),
     scope: args.scope,
     source: 'inject' as const,
+    trigger: 'tool' as const, // #1973
     session_id,
     ...hintsOf(args),
   }
@@ -356,7 +358,8 @@ const RECALL_TOOLS: RegisteredToolDefinition[] = [
         if (!e) { if (!replaced.some(r => r.id === id)) not_found.push(id); continue }
         const raw = e as unknown as Record<string, unknown>
         const out: Record<string, unknown> = Object.fromEntries(Object.entries(raw).filter(([k]) => !k.startsWith('_')))
-        if (typeof raw._pack === 'string') out.from_pack = raw._pack
+        const fromPack = typeof raw._pack === 'string' ? raw._pack : (typeof raw.pack === 'string' && raw.pack.length > 0 ? raw.pack : undefined)
+        if (fromPack) out.from_pack = fromPack
         if (raw._fromRemoteStore === true) out.from_remote_store = true
         if (raw._serverMarks) out.server_marks = raw._serverMarks
         Object.assign(out, serveMarkFields(e))

@@ -102,7 +102,7 @@ describe('R2 follow-up: refused remote personal scope is not called shared', () 
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
   it('plur_suggest_scope names it a remote personal scope, not a shared one', async () => {
-    const r = await call('plur_suggest_scope', { statement: 'Run the canary before promoting', domain: 'deploy.pipeline.canary' })
+    const r = await call('plur_scopes_suggest', { statement: 'Run the canary before promoting', domain: 'deploy.pipeline.canary' })
     expect(r.would_route.refused_shared ?? r.would_route.refused_scope).toBe('user:bob')
     expect(r.would_route.note).not.toMatch(/SHARED scope/)
     expect(r.would_route.note).toMatch(/personal/i)

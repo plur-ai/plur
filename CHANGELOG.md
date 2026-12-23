@@ -1,5 +1,186 @@
 # Changelog
 
+## 0.26.0
+
+Lean core, extensions & Engram Format v2.1.
+
+- 4 first-party extensions
+- Multi-harness `plur audit`
+- Isolated pack projections
+- Engram v2.1 (verticals & epistemic)
+
+### When you upgrade
+
+- **MCP tool renames (aliases kept through 0.26, removed in 0.27)** (#1893, #1895): five
+  tools moved to noun-first family names. The old names keep working throughout 0.26
+  with a deprecation warning on stderr.
+  - `plur_meta_engrams` → `plur_meta_list`
+  - `plur_extract_meta` → `plur_meta_extract`
+  - `plur_validate_meta` → `plur_meta_validate`
+  - `plur_suggest_scope` → `plur_scopes_suggest`
+  - `plur_episode_to_engram` → `plur_episodes_promote`
+- **Pack isolation (`plur packs install`)** (#1023, #1024, #1026): installed packs now
+  project into `~/.plur/packs/projected-engrams.yaml` instead of mixing into your personal
+  `engrams.yaml`. Installing a pack that ships `global`-scoped engrams now requires an
+  explicit target `--scope` or `--accept-global` (`accept_global: true` in MCP).
+- **Pack scope gate on by default for every install** (#2070): `Plur.installPack`, the
+  low-level `installPack` and OpenClaw `/packs install` now also refuse packs with personal
+  or global-scope engrams. Library callers pass a shared `scope` (a personal scope such as
+  `global` is still refused without `acceptGlobal`) or `acceptGlobal: true` (the only opt-out);
+  `requireScope` is deprecated and ignored. OpenClaw:
+  `/packs install <path> --scope <scope>` or `--accept-global`.
+- **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
+  path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
+  `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and
+  `session.pending_proposals`. "Removed" below lists all 67 names that `@plur-ai/core`
+  no longer exports.
+- **Importer and meta-engram functions moved to extensions** (#2069): import them from
+  `@plur-ai/ext-importers` and `@plur-ai/ext-meta` instead of `@plur-ai/core`. This
+  affects library users only. `@plur-ai/cli` bundles `@plur-ai/ext-importers` and
+  `@plur-ai/mcp` bundles `@plur-ai/ext-meta`; `@plur-ai/plur` ships both. So
+  `plur import` and the meta tools work as before.
+- **`AsyncPrimaryStore` is gone** (#2069): use `PrimaryStore`. It was an alias of
+  the same type, deprecated in 0.25. Code that imports `AsyncPrimaryStore` no longer
+  typechecks.
+- **`PostgresAdapter` is gone** (#1917): stay on 0.25.x, or export your data first and
+  pass your own `PrimaryStore` with `new Plur({ store })`. The config still accepts
+  `postgres.url`, `PLUR_POSTGRES_URL` and `backend: postgres`, but core never connects
+  to Postgres itself. Unless the store you pass has its own query adapter, this is what
+  happens at the default log level. In the first two cases below, core also logs that you
+  must pass your Postgres store with `new Plur({ store })`; that line shows only with
+  `PLUR_LOG_LEVEL=info`.
+  - `backend: postgres` (or `PLUR_BACKEND=postgres`): core runs a local PGLite index
+    and shows one warning, that `backend=pglite` is active.
+  - A Postgres URL on a store of 50,000 or more engrams: core runs a local PGLite index
+    and shows nothing.
+  - A Postgres URL on a smaller store: core shows nothing about Postgres. It uses the
+    YAML store, or the SQLite index from 5,000 engrams.
+  - No Postgres URL on a store of 50,000 or more engrams: core shows a warning and runs
+    the SQLite index.
+- **`getToolDefinitions('full')` no longer lists four deprecated tool names** (#1893, #1895): it no
+  longer returns `plur_meta_engrams`, `plur_extract_meta`, `plur_suggest_scope` or
+  `plur_episode_to_engram`. Calls by those names still work in 0.26. Code that reads
+  the list to find a tool must look for the new names. `plur_validate_meta` is still
+  listed.
+- **`injection.mode: legacy` is ignored** (#1975, #2030): injection always uses the
+  unified selection. `plur doctor` reports the key as invalid. Remove it from
+  `config.yaml`.
+
+### New
+
+- **Four first-party extensions and two reference examples** (store consolidation and contradiction tensions remain core):
+  - `@plur-ai/ext-importers` — import from a Mem0 JSON export, generic JSON, JSONL or CSV, and a GP-Engram SQLite database, with dry-run previews.
+  - `@plur-ai/ext-meta` — 6-stage meta-engram extraction, validation, and synthesis inventory checks.
+  - `@plur-ai/ext-harness-audit` — multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).
+  - `@plur-ai/ext-graph` — self-contained offline HTML knowledge-graph viewer with anonymised export.
+  - Reference examples in `examples/provenance-hooks` (`afterWrite`) and `examples/model-router` (`beforeServe` / `afterServe`), indexed in `docs/extensions-catalog.json`.
+- **Multi-harness working-memory audit and reconciliation (`plur audit`)**: audit and
+  reconcile Claude Code auto-memory topic files (`~/.claude/projects/*/memory/*.md`, except
+  `MEMORY.md`), Hermes (`MEMORY.md` and `USER.md` in `~/.hermes/memories` or
+  `$HERMES_HOME/memories`), and Cursor (`.cursorrules` and `.cursor/rules/*.mdc` or `*.md` in
+  the current directory, or the rules in `$CURSOR_RULES_DIR`) against PLUR with
+  `--source <claude-code|hermes|cursor|all>` and
+  `--reconcile [--apply]`. `--reconcile` is a dry run. `--apply` saves the candidates as
+  draft engrams and records conflicts as tensions. It does not change harness files and
+  makes no backups of them; edit or prune those files yourself.
+- **Open Engram Format v2.1** (backward-compatible, `version: 2`, regenerated `spec/engram.schema.json`):
+  - `verticals` — namespaced domain metadata (`^[a-z][a-z0-9_-]{1,31}$`), bounded plain JSON.
+  - `epistemic` — `status` (`untested`, `inconclusive`, `confirmed`, `falsified`), `failure_cause`
+    (`hypothesis_false`, `sample_insufficient`, `measurement_error`, `implementation_defect`),
+    `evidence_refs`, and `contradictory_refs`. Falsified claims remain `status: active` and carry
+    a `[FALSIFIED]` marker in injection and in MCP `plur_recall`. CLI `plur recall` does not
+    show the marker yet.
+  - `reconsider_when` — concrete conditions (up to 20 strings) under which a decision should be
+    revisited, surfaced during injection and recall.
+  - Open `structured_data` (#2064) — custom plain-JSON keys preserved end-to-end while blocking
+    `_`-prefixed and reserved internal keys.
+- **Rich engram completeness & CLI/MCP learn parity** (#2091): `plur learn` now exposes all
+  v2.1 and commitment flags (`--commitment`, `--locked-reason`, `--contraindications`,
+  `--measured-under`, `--verticals`, `--epistemic`, `--reconsider-when`, `--strict`),
+  `plur_learn` / `plur_learn_batch` expose `contraindications` and `strict`, and every write
+  returns an explicit `completeness` score (`bare` / `partial` / `rich`) with actionable
+  missing-field warnings instead of silent optionality.
+- **Pack projection & versioned updates** (#1023, #1024, #1026): packs stay immutable under
+  `~/.plur/packs/<name>/`, project into `~/.plur/packs/projected-engrams.yaml`, check SemVer
+  upgrades/downgrades (`--allow-downgrade`), and clean up cleanly on uninstall.
+- **Remote recall telemetry headers (`X-Plur-Source`, `X-Plur-Client`)** (#1973, #2047, #2048, #2049):
+  sent consistently across core, CLI, MCP, and editor plugins.
+- **Hybrid query-store evaluation & performance (`REC-8`)** (#1787): query-store hybrid
+  scoring, in-memory embedding cache, recall timings, and `deferReactivation`.
+- **Guarded extension loader export & association history** (#2045, #2061): exported guarded
+  extension loader from `@plur-ai/core` and recorded association history on write.
+
+### Changes
+
+- **Zero runtime circular imports and enforced complexity ratchets**: added CI gates
+  (`check:cycles` at 0 SCCs, `check:complexity` with 0 files > 1,000 LOC) and split the
+  largest core/CLI complexity hotspots.
+- **Agent Skills conformance** (#2016): all shipped skills under `skills/` conform to the
+  Agent Skills specification (`metadata.version`) and pass `scripts/check-skills.mjs`.
+
+### Fixes
+
+- CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085, #2105).
+- `plur-harness-audit` `audit` and `reconcile` operations and the `audit-harnesses` job no longer fail over the 64 KB
+  answer limit at about 20-30 notes (#2087, #2100). Answers now hold summaries (topic, path, classification, ids, reason) with
+  exact totals and `*_omitted` counts, not note bodies or statements. `result.advisory` is now a count. With `apply`,
+  every written draft is reported; conflicts are written first, writes stop before the report would not fit or near
+  the time limit, and the rest are counted in `not_applied`. `plur audit` output is unchanged.
+- Anonymised graph export in `@plur-ai/ext-graph` uses an ephemeral per-export HMAC key and noon-snapped recall timestamps so ids and recall times cannot be recovered (#2077, #2083).
+- Prevent inferred writes with extra metadata from crediting cross-scope recurrence, drop publisher-removed `structured_data` keys on pack updates while preserving host metadata, and report colliding or numeric/boolean custom `structured_data` keys in `unsentContent` / `lacksContent` (#2107).
+- Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
+- Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
+- plur-meta `validate` now reads the meta it saved itself, and every meta reader (extension and `plur_meta_*` tools) uses the plur-meta record once written; a retirement by the extension is recorded there and shown by `list` (#2086, #2102).
+- Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),
+  and fix config, device sign-in, doctor, and outbox edge cases.
+
+### Removed
+
+- `PostgresAdapter` and optional `pg` storage backend from `@plur-ai/core` (#1917).
+- Legacy `inject.ts` injection path (#1975, #2030).
+- Deprecated `StoreOption.scope` and `namedStore()` in `@plur-ai/core`, plus 0.26-slated
+  compatibility shims (`PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`,
+  `session.pending_proposals`).
+- **67 exports of `@plur-ai/core`** (#2069). The list was made by comparing the published
+  0.25.1 with 0.26.0, both type and runtime exports. The `./testing` and `./shell`
+  entry points are unchanged, and the `Plur` class loses no public members.
+  - Moved to `@plur-ai/ext-importers` (23), under the same names: `runImport`,
+    `RunImportOptions`, `importFrom`, `ImportFromOptions`, `IMPORT_SOURCES`,
+    `listImportSources`, `getImportSource`, `parseMem0Content`, `parseGenericContent`,
+    `parseCsv`, `parseGpEngramDb`, `normalizeImportType`, `normalizeTimestamp`,
+    `normalizeConfidence`, `normalizeTags`, `ImportEngramType`, `ImportRecord`,
+    `ImportInput`, `ImportSource`, `FieldMapping`, `MappableField`, `ImportRecordResult`,
+    `MigrationReport`. `runImport` and `importFrom` take any object with the `Plur`
+    methods they call, so you can still pass a `Plur`.
+  - Moved to `@plur-ai/ext-meta` (19), under the same names: `extractMetaEngrams`,
+    `ExtractOptions`, `ExtractionResult`, `analyzeStructure`, `RelationalAnalysis`,
+    `RelationalTriple`, `TypedRole`, `clusterByStructure`, `EngramCluster`,
+    `alignCluster`, `AlignmentResult`, `MemberAlignment`, `formulateMetaEngram`,
+    `validateMetaEngram`, `ValidationResult`, `organizeHierarchy`, `isPlatitude`,
+    `PLATITUDE_PATTERNS`, `tokenSimilarity`.
+  - Deleted with the Postgres backend (9), no replacement: `PostgresAdapter`,
+    `PostgresAdapterOptions`, `PostgresVectorIndexMode`, `DEFAULT_POSTGRES_SCHEMA`,
+    `HNSW_DEFAULT_M`, `HNSW_DEFAULT_EF_CONSTRUCTION`, `HNSW_MIN_ROWS`,
+    `HNSW_RECALL_TARGET`, `redactDsn`. `PGLiteAdapter` and `SQLITE_MIN_ENGRAMS` remain.
+  - Deleted after deprecation in 0.25 (16):
+    - `AsyncPrimaryStore`: use `PrimaryStore`.
+    - `asyncAtomicWrite`: use `atomicWrite`. Note that `atomicWrite` is synchronous: it
+      returns nothing and blocks the event loop while it writes, where the old function
+      returned a Promise.
+    - `namedStore`: pass `{ store }`.
+    - `publishLockFileSync`: use `withLock` or `lockFile`.
+    - `NEEDS_ACTION_STATUSES`: use `classifyOutboxFailure`.
+    - `selectModel`, `selectModelForOperation`, `resolveOperationTier`, `ModelTier`
+      and `LlmTierConfig`: use your own model table, or a `beforeServe` extension
+      (see `examples/model-router`).
+    - `PGLITE_MIN_ENGRAMS`: no replacement. Store size alone never selects PGLite.
+      Core uses it only when you set `backend: pglite` or `backend: postgres` (or the
+      same value in `PLUR_BACKEND`), or set a Postgres URL on a store of 50,000 or
+      more engrams, and only if the store you pass has no query adapter of its own.
+    - `buildBatchDedupPrompt`, `countEngramsInStore`, `generateGuardrails`,
+      `SessionBreadcrumbs` and `statusFromErrorText`: no replacement. Nothing in
+      PLUR used them.
+
 ## 0.25.1
 
 Less code, the same memory.

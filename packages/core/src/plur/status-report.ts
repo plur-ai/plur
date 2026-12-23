@@ -1,3 +1,4 @@
+import { readAssociationHistory, type AssociationSeries } from '../association-history.js'
 import { isFileStoreRow } from '../store/remote-store.js'
 import { ExtensionRefusedError } from '../extensions/report.js'
 import { isOwnerLocked } from '../locked.js'
@@ -6,12 +7,15 @@ import { legacyStorePrefix, parseNamespacedId, storePrefix } from '../engrams.js
 import { queryTimeline } from '../episodes.js'
 import { normalizeIsoDate } from '../expiry.js'
 import { countInjectionEvents, generateEventId, historyQuotes, readHistoryForEngram, withoutForgottenText } from '../history.js'
-import { Plur } from '../index.js'
+import type { Plur } from '../index.js'
+import { isRemoteOnlyQueued } from '../remote-only-rows.js'
 import { isFromRemoteStore, storeScopeOf } from '../internal-meta.js'
 import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
 import { listPacks } from '../packs.js'
+import { isPackProjected, projectedPackMembership } from '../packs/projection.js'
+import { isPackRowVisibleInRemoteOnly, loadProjectedPackRows, visibleInstalledPacks } from './pack-projection.js'
 import { gatherReceipt } from '../receipt-io.js'
 import type { Receipt } from '../receipt.js'
 import type { Engram } from '../schemas/engram.js'
@@ -31,6 +35,9 @@ export interface StatusReportMethods {
 
   /** Return all history events across months for `engramId`. */
   getEngramHistory(engramId: string): import('../history.js').HistoryEvent[]
+
+  /** How this store's co-access links developed, as far as it was recorded: one series per direction. */
+  associationHistory(): AssociationSeries[]
 
   /** @internal */
   _idWithOldForms(engramId: string): Set<string>
@@ -68,6 +75,11 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
     })
 
     return engram
+  },
+
+  associationHistory(): AssociationSeries[] {
+    // remote-only: history is personal-store bookkeeping.
+    return this._remoteOnly ? [] : readAssociationHistory(this.paths.root)
   },
 
   getEngramHistory(engramId: string): import('../history.js').HistoryEvent[] {
@@ -256,7 +268,7 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
 
   async receipt(options?: { days?: number; now?: Date; session_id?: string }): Promise<Receipt> {
     const primary = (await this._loadCached(this.paths.engrams)).filter(e => e.status === 'active')
-    const ownIds = primary.map(e => e.id)
+    const ownIds = primary.filter(e => !e.pack).map(e => e.id)
 
     // Statement snippets for the "most relied on" list, so it reads as memories
     // rather than opaque ids. Built only from LOCAL engrams (primary store +
@@ -270,15 +282,30 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
       if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
     }
 
-    const packIds: string[] = []
-    for (const pack of this._loadInstalledPacks()) {
+    const packIdSet = new Set<string>(primary.filter(e => Boolean(e.pack)).map(e => e.id))
+    const allProjected = this._remoteOnly?.blocked
+      ? []
+      : await loadProjectedPackRows(this, { allowRemoteOnly: true })
+    const excludeProjected = projectedPackMembership(allProjected)
+    const ro = this._remoteOnly?.scope
+    const deliverableScope = this._remoteOnly
+      ? (ro && this._isDeliverableTeamScope(ro) ? ro : null)
+      : null
+    for (const e of allProjected) {
+      if (e.status !== 'active') continue
+      if (this._remoteOnly && !isPackRowVisibleInRemoteOnly(e, deliverableScope)) continue
+      packIdSet.add(e.id)
+      if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
+    }
+    for (const pack of visibleInstalledPacks(this)) {
+      if (isPackProjected(excludeProjected, pack.manifest.name, pack.dir)) continue
       for (const e of pack.engrams) {
-        if (e.status === 'active') {
-          packIds.push(e.id)
-          if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
-        }
+        if (e.status !== 'active' || excludeProjected.ids.has(e.id)) continue
+        packIdSet.add(e.id)
+        if (typeof e.statement === 'string' && readable(e)) statements[e.id] = e.statement
       }
     }
+    const packIds = [...packIdSet]
 
     // A retrieved id namespaced with a configured store's prefix (ENG-DFU-…) is
     // a team-store engram this local receipt doesn't scope — mark those prefixes
@@ -353,7 +380,7 @@ async function evolveLocalProcedure(
 
     const raw = engrams[idx]
     if (isOwnerLocked(raw)) return { engram: raw, episode, evolved: false }
-    if (Plur._isRemoteOnlyQueued(raw)) {
+    if (isRemoteOnlyQueued(raw)) {
       logger.warning(`[plur] ${engramId} is a save queued from a remote-only folder; procedure evolution skips it until it is delivered.`)
       return { engram: raw, episode, evolved: false }
     }

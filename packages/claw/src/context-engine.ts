@@ -207,6 +207,7 @@ export class PlurContextEngine implements ContextEngine {
         const injectOpts = {
           budget: this.options.injection_budget ?? this.plur.injectionBudget(),
           include_pinned: true,
+          trigger: 'hook:prompt' as const, // #2048
           scope,
           requester: requesterOf(params.sessionKey),
         }

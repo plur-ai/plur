@@ -60,6 +60,13 @@ export const LEARN_CONTEXT_FIELD_ROLES = {
   // Engram ids written to `relations.related` (batch never-overwrite link).
   related: 'content',
   measured_under: 'content',
+  contraindications: 'content',
+  // Open Engram Standard v2.1: caller-supplied metadata, epistemic refs, and trigger prose.
+  verticals: 'content',
+  epistemic: 'content',
+  reconsider_when: 'content',
+  // Explicit opt-in validation flag; never persisted.
+  strict: 'control',
   // Who said it, what kind of claim it is, and the licence, which lands in
   // `provenance.license`.
   attribution: 'content',

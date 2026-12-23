@@ -8,6 +8,21 @@ import { logger } from './logger.js'
 import type { RerankerAdapter } from './rerankers/types.js'
 import { isRerankerOff, recordRerankerEngaged, recordRerankerFailure, modelCacheFolder } from './rerankers/index.js'
 
+/** Per-stage latency breakdown (milliseconds) for a hybrid recall call. */
+export interface HybridRecallTimings {
+  candidates_ms?: number
+  vector_ms?: number
+  keyword_ms?: number
+  fusion_ms?: number
+  rerank_ms?: number
+  total_ms: number
+}
+
+/** Elapsed milliseconds since a `performance.now()` timestamp, rounded to 0.01 ms. */
+export function elapsedMs(start: number): number {
+  return Math.round((performance.now() - start) * 100) / 100
+}
+
 /** Result of a hybrid search call with diagnostic metadata. */
 export interface HybridSearchResult {
   engrams: Engram[]
@@ -30,6 +45,8 @@ export interface HybridSearchResult {
   injection_id?: string
   /** Set by Plur's recall paths: what extensions returned and did. Absent when none did anything. */
   extensions?: import('./extensions/types.js').ExtensionsResult
+  /** Per-stage latency breakdown in ms for local hybrid recall. */
+  timings?: HybridRecallTimings
   /** How the list was ranked, for the steps that adjust it. Plur's recall paths take it off before they answer. @internal */
   ranking?: RankingInfo
 }
@@ -152,20 +169,32 @@ export async function assembleRrfHybridResult(args: {
   mode: HybridSearchResult['mode']
   rerank?: RerankOptions
   onFused?: (r: HybridSearchResult) => void
+  timings?: Partial<HybridRecallTimings>
+  startedAt?: number
 }): Promise<HybridSearchResult> {
+  const fusionStart = performance.now()
   const fused = rrfMergeScored([args.keywordLeg, args.meaningLeg])
   const merged = fused.map(f => f.engram)
   const topScore = merged.length > 0
     ? rrfScoreOf(merged[0].id, [args.keywordLeg.map(h => h.engram), args.meaningLeg.map(h => h.engram)])
     : null
+  const fusion_ms = elapsedMs(fusionStart)
   args.onFused?.({ engrams: merged.slice(0, args.limit), mode: args.mode, embedderError: null, topScore, reranked: 0 })
+  const rerankStart = performance.now()
   const reranked = await applyReranker(merged, args.query, args.rerank)
+  const rerank_ms = elapsedMs(rerankStart)
   return {
     engrams: reranked.engrams.slice(0, args.limit),
     mode: args.mode,
     embedderError: null,
     topScore,
     reranked: reranked.count,
+    timings: {
+      ...args.timings,
+      fusion_ms,
+      rerank_ms,
+      total_ms: elapsedMs(args.startedAt ?? fusionStart),
+    },
     ranking: {
       pool: reranked.engrams,
       scores: new Map(fused.map(f => [f.engram.id, f.score])),
@@ -239,8 +268,9 @@ export async function hybridSearchWithMeta(
     now?: Date
   },
 ): Promise<HybridSearchResult> {
+  const totalStart = performance.now()
   if (engrams.length === 0) {
-    return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0 }
+    return { engrams: [], mode: 'hybrid', embedderError: null, topScore: null, reranked: 0, timings: { total_ms: elapsedMs(totalStart) } }
   }
 
   const exhaustive = isAggregationQuery(query)
@@ -253,10 +283,12 @@ export async function hybridSearchWithMeta(
   const lexicalQuery = rewrite ? rewriteLexicalQuery(query) : query
   const semantic = opts?.semantic !== false && !opts?.disabled
 
-  const [bm25Hits, meaningHits] = await Promise.all([
-    Promise.resolve(searchEngramsScored(engrams, lexicalQuery, bm25Limit)),
-    semantic ? embeddingRanking(engrams, query, embLimit, storagePath, opts) : Promise.resolve([]),
-  ])
+  const kwStart = performance.now()
+  const bm25Hits = searchEngramsScored(engrams, lexicalQuery, bm25Limit)
+  const keyword_ms = elapsedMs(kwStart)
+  const vecStart = performance.now()
+  const meaningHits = semantic ? await embeddingRanking(engrams, query, embLimit, storagePath, opts) : []
+  const vector_ms = elapsedMs(vecStart)
   const embResults = meaningHits.map(h => h.engram)
   const bm25Results = bm25Hits.map(h => h.engram)
 
@@ -272,19 +304,24 @@ export async function hybridSearchWithMeta(
     mode = 'hybrid'
   }
 
+  const fusionStart = performance.now()
   const merged = fuseLegs(bm25Hits, embResults, undefined, opts?.now, new Map(meaningHits.map(h => [h.engram.id, h.score])))
   opts?.onRanking?.(merged)
   const ranked = merged.slice(0, effectiveLimit)
   const topScore = ranked.length > 0 ? rrfScoreOf(ranked[0].engram.id, [bm25Results, embResults]) : null
+  const fusion_ms = elapsedMs(fusionStart)
   opts?.onFused?.({ engrams: ranked.slice(0, limit).map(s => s.engram), mode, embedderError, topScore, reranked: 0 })
+  const rerankStart = performance.now()
   // Optional cross-encoder rerank; falls back to RRF order on error so recall always returns results.
   const reranked = await applyReranker(ranked.map(s => s.engram), query, rerank)
+  const rerank_ms = elapsedMs(rerankStart)
   return {
     engrams: reranked.engrams.slice(0, limit),
     mode,
     embedderError,
     topScore,
     reranked: reranked.count,
+    timings: { keyword_ms, vector_ms, fusion_ms, rerank_ms, total_ms: elapsedMs(totalStart) },
     ranking: {
       pool: [...reranked.engrams, ...merged.slice(effectiveLimit).map(s => s.engram)],
       scores: new Map(merged.map(s => [s.engram.id, s.score])),

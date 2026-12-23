@@ -8,6 +8,9 @@ import { existsSync, lstatSync, readdirSync, realpathSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { assertLocksHeld, GIT_COMMAND_TIMEOUT_MS, LockLostError } from './store/async-lock.js'
 
+/** Sibling sidecar YAML files stripped alongside `engrams.yaml` during sync. */
+export const SIBLING_STRIP_FILES = ['episodes.yaml', 'candidates.yaml', 'tensions.yaml'] as const
+
 /**
  * The variables that tell git where a repository is, or change its settings
  * for one command (`git rev-parse --local-env-vars`). Those a login can need

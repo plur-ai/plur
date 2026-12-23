@@ -126,7 +126,7 @@ export const setupV2: Plugin.Plugin['setup'] = async ctx => {
     // pins with EVERY block, because the context hook rebuilds request.system
     // for every request and keeps nothing of the previous one.
     const pending = s.plur.injectHybrid(query, { scope: p.settings.scope,
-      budget: s.plur.injectionBudget?.(), include_pinned: true,
+      budget: s.plur.injectionBudget?.(), include_pinned: true, trigger: 'hook:prompt',
       ...(p.remote?.remoteProject ? { remote_project: p.remote.remoteProject } : {}) })
     pendingRecall.add(pending)
     void pending.finally(() => pendingRecall.delete(pending)).catch(debug)

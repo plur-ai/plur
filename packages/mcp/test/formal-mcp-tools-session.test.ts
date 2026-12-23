@@ -28,7 +28,7 @@ describe('MCP session resolution (formal McpTools)', () => {
     (await call('plur_session_start', { task: 'work', ...(default_scope ? { default_scope } : {}) })).session_id as string
   const promote = async (summary: string, extra: Record<string | symbol, unknown> = {}) => {
     const ep = plur.capture(summary)
-    return await call('plur_episode_to_engram', { episode_id: ep.id, ...extra } as Record<string, unknown>)
+    return await call('plur_episodes_promote', { episode_id: ep.id, ...extra } as Record<string, unknown>)
   }
   /** What the server attaches: a workspace whose resolver gives no scope. */
   const serverCtx = (ws: Awaited<ReturnType<FolderScopeContext['resolve']>> = { scope: null, key: 'ws' }): FolderScopeContext =>
@@ -77,7 +77,7 @@ describe('MCP session resolution (formal McpTools)', () => {
   it('episode to engram advertises session_id like plur_learn', () => {
     const props = (name: string) => Object.keys((tools.find(t => t.name === name)!.inputSchema as any).properties)
     expect(props('plur_learn')).toContain('session_id')
-    expect(props('plur_episode_to_engram')).toContain('session_id')
+    expect(props('plur_episodes_promote')).toContain('session_id')
   })
 
   it('through the server, a session id this process never started supplies no default (learn and episode)', async () => {

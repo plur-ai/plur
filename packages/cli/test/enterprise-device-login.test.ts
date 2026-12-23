@@ -92,7 +92,7 @@ function scriptedFetch(script: Record<string, Answer[]>) {
   return { f, calls }
 }
 
-const DEVICE = { device_code: 'dc-1', user_code: 'WDJB-MJHT', verification_uri: 'https://plur.example.com/me/device', interval: 5, expires_in: 600 }
+const DEVICE = { device_code: 'dc_test_device_code_01', user_code: 'WDJB-MJHT', verification_uri: 'https://plur.example.com/me/device', interval: 5, expires_in: 600 }
 const GRANT = { access_token: KEY, token_type: 'Bearer', username: 'alice', key_id: 'k1', key_name: 'alice — ws-0142 (Windows)' }
 const pending = { status: 400, body: { error: 'authorization_pending' } }
 const slow = { status: 400, body: { error: 'slow_down' } }
@@ -129,7 +129,7 @@ describe('deviceSignIn', () => {
     expect(r).toEqual({ key: KEY, keyId: 'k1', keyName: 'alice — ws-0142 (Windows)', username: 'alice' })
     expect(h.calls[0]).toEqual({ path: '/api/v1/auth/device', body: { client_id: 'plur-cli', device_name: 'ws-0142 (Windows)' } })
     for (const c of h.calls.slice(1)) {
-      expect(c).toEqual({ path: '/api/v1/auth/token', body: { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: 'dc-1', client_id: 'plur-cli' } })
+      expect(c).toEqual({ path: '/api/v1/auth/token', body: { grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: 'dc_test_device_code_01', client_id: 'plur-cli' } })
     }
     expect(h.sleeps).toEqual([5000, 5000, 10000])
     expect(h.printed).toContain('Go to  https://plur.example.com/me/device  and enter the code  WDJB-MJHT')
@@ -212,7 +212,7 @@ describe('deviceSignIn', () => {
       await signIn(h)
       expect(h.sleeps).toEqual([5000, 30000])
       expect(h.calls.filter(c => c.path === '/api/v1/auth/device')).toHaveLength(1)
-      expect(h.calls.filter(c => c.path === '/api/v1/auth/token').every(c => (c.body as { device_code: string }).device_code === 'dc-1')).toBe(true)
+      expect(h.calls.filter(c => c.path === '/api/v1/auth/token').every(c => (c.body as { device_code: string }).device_code === 'dc_test_device_code_01')).toBe(true)
     })
 
     it('/auth/token 429 with a Retry-After shorter than the interval still waits the interval (no tight loop)', async () => {
@@ -332,7 +332,7 @@ async function startStub(): Promise<Stub> {
       const path = (req.url ?? '').split('?')[0]
       if (req.method === 'POST' && path === '/api/v1/auth/device') {
         if (body.client_id !== 'plur-cli' || typeof body.device_name !== 'string' || body.device_name.length > 80) return json(res, 400, { error: 'invalid_request' })
-        const dc = `dc-${codes.size + 1}`
+        const dc = `dc_test_device_code_${codes.size + 1}`
         codes.set(dc, 0)
         return json(res, 200, { device_code: dc, user_code: 'WDJB-MJHT', verification_uri: `${stub.url}/me/device`, interval: 1, expires_in: 600 })
       }

@@ -302,121 +302,131 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
     }
   }
 
-  const run = (e: ServableEngram, asReplacement: boolean): ServeDecision => {
-    let marks: ServeMark[] | null = null
+  const principalAllowed = (e: ServableEngram, readers: Exclude<ReturnType<typeof readReaders>, null>): boolean => {
+    if (readers.mode === 'author') return principal !== undefined && authorOf(e) === principal
+    if (principal !== undefined && readers.principals?.includes(principal)) return true
+    if (roles === null || readers.roles === undefined) return false
+    return readers.roles.some(role => roles.has(role))
+  }
 
-    // 1. Scope the asker is permitted.
+  const checkReaders = (e: ServableEngram): ServeDecision | null => {
+    if (e.readers === undefined) return null
+    const readers = readReaders(e.readers)
+    if (readers === null) return UNREADABLE
+    if (readers.mode === 'scope' || act.not_a_reader === 'allow') return null
+    return principalAllowed(e, readers) ? null : REFUSED.not_a_reader
+  }
+
+  const checkSuppressed = (e: ServableEngram, scope: string): ServeDecision | null => {
+    const hash: unknown = e.content_hash
+    if (!absent(hash) && !isString(hash)) return UNREADABLE
+    if (act.suppressed === 'allow') return null
+    const h = isString(hash) ? hash : undefined
+    if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
+    if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed
+    return null
+  }
+
+  const applyReplacement = (
+    reason: 'replaced' | 'lost_contradiction',
+    ids: string[],
+    marks: ServeMark[],
+  ): ServeDecision | null => {
+    if (ids.length === 0 || act[reason] === 'allow') return null
+    if (act[reason] === 'refuse') return { serve: false, reason, replacedBy: ids }
+    marks.push(reason)
+    return null
+  }
+
+  const checkReplacements = (
+    e: ServableEngram,
+    links: readonly string[] | undefined,
+    commitment: unknown,
+    marks: ServeMark[],
+  ): ServeDecision | null => {
+    const told = replacedBy === null ? undefined : replacedBy(e.id)
+    const superseders: string[] = []
+    if (links !== undefined) counting(e, links, superseders)
+    if (told?.why === 'superseded') counting(e, told.ids, superseders)
+    const superseded = applyReplacement('replaced', superseders, marks)
+    if (superseded !== null) return superseded
+    if (told?.why !== 'tension' || commitment === 'locked') return null
+    const winners: string[] = []
+    counting(e, told.ids, winners)
+    return applyReplacement('lost_contradiction', winners, marks)
+  }
+
+  const checkTemporal = (e: ServableEngram, asReplacement: boolean, marks: ServeMark[]): ServeDecision | null => {
+    const temporal: unknown = e.temporal
+    if (absent(temporal) || typeof temporal !== 'object' || Array.isArray(temporal)) return null
+    const t = temporal as NonNullable<Temporal>
+    const early = isSet(t.valid_from) && isString(t.valid_from) && isNotYetValid(t, nowMs)
+    const late = isSet(t.valid_until) && isString(t.valid_until) && isExpired(t, nowMs)
+    if (!early && !late) return null
+    let a = cell('outside_validity', asReplacement)
+    if (a === 'refuse' && !early && graceDays !== null && !isExpiredBeyondGrace(t, nowMs, graceDays)) a = 'mark'
+    if (a === 'refuse') return REFUSED.outside_validity
+    if (a === 'mark') {
+      if (early) marks.push('not_yet_valid')
+      if (late) marks.push('expired')
+    }
+    return null
+  }
+
+  const checkScope = (e: ServableEngram): { scope: string } | ServeDecision => {
     const scope: unknown = e.scope
     if (!isString(scope)) return UNREADABLE
     if (permitted !== null && act.scope_not_permitted !== 'allow' && !permitted(scope)) return REFUSED.scope_not_permitted
     if (ctx?.withheld?.(scope)) return REFUSED.scope_not_permitted
+    return { scope }
+  }
 
-    // 2. Readers inside the scope.
-    const stated: unknown = e.readers
-    if (stated !== undefined) {
-      const readers = readReaders(stated)
-      if (readers === null) return UNREADABLE
-      if (readers.mode !== 'scope' && act.not_a_reader !== 'allow') {
-        let reads = false
-        if (readers.mode === 'author') {
-          reads = principal !== undefined && authorOf(e) === principal
-        } else {
-          if (principal !== undefined && readers.principals !== undefined) reads = readers.principals.includes(principal)
-          if (!reads && roles !== null && readers.roles !== undefined) {
-            for (const role of readers.roles) if (roles.has(role)) { reads = true; break }
-          }
-        }
-        if (!reads) return REFUSED.not_a_reader
-      }
-    }
+  const checkOtherAgent = (scope: string): ServeDecision | null => {
+    if (own === null || act.other_agent === 'allow' || !PERSONAL_OWNED.test(scope)) return null
+    return own.some(r => isScopeWithin(scope, r)) ? null : REFUSED.other_agent
+  }
 
-    // 3. Suppressed content.
-    const hash: unknown = e.content_hash
-    if (!absent(hash) && !isString(hash)) return UNREADABLE
-    if (act.suppressed !== 'allow') {
-      const h = isString(hash) ? hash : undefined
-      if (suppressedFn !== null && suppressedFn(scope, h, e)) return REFUSED.suppressed
-      if (suppressedIn !== null && h !== undefined && suppressedIn.get(scope)?.has(h)) return REFUSED.suppressed
-    }
-
-    // 4. Another agent's or another person's scope, once the request names an agent.
-    if (own !== null && act.other_agent !== 'allow' && PERSONAL_OWNED.test(scope)) {
-      let mine = false
-      for (const root of own) if (isScopeWithin(scope, root)) { mine = true; break }
-      if (!mine) return REFUSED.other_agent
-    }
-
-    // 5. Forgotten: only an active memory is live.
-    const status: unknown = e.status
-    if (status !== 'active') {
-      if (!STATUSES.includes(status)) return UNREADABLE
+  const checkLifecycle = (e: ServableEngram, asReplacement: boolean, marks: ServeMark[]): ServeDecision | null => {
+    if (e.status !== 'active') {
+      if (!STATUSES.includes(e.status)) return UNREADABLE
       const a = cell('forgotten', asReplacement)
       if (a === 'refuse') return REFUSED.forgotten
-      if (a === 'mark') (marks ??= []).push('forgotten')
+      if (a === 'mark') marks.push('forgotten')
     }
-
-    // 6. Waiting for review.
-    const commitment: unknown = e.commitment
-    if (!absent(commitment)) {
-      if (!COMMITMENTS.includes(commitment)) return UNREADABLE
-      if (commitment === 'draft') {
+    if (!absent(e.commitment)) {
+      if (!COMMITMENTS.includes(e.commitment)) return UNREADABLE
+      if (e.commitment === 'draft') {
         const a = cell('awaiting_review', asReplacement)
         if (a === 'refuse') return REFUSED.awaiting_review
-        if (a === 'mark') (marks ??= []).push('awaiting_review')
+        if (a === 'mark') marks.push('awaiting_review')
       }
     }
+    return null
+  }
 
-    // 7. Replaced, or lost a contradiction. A replacement is not judged on being replaced itself.
+  const checkAccess = (e: ServableEngram, scope: string): ServeDecision | null => {
+    const readerDenied = checkReaders(e)
+    if (readerDenied !== null) return readerDenied
+    const suppressedDenied = checkSuppressed(e, scope)
+    if (suppressedDenied !== null) return suppressedDenied
+    return checkOtherAgent(scope)
+  }
+
+  const run = (e: ServableEngram, asReplacement: boolean): ServeDecision => {
+    const checkedScope = checkScope(e)
+    if ('serve' in checkedScope) return checkedScope
+    const accessDenied = checkAccess(e, checkedScope.scope)
+    if (accessDenied !== null) return accessDenied
+    const marks: ServeMark[] = []
+    const lifecycleDenied = checkLifecycle(e, asReplacement, marks)
+    if (lifecycleDenied !== null) return lifecycleDenied
     const links = ownLinks(e.relations)
     if (links === null) return UNREADABLE
-    if (!asReplacement) {
-      const told = replacedBy === null ? undefined : replacedBy(e.id)
-      if ((links !== undefined && links.length > 0) || told !== undefined) {
-        const superseders: string[] = []
-        if (links !== undefined) counting(e, links, superseders)
-        if (told !== undefined && told.why === 'superseded') counting(e, told.ids, superseders)
-        if (superseders.length > 0 && act.replaced !== 'allow') {
-          if (act.replaced === 'refuse') return { serve: false, reason: 'replaced', replacedBy: superseders }
-          ;(marks ??= []).push('replaced')
-        }
-        // A locked memory does not lose a contradiction.
-        if (told !== undefined && told.why === 'tension' && commitment !== 'locked' && act.lost_contradiction !== 'allow') {
-          const winners: string[] = []
-          counting(e, told.ids, winners)
-          if (winners.length > 0) {
-            if (act.lost_contradiction === 'refuse') return { serve: false, reason: 'lost_contradiction', replacedBy: winners }
-            ;(marks ??= []).push('lost_contradiction')
-          }
-        }
-      }
-    }
-
-    // 8. Valid dates. No window, no date parsing.
-    const temporal: unknown = e.temporal
-    // An unreadable date counts as no bound, as in validity.ts, so it hides
-    // nothing. Only a bound that reads applies.
-    if (!absent(temporal) && typeof temporal === 'object' && !Array.isArray(temporal)) {
-      const t = temporal as NonNullable<Temporal>
-      const from: unknown = t.valid_from
-      const until: unknown = t.valid_until
-      const hasFrom = isSet(from) && isString(from)
-      const hasUntil = isSet(until) && isString(until)
-      if (hasFrom || hasUntil) {
-        const early = hasFrom && isNotYetValid(t, nowMs)
-        const late = hasUntil && isExpired(t, nowMs)
-        if (early || late) {
-          let a = cell('outside_validity', asReplacement)
-          if (a === 'refuse' && !early && graceDays !== null && !isExpiredBeyondGrace(t, nowMs, graceDays)) a = 'mark'
-          if (a === 'refuse') return REFUSED.outside_validity
-          if (a === 'mark') {
-            if (early) (marks ??= []).push('not_yet_valid')
-            if (late) (marks ??= []).push('expired')
-          }
-        }
-      }
-    }
-
-    return marks === null ? ALLOW : { serve: true, marks }
+    const replDenied = asReplacement ? null : checkReplacements(e, links, e.commitment, marks)
+    if (replDenied !== null) return replDenied
+    const temporalDenied = checkTemporal(e, asReplacement, marks)
+    if (temporalDenied !== null) return temporalDenied
+    return marks.length === 0 ? ALLOW : { serve: true, marks }
   }
 
   return e => run(e, false)

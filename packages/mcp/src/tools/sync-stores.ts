@@ -227,7 +227,7 @@ const SYNC_STORE_TOOLS: RegisteredToolDefinition[] = [
   }),
 
   defineTool<SuggestScopeArgs>({
-    name: 'plur_suggest_scope',
+    name: 'plur_scopes_suggest',
     adminUngated: true,
     cursorCore: false,
     description: 'Suggest which registered scope(s) an engram belongs in, ranked by fit. Deterministic — no LLM, no network. Scores the statement keywords, optional domain (a dotted namespace like "plur.core.security"), and tags against the covers[] each scope declares. ADVISORY ONLY: this does not route or store anything; pass the chosen scope to plur_learn yourself. Returns candidates sorted by confidence (empty when nothing matches). Candidates below min_confidence (default: scope_routing.min_confidence config, else 0.15) are suppressed — a lone coincidental keyword scores ≈0.12 and is noise, not signal; pass min_confidence: 0 to see every scored candidate.',

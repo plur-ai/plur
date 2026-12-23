@@ -28,14 +28,14 @@ describe('SP2 MCP Tools', () => {
     fs.rmSync(dir, { recursive: true })
   })
 
-  describe('plur_episode_to_engram', () => {
+  describe('plur_episodes_promote', () => {
     it('is registered', () => {
-      expect(getTool('plur_episode_to_engram')).toBeDefined()
+      expect(getTool('plur_episodes_promote')).toBeDefined()
     })
 
     it('promotes an episode', async () => {
       const episode = plur.capture('Important discovery')
-      const result = await getTool('plur_episode_to_engram').handler(
+      const result = await getTool('plur_episodes_promote').handler(
         { episode_id: episode.id },
         plur,
       ) as any
@@ -48,7 +48,7 @@ describe('SP2 MCP Tools', () => {
 
     it('throws on non-existent episode', async () => {
       await expect(
-        getTool('plur_episode_to_engram').handler({ episode_id: 'EP-fake' }, plur),
+        getTool('plur_episodes_promote').handler({ episode_id: 'EP-fake' }, plur),
       ).rejects.toThrow('Episode not found')
     })
   })

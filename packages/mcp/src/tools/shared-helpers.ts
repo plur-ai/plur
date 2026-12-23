@@ -1,6 +1,6 @@
 import { join } from 'path'
 import {
-  formatLayer3, folderMapProblem, isSharedScope, loadConfig, mcpRemoteWarningLine,
+  collapseLineTerminators, formatLayer3, folderMapProblem, isSharedScope, loadConfig, mcpRemoteWarningLine,
   normalizeEndpointUrl, PinDeniedError, pinRequestOf, RemoteOnlyWriteError,
   serveMarkFields, serveMarkText, heldBy,
   type Engram, type FolderMapProblem, type InjectionResult, type LlmFunction,
@@ -406,29 +406,43 @@ export async function flushOutboxWithReport(
   return { result, error, fields }
 }
 
+function formatEpistemicPrefix(epistemic: Engram['epistemic']): string {
+  if (!epistemic || typeof epistemic !== 'object' || typeof epistemic.status !== 'string' || epistemic.status === 'confirmed') return ''
+  const cause = epistemic.status === 'falsified' && typeof epistemic.failure_cause === 'string' && epistemic.failure_cause.trim()
+    ? `: ${collapseLineTerminators(epistemic.failure_cause)}`
+    : ''
+  return `[${collapseLineTerminators(epistemic.status).toUpperCase()}${cause}] `
+}
+
+function formatMeasuredAnnotation(measuredUnder: Engram['measured_under']): string {
+  if (!measuredUnder || typeof measuredUnder !== 'object' || Array.isArray(measuredUnder)) return ''
+  const pairs = Object.entries(measuredUnder)
+    .filter(([, v]) => v != null)
+    .map(([k, v]) => `${collapseLineTerminators(k)}=${collapseLineTerminators(typeof v === 'object' ? JSON.stringify(v) : String(v))}`)
+  return pairs.length > 0 ? ` [measured under: ${pairs.join(', ')}]` : ''
+}
+
 /** Format one recalled engram for both keyword and hybrid recall replies. */
 export function formatRecallItem(e: Engram): Record<string, unknown> {
-  const annotation = serveMarkText(e)
-  const measuredUnder = e.measured_under
-  const measuredAnnotation = measuredUnder
-    ? ' [measured under: ' + Object.entries(measuredUnder)
-        .filter(([, v]) => v != null)
-        .map(([k, v]) => `${k}=${v}`)
-        .join(', ') + ']'
-    : ''
+  const extra: Record<string, unknown> = {}
+  if (e.measured_under) extra.measured_under = e.measured_under
+  if (e.contraindications?.length) extra.contraindications = e.contraindications
+  if (e.verticals) extra.verticals = e.verticals
+  if (e.epistemic) extra.epistemic = e.epistemic
+  if (e.reconsider_when?.length) extra.reconsider_when = e.reconsider_when
   return {
     // The id plur_learn returned for this engram: a team row keeps its store
     // prefix (`ENG-<PREFIX>-…`), so it never shares an id with a local engram
     // minted the same day.
     id: e.id,
-    statement: e.statement + annotation + measuredAnnotation,
+    statement: formatEpistemicPrefix(e.epistemic) + e.statement + serveMarkText(e) + formatMeasuredAnnotation(e.measured_under),
     type: e.type,
     scope: e.scope,
     domain: e.domain,
     retrieval_strength: e.activation.retrieval_strength,
     // SAME FACT, not same record. A stable SHA-256 of the normalized statement.
     content_hash: e.content_hash,
-    ...(measuredUnder ? { measured_under: measuredUnder } : {}),
+    ...extra,
     ...serveMarkFields(e),
   }
 }

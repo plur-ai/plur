@@ -61,4 +61,13 @@ describe('describeOutboxForSession (#1969)', () => {
     expect(groups[0].rows.map(r => r.scope).sort()).toEqual(['group:x/a', 'group:x/b'])
     expect(nextStepProse(groups[0].next)).toBe('register a writable store in config.yaml, then flush the outbox; or move the writes to another scope')
   })
+
+  it('names the single scope instead of <scope> when a group holds one scope (#1984)', () => {
+    const v = classifyOutboxFailure({ has_store: true, scope: 'group:acme/eng', last_status: 403 })
+    const s = summarizeOutbox([{ id: '1', target_scope: 'group:acme/eng', state: v.state, reason: v.reason, next_step: v.next_step }])
+    const groups = groupNeedsActionByReason(s.scopes)
+    expect(groups).toHaveLength(1)
+    expect(groups[0].next).toContain('group:acme/eng')
+    expect(groups[0].next).not.toContain('<scope>')
+  })
 })

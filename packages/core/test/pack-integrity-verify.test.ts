@@ -81,20 +81,20 @@ describe('checking the integrity value a pack shipped', () => {
 
   it('refuses to install a pack that does not match', async () => {
     tamper()
-    await expect(installPack(packs, out)).rejects.toThrow(/does not match the integrity value/)
+    await expect(installPack(packs, out, undefined, { acceptGlobal: true })).rejects.toThrow(/does not match the integrity value/)
     // And nothing was installed.
     expect(existsSync(join(packs, 'honest'))).toBe(false)
   })
 
   it('installs one that does, and says what was checked', async () => {
-    const result = await installPack(packs, out)
+    const result = await installPack(packs, out, undefined, { acceptGlobal: true })
     expect(result.installed).toBe(1)
     expect(result.integrity_check.status).toBe('ok')
   })
 
   it('can be overridden deliberately, for somebody who knows why it differs', async () => {
     tamper()
-    const result = await installPack(packs, out, undefined, { allowModified: true })
+    const result = await installPack(packs, out, undefined, { acceptGlobal: true, allowModified: true })
     expect(result.installed).toBe(1)
     // The verdict still travels: overriding must not rewrite what was found.
     expect(result.integrity_check.status).toBe('modified')
@@ -102,7 +102,7 @@ describe('checking the integrity value a pack shipped', () => {
 
   it('reports "absent" through an install rather than inventing a pass', async () => {
     rmSync(join(out, 'INTEGRITY'))
-    const result = await installPack(packs, out)
+    const result = await installPack(packs, out, undefined, { acceptGlobal: true })
     expect(result.integrity_check.status).toBe('absent')
   })
 })

@@ -1,7 +1,7 @@
 diff --git a/packages/core/src/injection/format.ts b/packages/core/src/injection/format.ts
 --- a/packages/core/src/injection/format.ts
 +++ b/packages/core/src/injection/format.ts
-@@ -36,6 +36,7 @@
+@@ -40,6 +40,7 @@
  import { DEFAULT_INJECTION_BUDGET } from '../schemas/config.js'
  import type { Engram } from '../schemas/engram.js'
  import { NO_SESSION } from '../session-scopes.js'
@@ -9,12 +9,12 @@ diff --git a/packages/core/src/injection/format.ts b/packages/core/src/injection
  import { makeStoreDir } from '../store-access.js'
  import type { InjectionResult, InjectOptions } from '../types.js'
  import { rrfOrder, type StoreRanking } from './pool.js'
-@@ -130,7 +131,7 @@
-   allPacks: LoadedPack[],
+@@ -133,7 +134,7 @@
    permitted: readonly string[] | undefined,
+   projectedOverride?: ProjectedPackMembership,
  ): { engrams: Engram[]; packs: LoadedPack[] } {
 -  const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope)
 +  const inScope = (e: Engram): boolean => permitted === undefined || permitted.includes(e.scope) || !isSharedScope(e.scope)
-   // A pack memory is scored once by the pack rules, never a second time under personal rules.
-   const withoutPacks = allEngrams.filter(e => packNameOf(e) === undefined)
-   const engrams = permitted === undefined ? withoutPacks : withoutPacks.filter(inScope)
+   // Compute projected-pack membership BEFORE scope filtering so a pack projected
+   // into a narrower `--scope` can never fall back to its raw `global` disk artifact.
+   const projected = projectedOverride ?? projectedPackMembership(allEngrams)

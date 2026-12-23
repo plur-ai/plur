@@ -18,7 +18,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { mkdtempSync, rmSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { selectAndSpread } from '../src/inject.js'
+import { selectUnified } from '../src/inject-unified.js'
 import { EngramSchema } from '../src/schemas/engram.js'
 import { Plur } from '../src/index.js'
 
@@ -36,7 +36,7 @@ const idsFrom = (r: { directives: Array<{ id: string }>; constraints: Array<{ id
 
 describe('draft approval gate (#1141)', () => {
   it('does not inject a draft engram', () => {
-    const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [
+    const r = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [
       make({ id: 'ENG-2026-1141-001', commitment: 'draft' }),
       make({ id: 'ENG-2026-1141-002', statement: 'Always run the deploy smoke test', commitment: 'decided' }),
     ], [])
@@ -47,7 +47,7 @@ describe('draft approval gate (#1141)', () => {
   it('does not inject a draft that arrives inside a pack', () => {
     // Packs are third-party content — an unreviewed rule shipped by someone
     // else is exactly the case the gate exists for.
-    const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [], [{
+    const r = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [], [{
       manifest: { name: 'p', version: '1.0.0', metadata: { injection_policy: 'always', match_terms: [] } } as never,
       engrams: [make({ id: 'ENG-2026-1141-003', commitment: 'draft' })],
     } as never])
@@ -63,16 +63,16 @@ describe('draft approval gate (#1141)', () => {
       associations: [{ target: 'ENG-2026-1141-005', target_type: 'engram', type: 'semantic', strength: 0.9 }],
     })
     const draft = make({ id: 'ENG-2026-1141-005', statement: 'Skip the canary step', commitment: 'draft' })
-    const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 }, [approved, draft], [])
+    const r = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 }, [approved, draft], [])
     expect(idsFrom(r)).not.toContain('ENG-2026-1141-005')
   })
 
   it('injects once the draft is approved', () => {
-    const before = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 },
+    const before = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 },
       [make({ id: 'ENG-2026-1141-006', commitment: 'draft' })], [])
     expect(idsFrom(before)).not.toContain('ENG-2026-1141-006')
 
-    const after = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 },
+    const after = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 },
       [make({ id: 'ENG-2026-1141-006', commitment: 'decided' })], [])
     expect(idsFrom(after)).toContain('ENG-2026-1141-006')
   })
@@ -80,7 +80,7 @@ describe('draft approval gate (#1141)', () => {
   it('leaves engrams with no commitment untouched', () => {
     // Most of a real store carries no commitment at all. The gate must close
     // on `draft` specifically, not on "not explicitly approved".
-    const r = selectAndSpread({ prompt: 'deploy the app', maxTokens: 5000 },
+    const r = selectUnified({ prompt: 'deploy the app', maxTokens: 5000 },
       [make({ id: 'ENG-2026-1141-007' })], [])
     expect(idsFrom(r)).toContain('ENG-2026-1141-007')
   })

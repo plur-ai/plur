@@ -1,6 +1,13 @@
 import {
-  namedStore, PinDeniedError, scanForTensions, type Engram, type Plur, type TensionStatus,
+  PinDeniedError, scanForTensions, type Engram, type Plur, type TensionStatus,
 } from '@plur-ai/core'
+
+function resolveStoreArg(args: { store?: string; scope?: string }, call: string): string | undefined {
+  if (args.store !== undefined && args.scope !== undefined && args.store !== args.scope) {
+    throw new TypeError(`${call}: store and scope name two different stores. Pass store only.`)
+  }
+  return args.store ?? args.scope
+}
 import { llmFromEnv } from '@plur-ai/gateway/harness'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import { HINTS_INPUT, llmEndpointProps } from './schemas.js'
@@ -238,7 +245,7 @@ const MUTATE_TOOLS: RegisteredToolDefinition[] = [
         const summary = { positive: 0, negative: 0, neutral: 0 }
         for (const { id, signal, injection_id = args.injection_id, ...own } of args.signals) {
           try {
-            const store = namedStore(own, 'plur_feedback') ?? namedStore(args, 'plur_feedback')
+            const store = resolveStoreArg(own, 'plur_feedback') ?? resolveStoreArg(args, 'plur_feedback')
             await plur.feedback(id, signal, { ...(store !== undefined ? { store } : {}), ...(injection_id ? { injectionId: injection_id } : {}) })
             results.push({ id, signal, success: true })
             summary[signal]++
@@ -250,7 +257,7 @@ const MUTATE_TOOLS: RegisteredToolDefinition[] = [
       }
       try {
         const { warnings } = await plur.feedback(args.id ?? '', args.signal ?? 'neutral',
-          { store: namedStore(args, 'plur_feedback'), ...(args.injection_id ? { injectionId: args.injection_id } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
+          { store: resolveStoreArg(args, 'plur_feedback'), ...(args.injection_id ? { injectionId: args.injection_id } : {}), ...(args.payload !== undefined ? { payload: args.payload } : {}), ...hintsOf(args) })
         return { success: true, id: args.id, signal: args.signal, ...(warnings.length > 0 ? { warnings } : {}) }
       } catch (err: unknown) {
         if ((err as Error).message?.includes('readonly store')) {
@@ -376,7 +383,7 @@ const MUTATE_TOOLS: RegisteredToolDefinition[] = [
         return { success: result.failed.length === 0, forgotten: result.forgotten, ...(result.failed.length > 0 ? { failed: result.failed } : {}), suppression: result.suppression, message: result.effect }
       }
       if (args.id) {
-        const scope = namedStore(args, 'plur_forget')
+        const scope = resolveStoreArg(args, 'plur_forget')
         const engram = scope ? undefined : await plur.rowForChange(args.id)
         if (engram) {
           if (engram.status === 'retired') return { success: false, error: `Already retired: ${args.id}` }

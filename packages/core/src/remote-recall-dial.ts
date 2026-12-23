@@ -3,6 +3,7 @@
  * and row post-processing extracted from `remote-recall.ts`.
  */
 import { z } from 'zod'
+import { namespaceEngramId } from './engrams.js'
 import { asHydrated } from './internal-meta.js'
 import { logger } from './logger.js'
 import {
@@ -22,14 +23,7 @@ import {
   type RemoteHostState,
   type TokenHealth,
 } from './remote-health.js'
-import {
-  MAX_REMOTE_RESPONSE_BYTES,
-  admitServerRow,
-  startBudgetTimer,
-  type BudgetExpiry,
-  type HostRecallOutcome,
-  type RemoteRecallHost,
-} from './remote-recall.js'
+import type { HostRecallOutcome, RemoteRecallHost } from './remote-recall.js'
 import type { Engram } from './schemas/engram.js'
 import { isScopeWithin } from './scope-util.js'
 import { authenticatedFetch, RemoteConfigurationError, RemoteRequestError } from './store/authenticated-fetch.js'
@@ -59,6 +53,119 @@ export interface DialHostResult {
   scores: Map<string, number>
 }
 
+/** Hard cap on a remote response body (prevents OOM/stall from huge JSON). */
+export const MAX_REMOTE_RESPONSE_BYTES = 128 * 1024
+
+/** Event-loop sampling interval for {@link startBudgetTimer}. */
+export const BUDGET_TICK_MS = 50
+
+/** Cap on wall time credited for event-loop starvation (credit is only ever earned while blocked). */
+export const MAX_STARVATION_CREDIT_MS = 5000
+
+/** Why a {@link startBudgetTimer} fired. */
+export interface BudgetExpiry {
+  /** Extra wall time credited back because this process's loop was blocked. */
+  creditMs: number
+  /** Wall time since the timer started. */
+  wallMs: number
+  /** True when local event-loop blocking exhausted the wall cap before full service (`client_slow`, never counted against the breaker). */
+  clientSlow: boolean
+}
+
+export function startBudgetTimer(
+  budgetMs: number,
+  onExpire: (info: BudgetExpiry) => void,
+  opts: { tickMs?: number; maxCreditMs?: number; now?: () => number } = {},
+): () => void {
+  const now = opts.now ?? Date.now
+  const tickMs = Math.max(1, opts.tickMs ?? BUDGET_TICK_MS)
+  const maxCredit = Math.max(0, opts.maxCreditMs ?? MAX_STARVATION_CREDIT_MS)
+  const started = now()
+  let last = started
+  let credit = 0
+  let blocked = 0
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let done = false
+  let scheduled = tickMs
+
+  const schedule = (): void => {
+    if (done) return
+    const serviced = (now() - started) - credit
+    const remaining = Math.max(1, Math.min(tickMs, budgetMs - serviced))
+    scheduled = remaining
+    timer = setTimeout(tick, remaining)
+    ;(timer as { unref?: () => void }).unref?.()
+  }
+
+  const tick = (): void => {
+    if (done) return
+    const t = now()
+    const overshoot = Math.max(0, (t - last) - scheduled)
+    blocked += overshoot
+    credit = Math.min(maxCredit, credit + overshoot)
+    last = t
+    const wall = t - started
+    if ((wall - credit) >= budgetMs || wall >= budgetMs + maxCredit) {
+      done = true
+      onExpire({ creditMs: credit, wallMs: wall, clientSlow: (wall - blocked) < budgetMs })
+      return
+    }
+    schedule()
+  }
+
+  schedule()
+  return () => { done = true; if (timer) clearTimeout(timer) }
+}
+
+/**
+ * Stamp a store row without mutating input: drop any row-supplied `_`-prefixed keys
+ * (loader markers are never the row's), narrow `global` to `storeScope`, and namespace ID.
+ */
+export function stampStoreRow(e: Engram, storeScope: string): Engram {
+  const cloned: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(e as unknown as Record<string, unknown>)) {
+    if (!k.startsWith('_')) cloned[k] = v
+  }
+  if (cloned.scope === 'global') cloned.scope = storeScope
+  const originalId = String(cloned.id)
+  cloned.id = namespaceEngramId(originalId, storeScope)
+  cloned._originalId = originalId
+  cloned._storeScope = storeScope
+  return cloned as unknown as Engram
+}
+
+/** What the server says about its row that carries no weight here; for display. */
+export interface ServerMarks { pinned?: true; pinned_tier?: string; commitment?: 'locked' }
+
+/** Links that hide or mark the memory they name. */
+const SERVER_LINKS = ['supersedes', 'superseded_by', 'conflicts'] as const
+
+/**
+ * Admit a remote server row into local reads: stamp it, demote server pins/locks into
+ * `_serverMarks`, namespace relation links to `storeScope`, and mark `_fromRemoteStore`.
+ */
+export function admitServerRow(e: Engram, storeScope: string): Engram {
+  const out = stampStoreRow(e, storeScope) as unknown as Record<string, unknown>
+  const marks: ServerMarks = {
+    ...(out.pinned === true ? { pinned: true as const } : {}),
+    ...(out.pinned === true && typeof out.pinned_tier === 'string' ? { pinned_tier: out.pinned_tier } : {}),
+    ...(out.commitment === 'locked' ? { commitment: 'locked' as const } : {}),
+  }
+  for (const k of ['pinned', 'pinned_tier', 'pinned_priority', 'locked_at', 'locked_reason']) delete out[k]
+  if (out.commitment === 'locked') out.commitment = 'decided'
+  if (out.relations) {
+    const relations = { ...(out.relations as Record<string, unknown>) }
+    for (const k of SERVER_LINKS) {
+      const ids = relations[k]
+      if (Array.isArray(ids)) relations[k] = ids.map(id => namespaceEngramId(String(id), storeScope))
+    }
+    out.relations = relations
+  }
+  out._fromRemoteStore = true
+  if (Object.keys(marks).length > 0) out._serverMarks = marks
+  return out as unknown as Engram
+}
+
 export interface DialHostContext {
   health: RemoteHealthFile
   snapshots: Map<string, HostHealth>
@@ -76,6 +183,7 @@ export interface DialHostContext {
   now: () => number
   fetchImpl: typeof fetch
   timerOpts: { maxCreditMs?: number }
+  triggerHeaders: Record<string, string>
 }
 
 function clamp01(n: number): number {
@@ -362,6 +470,9 @@ export async function dialRemoteHost(host: RemoteRecallHost, ctx: DialHostContex
         Authorization: `Bearer ${host.token}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
+        // What triggered the read and which client sent it (#1973): no
+        // query, folder or user detail.
+        ...ctx.triggerHeaders,
       },
       body: JSON.stringify({
         query: ctx.truncatedQuery,

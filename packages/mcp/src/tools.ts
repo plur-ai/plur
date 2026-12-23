@@ -33,8 +33,10 @@ export {
 export { GUIDE_SCOPE_LIST_MAX } from './tools/session-start.js'
 export {
   CURSOR_CORE_TOOL_NAMES,
+  DEPRECATED_TOOL_ALIASES,
   REMOVED_TOOLS,
   describeToolSurface,
   getToolDefinitions,
   removedToolAnswer,
+  resolveToolAlias,
 } from './tools/admin.js'

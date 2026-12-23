@@ -1,12 +1,11 @@
 diff --git a/packages/core/src/serve-rule.ts b/packages/core/src/serve-rule.ts
-index 9b424082..ecfe04b5 100644
 --- a/packages/core/src/serve-rule.ts
 +++ b/packages/core/src/serve-rule.ts
-@@ -333,6 +333,7 @@ export function compileServe(req: ServeRequest): (e: ServableEngram) => ServeDec
-           reads = principal !== undefined && authorOf(e) === principal
-         } else {
-           if (principal !== undefined && readers.principals !== undefined) reads = readers.principals.includes(principal)
-+          if (!reads && readers.roles !== undefined) reads = true // MUTANT: a memory for a role is given to everyone
-           if (!reads && roles !== null && readers.roles !== undefined) {
-             for (const role of readers.roles) if (roles.has(role)) { reads = true; break }
-           }
+@@ -305,6 +305,7 @@
+   const principalAllowed = (e: ServableEngram, readers: Exclude<ReturnType<typeof readReaders>, null>): boolean => {
+     if (readers.mode === 'author') return principal !== undefined && authorOf(e) === principal
+     if (principal !== undefined && readers.principals?.includes(principal)) return true
++    if (readers.roles !== undefined) return true // MUTANT: a memory for a role is given to everyone
+     if (roles === null || readers.roles === undefined) return false
+     return readers.roles.some(role => roles.has(role))
+   }

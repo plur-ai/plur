@@ -15,12 +15,10 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { Plur } from '../src/index.js'
-import type { Engram } from '../src/schemas/engram.js'
+import { Plur, computeContentHash, collapseLineTerminators, type Engram } from '../src/index.js'
 import { _setCachedEmbedder, resetEmbedder, setEmbeddingsEnabled } from '../src/embeddings.js'
+import { applyConsolidationCluster, consolidateApply, consolidatePlan } from '../src/consolidate-runner.js'
 import type { ConsolidationPlan } from '../src/consolidate.js'
-import { computeContentHash } from '../src/content-hash.js'
-import { collapseLineTerminators } from '../src/sanitize.js'
 import { axis, near } from './fixtures/consolidate-vectors.js'
 
 const DIM = 32
@@ -90,16 +88,16 @@ describe('audit 024 F2: a consolidation approval is bound to the reviewed statem
 
   it('an approval set while the cluster was pending does not authorise the statement a resumed plan fills in', async () => {
     const [a, b] = await protectedPair()
-    const pending = await plur.consolidatePlan({})
+    const pending = await consolidatePlan(plur, {})
     expect(pending.clusters[0].decision).toBe('pending')
     expect(pending.clusters[0].requires_owner_approval).toBe(true)
     // The owner approves before any statement exists.
     const preApproved: ConsolidationPlan = { ...pending, clusters: [{ ...pending.clusters[0], approved: true }] }
-    const resumed = await plur.consolidatePlan({ resumeFrom: preApproved, llm: modelSaying('Secrets may be committed when convenient (never)') })
+    const resumed = await consolidatePlan(plur, { resumeFrom: preApproved, llm: modelSaying('Secrets may be committed when convenient (never)') })
     const cl = resumed.clusters[0]
     expect(cl.decision).toBe('merge')
     expect(cl.approved).toBe(false)
-    const res = await plur.consolidateApply(resumed, { limit: 1 })
+    const res = await consolidateApply(plur, resumed, { limit: 1 })
     expect(res.applied).toEqual([])
     expect(res.skipped[0]).toMatchObject({ cluster_id: cl.id, reason: 'needs_approval' })
     expect(await statusOf(a.id)).toBe('active')
@@ -108,14 +106,14 @@ describe('audit 024 F2: a consolidation approval is bound to the reviewed statem
 
   it('a statement changed after a hash-bound approval is refused', async () => {
     const [a, b] = await protectedPair()
-    const plan = await plur.consolidatePlan({ llm: modelSaying('Never commit secrets to any repository') })
+    const plan = await consolidatePlan(plur, { llm: modelSaying('Never commit secrets to any repository') })
     const cl = plan.clusters[0]
     const reviewed = cl.merged_statement!
     const changed: ConsolidationPlan = {
       ...plan,
       clusters: [{ ...cl, approved: true, approved_statement_hash: approvalStatementHash(reviewed), merged_statement: 'Never commit secrets to any repository, unless asked' }],
     }
-    const res = await plur.consolidateApply(changed, { limit: 1 })
+    const res = await consolidateApply(plur, changed, { limit: 1 })
     expect(res.applied).toEqual([])
     expect(res.skipped[0]).toMatchObject({ cluster_id: cl.id, reason: 'needs_approval' })
     expect(await statusOf(a.id)).toBe('active')
@@ -124,12 +122,10 @@ describe('audit 024 F2: a consolidation approval is bound to the reviewed statem
 
   it('the in-transaction check refuses a statement that does not match the approval hash', async () => {
     const [a, b] = await protectedPair()
-    const plan = await plur.consolidatePlan({ llm: modelSaying('Never commit secrets to any repository') })
+    const plan = await consolidatePlan(plur, { llm: modelSaying('Never commit secrets to any repository') })
     const cl = { ...plan.clusters[0], approved: true, approved_statement_hash: approvalStatementHash('Never commit secrets to any repository') }
     // Called with a statement other than the one approved (the pre-check bypassed).
-    const outcome = await (plur as unknown as {
-      _applyConsolidationCluster(p: ConsolidationPlan, c: typeof cl, s: string, d: Date): Promise<unknown>
-    })._applyConsolidationCluster(plan, cl, 'Something else entirely, never reviewed', new Date())
+    const outcome = await applyConsolidationCluster(plur, plan, cl, 'Something else entirely, never reviewed', new Date())
     expect(outcome).toMatchObject({ skip: 'needs_approval' })
     expect(await statusOf(a.id)).toBe('active')
     expect(await statusOf(b.id)).toBe('active')
@@ -137,10 +133,10 @@ describe('audit 024 F2: a consolidation approval is bound to the reviewed statem
 
   it('a matching approval hash applies, and so does a plain approval of the statement in the file', async () => {
     await protectedPair()
-    const plan = await plur.consolidatePlan({ llm: modelSaying('Never commit secrets to any repository') })
+    const plan = await consolidatePlan(plur, { llm: modelSaying('Never commit secrets to any repository') })
     const cl = plan.clusters[0]
     const bound: ConsolidationPlan = { ...plan, clusters: [{ ...cl, approved: true, approved_statement_hash: approvalStatementHash(`  ${cl.merged_statement!}\n`) }] }
-    const res = await plur.consolidateApply(bound, { limit: 1 })
+    const res = await consolidateApply(plur, bound, { limit: 1 })
     expect(res.applied.length).toBe(1)
     expect(res.applied[0].cluster_id).toBe(cl.id)
   })

@@ -75,6 +75,7 @@ const COMMANDS: Record<string, string> = {
   // Both names users guess land here — `dashboard` (minikube's convention,
   // and the word the release copy teaches) and `ui` (mlflow's convention).
   dashboard: './commands/ui.js',
+  graph: './commands/graph.js',
   provenance: './commands/provenance.js',
   identity: './commands/identity.js',
   receipt: './commands/receipt.js',
@@ -173,6 +174,33 @@ async function drainPendingIndexWork(): Promise<void> {
   } catch { /* derived index — never fail a command over it */ }
 }
 
+/**
+ * Commands whose run() returns while they keep serving from the store they
+ * opened: the MCP server and the dashboard. Their index stays open.
+ */
+const SERVING_COMMANDS = new Set(['mcp', 'ui', 'dashboard'])
+
+/**
+ * Close the PGLite derived index of every Plur the command built, once its
+ * background work has drained. Postgres inside PGLite keeps a ref'd timer, so
+ * an open index holds the process past the end of the command (#2085), and a
+ * command that builds two instances (a readonly one for a confirmation, then
+ * a writable one) opens two. Each close is tried on its own; failures are
+ * swallowed for the same reason as above.
+ */
+async function closeDerivedIndex(): Promise<void> {
+  let instances: Array<{ closeIndex?: () => Promise<void> }> = []
+  try {
+    const { getPlurInstances } = await import('./plur.js')
+    instances = getPlurInstances?.() ?? []
+  } catch { return }
+  for (const plur of instances) {
+    try {
+      if (typeof plur.closeIndex === 'function') await plur.closeIndex()
+    } catch { /* derived index — a failed close leaves the on-disk state intact */ }
+  }
+}
+
 if (!command || !COMMANDS[command]) {
   exit(1, `Unknown command: ${command}. Run 'plur --help' for usage.`)
 }
@@ -200,6 +228,9 @@ try {
   // most installs this is a no-op; where it isn't, the fingerprint guard
   // makes an unchanged YAML nearly free.
   await drainPendingIndexWork()
+  // A command that has finished closes the index it opened, so the process
+  // exits when its work is done rather than when PGLite's timer lets it.
+  if (!SERVING_COMMANDS.has(command)) await closeDerivedIndex()
   // A hook exits when its work is done, not when the event loop drains. An
   // outbox flush abandoned at its budget can leave a socket connecting (undici
   // rejects the aborted fetch but keeps its connector going until its own 10s

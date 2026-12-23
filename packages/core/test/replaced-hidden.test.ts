@@ -15,7 +15,7 @@ import type { RecallOptions } from '../src/types.js'
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-function open(opts: { index?: boolean; mode?: 'unified' | 'legacy'; now?: () => Date } = {}): Plur {
+function open(opts: { index?: boolean; mode?: 'unified'; now?: () => Date } = {}): Plur {
   const dir = mkdtempSync(join(tmpdir(), 'plur-replaced-'))
   dirs.push(dir)
   writeFileSync(join(dir, 'config.yaml'), `embeddings:\n  enabled: false\nindex: ${opts.index ?? false}\ninjection:\n  mode: ${opts.mode ?? 'unified'}\n`)
@@ -73,7 +73,7 @@ describe('a replaced memory is hidden when its replacement can be given', () => 
     expect(ids(await plur.getByIds([old.id], { include_replaced: true }))).toEqual([old.id])
   })
 
-  for (const mode of ['unified', 'legacy'] as const) {
+  for (const mode of ['unified'] as const) {
     it(`${mode} injection: the wording of the prompt does not bring a replaced memory back`, async () => {
       const plur = open({ mode })
       const old = await plur.learn('Deploy zorbex with the ftp script', { scope: 'global' })
@@ -97,7 +97,7 @@ describe('a confirmed contradiction: one side is given', () => {
     }])
     return { older, newer, tension: records[0].id }
   }
-  const setup = (mode: 'unified' | 'legacy' = 'unified') => {
+  const setup = (mode: 'unified' = 'unified') => {
     let now = day(1)
     return { plur: open({ mode, now: () => now }), setNow: (d: Date) => { now = d } }
   }
@@ -109,7 +109,7 @@ describe('a confirmed contradiction: one side is given', () => {
     expect(ids(await plur.recall(QT)).sort()).toEqual([older.id, newer.id].sort())
   })
 
-  for (const mode of ['unified', 'legacy'] as const) {
+  for (const mode of ['unified'] as const) {
     it(`once confirmed, the newer side is given in search and ${mode} injection, and the other side's text is not quoted`, async () => {
       const { plur, setNow } = setup(mode)
       const { older, newer, tension } = await pair(plur, setNow)

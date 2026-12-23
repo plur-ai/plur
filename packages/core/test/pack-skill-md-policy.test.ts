@@ -4,7 +4,7 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import * as crypto from 'crypto'
 import { computePackHash, installPack } from '../src/packs.js'
-import { loadPack } from '../src/engrams.js'
+import { loadPack } from '../src/packs/load.js'
 
 /**
  * Require a valid SKILL.md; deprecate manifest.yaml with auto-upgrade — #325.
@@ -100,7 +100,7 @@ describe('pack SKILL.md policy + manifest.yaml deprecation (#325)', () => {
         writeFileSync(join(source, 'manifest.yaml'), 'name: legacy-pack\nversion: 1.0.0\n')
         writeFileSync(join(source, 'engrams.yaml'), validEngrams)
 
-        const result = await installPack(packsDir, source)
+        const result = await installPack(packsDir, source, undefined, { acceptGlobal: true })
         expect(result.installed).toBe(1)
 
         // installPack names the installed dir after the source basename.

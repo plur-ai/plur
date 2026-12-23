@@ -120,6 +120,33 @@ function insertAt(src: string, pos: number, text: string, seq: number): Edit {
   return { start: pos, end: pos, text: (needsNl ? '\n' : '') + text, seq }
 }
 
+/** Promote the first surviving key onto the `- ` slot when the original first key is removed. */
+function promoteNextKey(
+  src: string,
+  map: YAMLMap,
+  want: Entry,
+  firstKeyStart: number,
+  dashIndent: number,
+  keyCol: number,
+  edits: Edit[],
+  nextSeq: () => number,
+): boolean {
+  const firstLine = lineStart(src, firstKeyStart)
+  for (const p of map.items as Pair[]) {
+    if (!isScalar(p.key)) continue
+    const name = String(p.key.value)
+    if (!(name in want) || want[name] === undefined) continue
+    const nextKr = (p.key as { range?: [number, number, number] }).range
+    if (!nextKr) return false
+    const nextLine = lineStart(src, nextKr[0])
+    if (nextLine <= firstLine) return false
+    const gap = ' '.repeat(Math.max(0, keyCol - dashIndent - 2))
+    edits.push({ start: nextLine, end: nextKr[0], text: `${' '.repeat(dashIndent)}- ${gap}`, seq: nextSeq() })
+    return true
+  }
+  return false
+}
+
 function surgical(src: string, next: Entry[]): string | null {
   const doc = parseDocument(src)
   if (doc.errors.length > 0) return null
@@ -206,9 +233,11 @@ function surgical(src: string, next: Entry[]): string | null {
       const kr = (p.key as { range?: [number, number, number] }).range
       if (!kr) return false
       if (!(name in want) || want[name] === undefined) {
-        // A key the entry no longer has: drop its line. Not the first key,
-        // which shares its line with the `- `.
-        if (kr[0] === r[0]) return false
+        // A key the entry no longer has: drop its line. When it is the first
+        // key (sharing its line with `- `), move `- ` onto the next surviving key.
+        if (kr[0] === r[0] && !promoteNextKey(src, map, want, kr[0], dashIndent, keyCol, edits, () => seq++)) {
+          return false
+        }
         const v = p.value as { range?: [number, number, number] } | null
         if (v && !isScalar(v)) return false
         const vEnd = v?.range ? v.range[1] : kr[1]
