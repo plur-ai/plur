@@ -63,7 +63,7 @@ Lean core, extensions & Engram Format v2.1.
 ### New
 
 - **Four first-party extensions and two reference examples** (store consolidation and contradiction tensions remain core):
-  - `@plur-ai/ext-importers` — Mem0, generic JSON/YAML, and GP-Engram import with dry-run previews.
+  - `@plur-ai/ext-importers` — import from a Mem0 JSON export, generic JSON, JSONL or CSV, and a GP-Engram SQLite database, with dry-run previews.
   - `@plur-ai/ext-meta` — 6-stage meta-engram extraction, validation, and synthesis inventory checks.
   - `@plur-ai/ext-harness-audit` — multi-harness working-memory audit and consistency reconciliation (Claude Code, Hermes, Cursor).
   - `@plur-ai/ext-graph` — self-contained offline HTML knowledge-graph viewer with anonymised export.
@@ -72,7 +72,8 @@ Lean core, extensions & Engram Format v2.1.
   reconcile Claude Code auto-memory topic files (`~/.claude/projects/*/memory/*.md`, except
   `MEMORY.md`), Hermes (`MEMORY.md` and `USER.md` in `~/.hermes/memories` or
   `$HERMES_HOME/memories`), and Cursor (`.cursorrules` and `.cursor/rules/*.mdc` or `*.md` in
-  the current directory) against PLUR with `--source <claude-code|hermes|cursor|all>` and
+  the current directory, or the rules in `$CURSOR_RULES_DIR`) against PLUR with
+  `--source <claude-code|hermes|cursor|all>` and
   `--reconcile [--apply]`. `--reconcile` is a dry run. `--apply` saves the candidates as
   draft engrams and records conflicts as tensions. It does not change harness files and
   makes no backups of them; edit or prune those files yourself.
