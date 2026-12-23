@@ -120,6 +120,7 @@ Lean core, extensions & Engram Format v2.1.
 
 ### Fixes
 
+- CLI commands exit when their work is done with the PGLite index active (`backend: pglite`, or `backend: postgres` with no store); before, `plur recall`, `inject`, `learn` and the other store commands waited about 10s or never exited (#2085).
 - Keep `plur_session_start` output valid single-block JSON even with multi-line inputs (#2060).
 - Preserve hand-edited comments in `folders.yaml` on trust/untrust updates (#2033).
 - Respect `pack export` options cleanly (#1028), improve git `code_host`/folder hints (#1980),

@@ -721,8 +721,14 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
     return Number(res.rows[0].c)
   }
 
+  /**
+   * Close the database. Queued behind the mutex, so a reindex or sync that is
+   * running finishes first instead of failing with "PGlite is closing" (#2085).
+   * A later call reopens it through getDb().
+   */
   async close(): Promise<void> {
-    if (this.db) {
+    await this.mutex.run(async () => {
+      if (!this.db) return
       try {
         await this.db.close()
       } catch {
@@ -731,7 +737,7 @@ export class PGLiteAdapter implements DerivedIndexAdapter {
       }
       this.db = null
       this.initialized = false
-    }
+    })
   }
 }
 
