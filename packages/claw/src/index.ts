@@ -129,7 +129,8 @@ async function handlePacksCommand(ctx: OpenClawCommandContext, path: string, wor
   const paused = e.paused()
   if (paused) return { text: paused }
   if (sub === 'install' && args[1]) {
-    const opts = parsePacksInstallFlags(args.slice(2))
+    // Path first, as documented: a flag in the path position is a usage error, not a path.
+    const opts = args[1].startsWith('--') ? null : parsePacksInstallFlags(args.slice(2))
     if (!opts) return { text: PACKS_USAGE }
     const result = await e.plur.installPack(args[1], { requireIntegrity: true, ...opts })
     let text = `Installed "${result.name}": ${result.installed} engrams`
