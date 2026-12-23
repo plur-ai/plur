@@ -137,12 +137,15 @@ export interface InstallOptions {
    */
   scope?: string
   /**
-   * Explicit override allowing `global`-scoped pack engrams (#1024).
+   * Explicit override allowing personal/`global`-scoped pack engrams (#1024).
+   * The only opt-out from the global-scope gate (#2070): without it, a pack
+   * shipping such engrams needs a shared `scope`. For trusted callers (bundled
+   * packs) or a user who said yes.
    */
   acceptGlobal?: boolean
   /**
-   * When true, a pack shipping `global`-scoped engrams requires either `scope`
-   * or `acceptGlobal: true` (#1024). Set by CLI and MCP entry points.
+   * @deprecated Ignored since #2070. The global-scope gate is always on; pass
+   * `scope` or `acceptGlobal: true` instead. Kept so existing callers compile.
    */
   requireScope?: boolean
   /**

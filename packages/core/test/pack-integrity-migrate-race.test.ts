@@ -43,7 +43,7 @@ async function legacyInstall(packs: string, name: string): Promise<string> {
     id: 'ENG-2026-09-27-001', statement: 'Migrations run before deploys', type: 'behavioral',
     scope: 'global', status: 'active', visibility: 'public', content_hash: 'a'.repeat(64),
   })], out, { name, version: '1.0.0', license: 'cc-by-4.0' })
-  await installPack(packs, out)
+  await installPack(packs, out, undefined, { acceptGlobal: true })
   const regPath = join(packs, 'registry.yaml')
   const reg = yaml.load(readFileSync(regPath, 'utf8')) as { packs: Array<{ name: string; integrity: string }> }
   reg.packs.find(r => r.name === name)!.integrity = `sha256:${computePackHash(join(packs, `src-${name}`))}`

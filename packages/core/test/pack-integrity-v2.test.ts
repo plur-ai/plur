@@ -124,7 +124,7 @@ describe('export, verify and install use v2', () => {
   })
 
   it('install records v2 in the registry and list reports ok', async () => {
-    const result = await installPack(packs, out)
+    const result = await installPack(packs, out, undefined, { acceptGlobal: true })
     expect(result.registry.integrity).toMatch(V2)
     const [p] = listPacks(packs)
     expect(p.integrity).toMatch(V2)
@@ -160,7 +160,7 @@ describe('v1 values still verify', () => {
 async function legacyInstall(packs: string, name: string): Promise<string> {
   const out = join(tmp, `src-${name}`)
   exportPack([engram()], out, { name, version: '1.0.0', license: 'cc-by-4.0' })
-  await installPack(packs, out)
+  await installPack(packs, out, undefined, { acceptGlobal: true })
   const regPath = join(packs, 'registry.yaml')
   const reg = yaml.load(readFileSync(regPath, 'utf8')) as { packs: Array<{ name: string; integrity: string }> }
   const row = reg.packs.find(r => r.name === name)!
@@ -312,7 +312,7 @@ describe('migratePackIntegrity — a v1 match does not certify the pack', () => 
     const ep = join(out, 'engrams.yaml')
     writeFileSync(ep, readFileSync(ep, 'utf8').replace('status: active', 'status: active\n    pinned: true'))
     writeFileSync(join(out, 'INTEGRITY'), `${computePackIntegrity(out)}\n`)
-    await installPack(packs, out)
+    await installPack(packs, out, undefined, { acceptGlobal: true })
     const dest = join(packs, 'src-pinned')
     expect(readFileSync(join(dest, 'engrams.yaml'), 'utf8')).not.toContain('pinned')
     const regPath = join(packs, 'registry.yaml')
@@ -331,7 +331,7 @@ describe('migratePackIntegrity — a v1 match does not certify the pack', () => 
     migratePackIntegrity(packs)
     expect(row().integrity_carried_from).toBe('v1')
     cpSync(out, src(), { recursive: true })
-    await installPack(packs, src())
+    await installPack(packs, src(), undefined, { acceptGlobal: true })
     expect(row().integrity_carried_from).toBeUndefined()
     expect(listed().baseline).toBeUndefined()
   })

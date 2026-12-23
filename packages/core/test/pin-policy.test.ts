@@ -203,7 +203,7 @@ describe('pinning.agents in core', () => {
     activation: { retrieval_strength: 0.9, storage_strength: 1.0, frequency: 0, last_accessed: "2026-08-01" }
 `)
     const plur = new Plur({ path: dir, autoDiscover: false, actor: 'agent' })
-    await plur.installPack(packSource)
+    await plur.installPack(packSource, { acceptGlobal: true })
     // Team pins load as before; pack pins are stripped at install, as before
     // (ENGRAM-STANDARD §5.6.1) — never turned into pin requests.
     const pinned = (await plur.listPinned()).map(e => e.statement).sort()

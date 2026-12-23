@@ -31,14 +31,14 @@ function source(rel: string, manifestName: string, id: string): string {
 }
 
 async function withAlpha(): Promise<string> {
-  await installPack(packs, source('alpha', 'alpha', 'ENG-2026-11-06-001'))
+  await installPack(packs, source('alpha', 'alpha', 'ENG-2026-11-06-001'), undefined, { acceptGlobal: true })
   return readFileSync(join(packs, 'registry.yaml'), 'utf8')
 }
 
 describe('pack names reserved for the registry', () => {
   it('refuses a source folder named registry.yaml and leaves the registry intact', async () => {
     const before = await withAlpha()
-    await expect(installPack(packs, source('registry.yaml', 'evil', 'ENG-2026-11-06-002'))).rejects.toThrow(/reserved/)
+    await expect(installPack(packs, source('registry.yaml', 'evil', 'ENG-2026-11-06-002'), undefined, { acceptGlobal: true })).rejects.toThrow(/reserved/)
     expect(statSync(join(packs, 'registry.yaml')).isFile()).toBe(true)
     expect(readFileSync(join(packs, 'registry.yaml'), 'utf8')).toBe(before)
     expect(listPacks(packs).map(p => p.manifest?.name)).toEqual(['alpha'])

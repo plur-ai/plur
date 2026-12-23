@@ -59,7 +59,7 @@ describe('Agent Skills metadata.version (#2016) & pack export options (#1028)', 
     expect(loaded.manifest.version).toBe('2.4.1')
     expect(loaded.manifest.metadata?.version).toBe('2.4.1')
 
-    const installed = await plur.installPack(src)
+    const installed = await plur.installPack(src, { acceptGlobal: true })
     expect(installed.name).toBe('meta-only-pack')
     expect(installed.installed).toBe(1)
     const listed = plur.listPacks().find(p => p.name === 'meta-only-pack')
@@ -84,7 +84,7 @@ describe('Agent Skills metadata.version (#2016) & pack export options (#1028)', 
 
     const loaded = loadPack(src)
     expect(loaded.manifest.version).toBe('1.3.0')
-    await plur.installPack(src)
+    await plur.installPack(src, { acceptGlobal: true })
     expect(plur.listPacks().find(p => p.name === 'legacy-ver-pack')?.manifest?.version).toBe('1.3.0')
   })
 
