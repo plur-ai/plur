@@ -29,6 +29,12 @@ Lean core, extensions & Engram Format v2.1.
   `global` is still refused without `acceptGlobal`) or `acceptGlobal: true` (the only opt-out);
   `requireScope` is deprecated and ignored. OpenClaw:
   `/packs install <path> --scope <scope>` or `--accept-global`.
+- **Unregistered pack folders are no longer loaded** (#2093): the pack registry decides
+  which packs are installed. A folder under `packs/` with no registry entry (copied in by
+  hand, brought in by sync, or installed before April 2026) is not recalled, injected or
+  projected, and neither are its projected rows; an unreadable registry loads no pack.
+  `plur doctor` lists each one with the command to reinstall it through the scope check:
+  `plur packs install <folder> --scope <scope>` or `--accept-global`.
 - **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
   path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
   `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and

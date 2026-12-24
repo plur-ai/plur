@@ -13,7 +13,7 @@ import { PLUR_OPENCODE_PLUGIN } from '../../opencode-config.js'
 import { skippedStoreLines } from '../stores.js'
 import { repairAdvice } from '../folders.js'
 import { hookHarnesses, readyLine } from './checks-install.js'
-import { invalidConfigKeyLines, legacyScopeEntryLines, quoted } from './checks-store.js'
+import { invalidConfigKeyLines, legacyScopeEntryLines, quoted, unregisteredPackLines } from './checks-store.js'
 import { embeddingNetworkHint } from './probes.js'
 import type { DoctorReport, OpencodeReport } from './types.js'
 
@@ -364,6 +364,11 @@ function printStoreUpkeepSection(report: DoctorReport, flags: GlobalFlags | unde
   if (invalidLines.length > 0) {
     outputText('')
     for (const line of invalidLines) outputText(line)
+  }
+  const packLines = unregisteredPackLines({ dirs: report.unregisteredPacks ?? [], ...(report.packRegistryError ? { registry_error: report.packRegistryError } : {}) })
+  if (packLines.length > 0) {
+    outputText('')
+    for (const line of packLines) outputText(line)
   }
   for (const line of skippedStoreLines(report.skippedProjectStores, plurRoot(flags))) outputText(line.startsWith('Found') ? `⚠  ${line}` : line)
 }

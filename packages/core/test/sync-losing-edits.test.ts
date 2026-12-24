@@ -106,7 +106,9 @@ it('only ratings differ: nothing is said', async () => {
     await plur.feedback((await plur.list({})).find(e => e.statement === `Fact ${n}`)!.id, 'positive')
     plur.close()
   }
-  for (const d of ['a', 'b']) { put(d, 'config.yaml', 'index: false\nembeddings:\n  enabled: false\n'); put(d, 'packs/p/SKILL.md', '---\nname: p\nversion: 1.0.0\n---\n') }
+  // #2093: registry.yaml is not synced; each machine installed the pack itself, so each has its row.
+  const registry = 'packs:\n  - name: p\n    dir: p\n    installed_at: "2026-01-01T00:00:00.000Z"\n    source: p\n    integrity: "sha256:0"\n'
+  for (const d of ['a', 'b']) { put(d, 'config.yaml', 'index: false\nembeddings:\n  enabled: false\n'); put(d, 'packs/p/SKILL.md', '---\nname: p\nversion: 1.0.0\n---\n'); put(d, 'packs/registry.yaml', registry) }
   sync(at('a')); sync(at('b'))
   await rate('a', 5); sync(at('a')); await rate('b', 6)
   expect(readFileSync(at('b', PACK), 'utf8')).not.toBe(there(PACK))

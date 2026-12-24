@@ -57,6 +57,7 @@ import {
   readInvalidConfigKeys,
   readPinOverflow,
   readRawStores,
+  readUnregisteredPacks,
   readUpkeep,
 } from './checks-store.js'
 import { checkEmbedder, embedderWithVcRuntime, mcpHandshake } from './probes.js'
@@ -281,11 +282,12 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
   const suppressions = suppressionProblem(root)
   const { unset: tokenEnvUnset, found: tokenEnvFound } = findTokenEnv(flags)
   const upkeep = readUpkeep(flags)
+  const packState = readUnregisteredPacks(flags)
 
   // Every check except the live handshake; a connection not checked is never ok.
   const staticChecksPass =
     (upkeep?.schema.ok ?? true) &&
-    folderMap === null && suppressions === null &&
+    folderMap === null && suppressions === null && !packState.registry_error &&
     serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
     hooksInstalled && mcpRegistered && !wiring.installWarnings.some(w => w.broken) &&
     (!claudeCodeHooks || claudeCodeMcp.registered) &&
@@ -333,6 +335,8 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     folderMap, suppressionProblem: suppressions, overall, serverStores, hookTrust,
     installWarnings: wiring.installWarnings, embeddingLibrary: embeddingLibrary(),
     ...(upkeep ? { upkeep } : {}),
+    ...(packState.dirs.length > 0 ? { unregisteredPacks: packState.dirs } : {}),
+    ...(packState.registry_error ? { packRegistryError: packState.registry_error } : {}),
   }
 }
 

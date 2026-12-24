@@ -30,6 +30,23 @@ import {
 import { StubServer } from './helpers/stub-server.js'
 import { backgroundPushesSettled } from './helpers/background-pushes.js'
 import { storeRows, storeText } from './queued-rows.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 const TOKEN = 'remote-only-token'
 const TEAM = 'group:acme/client'
@@ -671,6 +688,7 @@ describe('Round 3 remote-only pack hardening (R3-01, R3-02, R3-DL-03, R3-05, R3-
     unlinkSync(projPath)
     const unprojDir = join(root, 'packs', 'legacy-unproj')
     mkdirSync(unprojDir, { recursive: true })
+    registerPlacedPack(unprojDir, 'Legacy Unproj')
     writeFileSync(join(unprojDir, 'SKILL.md'), '---\nname: Legacy Unproj\ndescription: Test\nmetadata:\n  version: "1.0.0"\n---\n')
     writeFileSync(
       join(unprojDir, 'engrams.yaml'),

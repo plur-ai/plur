@@ -16,6 +16,23 @@ import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur, storePrefix, legacyStorePrefix } from '../src/index.js'
 import { packEngramId } from '../src/engrams.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 const dirs: string[] = []
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
@@ -50,6 +67,7 @@ describe('M1: a pack id that only looks like an old-form store id is left alone'
     expect(legacyStorePrefix('project:frontend')).toBe('PFR')
     const { dir } = withPathStores([{ scope: 'project:frontend', rows: [] }])
     const packDir = join(dir, 'packs', 'fin'); mkdirSync(packDir, { recursive: true })
+    registerPlacedPack(packDir)
     writeFileSync(join(packDir, 'SKILL.md'), '---\nname: fin\nversion: "1.0"\nx-datacore:\n  id: fin\n  injection_policy: on_match\n  engram_count: 1\n---\n')
     writeFileSync(join(packDir, 'engrams.yaml'), yaml.dump({ engrams: [{ ...row('ENG-PFR-001', 'global', 'Pack engram PFR'), pack: 'fin', visibility: 'private' }] }))
     const plur = new Plur({ path: dir })

@@ -1,4 +1,10 @@
 anchors:
+  packages/core/src/packs/registered.ts#registeredPackState:
+    kind: guarantee
+    rule: Only pack directories a registry row admits are loaded; an unreadable registry admits none, never a folder scan (#2093).
+    tests:
+    - packages/core/test/pack-unregistered-dirs-2093.test.ts::a hand-placed pack directory is not recalled, injected, listed as memory, or projected
+    - 'packages/core/test/pack-unregistered-dirs-2093.test.ts::an unreadable registry fails closed: no disk pack is loaded, and the reason is reported'
   packages/core/src/packs/download.ts#downloadAndExtractPack:
     kind: guarantee
     rule: A pack download error never echoes the signed URL or its credentials.

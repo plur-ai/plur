@@ -57,6 +57,18 @@ async function checkStoreAndUpkeep(
         : 'server scopes not loaded yet in this process (0 cached); the server may still hold engrams',
     })
   }
+  // #2093: a pack folder with no registry row is reported, not loaded. An unreadable registry loads no pack.
+  const packsError = status.store_errors?.packs
+  if (packsError) {
+    checks.push({ check: 'pack registry', ok: false, detail: `no pack is loaded: ${packsError.split('\n')[0]}` })
+  }
+  if (status.unregistered_pack_dirs?.length) {
+    checks.push({
+      check: 'unregistered packs',
+      ok: true,
+      detail: `${status.unregistered_pack_dirs.length} pack folder(s) have no registry entry and are not loaded: ${status.unregistered_pack_dirs.join(', ')}. Run \`plur doctor\` for the command that installs each through the scope check.`,
+    })
+  }
   const held = await plur.quarantinedEngrams()
   if (held.length) {
     checks.push({

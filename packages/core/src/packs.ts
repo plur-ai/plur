@@ -25,6 +25,7 @@ export { type PrivacyIssue, type PrivacyScanResult, containsEmail, sanitizePackE
 export { PackRegistryUnreadableError, type RegistryEntry } from './packs/registry.js'
 export { type PackProvenanceView, readPackProvenance } from './packs/provenance.js'
 export { PACK_TRUST_NOTE, type PackInfo, listPacks } from './packs/list.js'
+export { type UnregisteredPackDir, unregisteredPackDirs } from './packs/registered.js'
 export {
   type PackScopeGateResult,
   type ProjectedPackMembership,

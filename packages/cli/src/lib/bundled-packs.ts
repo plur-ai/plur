@@ -59,7 +59,8 @@ export function extractManifestVersion(skillMdPath: string): string | null {
 export async function installBundledPacks(dir: string, root: string): Promise<string> {
   if (!existsSync(dir)) return 'no bundled packs found'
   const plur = new Plur({ path: root })
-  const installed = new Map(plur.listPacks().map(p => [basename(p.path), p.manifest?.version]))
+  // A directory with no registry row is not installed (#2093): it is installed again, through the check.
+  const installed = new Map(plur.listPacks().filter(p => p.registered).map(p => [basename(p.path), p.manifest?.version]))
   const lines: string[] = []
   const names = readdirSync(dir).filter(n => statSync(join(dir, n)).isDirectory())
   for (const name of names) {

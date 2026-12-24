@@ -4,6 +4,23 @@ import { join } from 'path'
 import { tmpdir } from 'os'
 import yaml from 'js-yaml'
 import { Plur, effectiveVisibility } from '../src/index.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 describe('Plur', () => {
   let plur: Plur
@@ -777,6 +794,7 @@ describe('Plur', () => {
     const packDir = join(packsDir, 'test-feedback-pack')
     mkdirSync(packDir)
     writeFileSync(join(packDir, 'SKILL.md'), '---\nname: test-feedback-pack\nversion: "1.0"\nx-datacore:\n  id: test-feedback-pack\n  injection_policy: on_match\n  engram_count: 1\n---\n')
+    registerPlacedPack(packDir)
     writeFileSync(join(packDir, 'engrams.yaml'), `engrams:
   - id: ENG-2026-0101-001
     statement: "Pack engram for feedback test"

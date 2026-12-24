@@ -20,6 +20,23 @@ import yaml from 'js-yaml'
 import { Plur } from '../src/index.js'
 import { readHistoryForEngram } from '../src/history.js'
 import { packEngramId } from '../src/engrams.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 const S = 'Prefer small pull requests over large ones'
 
@@ -39,6 +56,7 @@ describe('Decision A: a write whose statement exists only where the writer canno
     mkdirSync(packDir, { recursive: true })
     writeFileSync(join(packDir, 'SKILL.md'), `---\nname: ${name}\nversion: 1.0.0\ndescription: t\nlicense: cc0-1.0\n---\n\n# ${name}\n`)
     writeFileSync(join(packDir, 'engrams.yaml'), yaml.dump({ engrams: rows }))
+    registerPlacedPack(packDir, name)
     return join(packDir, 'engrams.yaml')
   }
 
