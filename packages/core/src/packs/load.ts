@@ -1,4 +1,5 @@
 import * as fs from 'fs'
+import * as path from 'path'
 import * as yaml from 'js-yaml'
 import type { Engram } from '../schemas/engram.js'
 import { PackManifestSchema, type PackManifest } from '../schemas/pack.js'
@@ -37,6 +38,14 @@ function normalizePackManifestVersion(raw: Record<string, any>): Record<string, 
 }
 
 /**
+ * Pack folders already warned about shipping manifest.yaml, by resolved path:
+ * the manifest is read by several paths per recall (admission, then loading),
+ * and the warning goes to the stderr of the MCP server and the hooks, so it
+ * is said once per folder per process.
+ */
+const manifestYamlWarned = new Set<string>()
+
+/**
  * A pack's validated manifest without its engrams: what deciding which
  * folders are installed needs (#2093), at the cost of one small file.
  */
@@ -51,10 +60,14 @@ export function loadPackManifest(packDir: string): { manifest: PackManifest; sta
   if (fs.existsSync(skillMdPath)) {
     rawManifest = parseSkillMdFrontmatter(skillMdPath)
   } else if (fs.existsSync(manifestYamlPath)) {
-    logger.warning(
-      `[plur:packs] ${packDir} ships a manifest.yaml — deprecated; use SKILL.md frontmatter. ` +
-      `It is read for now and auto-upgraded to SKILL.md on install.`,
-    )
+    const key = path.resolve(packDir)
+    if (!manifestYamlWarned.has(key)) {
+      manifestYamlWarned.add(key)
+      logger.warning(
+        `[plur:packs] ${packDir} ships a manifest.yaml — deprecated; use SKILL.md frontmatter. ` +
+        `It is read for now and auto-upgraded to SKILL.md on install.`,
+      )
+    }
     rawManifest = yaml.load(fs.readFileSync(manifestYamlPath, 'utf8')) as Record<string, any>
   } else {
     throw new Error(`No SKILL.md found in ${packDir} — a knowledge pack must ship a SKILL.md (manifest.yaml is deprecated)`)

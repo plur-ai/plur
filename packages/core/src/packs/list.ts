@@ -157,7 +157,7 @@ export function listPacks(packsDir: string): PackInfo[] {
         // question cannot be answered: a state to report, not to omit.
         integrity_status: 'unverified',
         load_error: loadError,
-        registered: registry.some(r => typeof r.dir === 'string' && r.dir === entry),
+        registered: admission.admitsDir(entry),
       })
     }
   }
