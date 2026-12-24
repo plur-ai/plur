@@ -3,6 +3,7 @@ import { computeMetaConfidence, type Engram, type EvidenceEntry, type LlmFunctio
 import { isPlatitude } from './platitudes.js'
 import { tokenSimilarity } from './similarity.js'
 import { sanitizeForPrompt } from './sanitize.js'
+import { metaFieldOf } from './meta-field.js'
 
 const PIPELINE_VERSION = '1.0.0'
 
@@ -19,7 +20,7 @@ function slugifyTemplate(template: string): string {
 
 function isDuplicate(template: string, existingMetas: Engram[]): Engram | null {
   for (const meta of existingMetas) {
-    const metaField = meta.structured_data?.meta as MetaField | undefined
+    const metaField = metaFieldOf(meta)
     if (!metaField?.structure?.template) continue
     const sim = tokenSimilarity(template, metaField.structure.template)
     if (sim > 0.90) return meta

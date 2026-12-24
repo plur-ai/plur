@@ -69,6 +69,14 @@ export interface MaintenanceMethods {
   /** Wait until any in-flight PGLite background sync completes. */
   waitForIndex(): Promise<void>
 
+  /**
+   * Let the background index work finish, then close the PGLite derived index
+   * this instance opened. Its Postgres keeps a timer that holds the process
+   * open, so a short-lived process calls this when it is done (#2085).
+   * Idempotent; a later read or write reopens the index.
+   */
+  closeIndex(): Promise<void>
+
   /** @internal */
   _feedbackPack(id: string, signal: 'positive' | 'negative' | 'neutral', unreachedStores?: string[], applyOpts?: { source?: FeedbackSource }): Promise<void>
 
@@ -406,6 +414,18 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
     if (this._pgliteInitPromise) {
       await this._pgliteInitPromise
     }
+  },
+
+  async closeIndex(): Promise<void> {
+    // A pass that finishes can start the next one (a sync chains its embed
+    // pass), so drain until the tracked promise stops changing.
+    for (let pending = this._pgliteInitPromise; pending; ) {
+      await pending
+      if (this._pgliteInitPromise === pending) break
+      pending = this._pgliteInitPromise
+    }
+    const adapter = this.pgliteAdapter ? asDerivedIndex(this.pgliteAdapter) : null
+    if (adapter) await adapter.close()
   },
 
   // Rating a pack memory that is not found never claims absence when a store

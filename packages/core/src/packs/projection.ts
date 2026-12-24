@@ -230,6 +230,20 @@ function sanitizeIncomingPackSd(
   return Object.keys(out).length > 0 ? out : undefined
 }
 
+function preserveHostPackSd(
+  sd: Record<string, unknown> | undefined,
+  extraReserved?: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  if (!sd || typeof sd !== 'object' || Array.isArray(sd)) return undefined
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(sd)) {
+    if (k.startsWith('_') || RESERVED_STRUCTURED_DATA_KEYS.has(k) || extraReserved?.has(k)) {
+      out[k] = v
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function stripSec3HostFields(row: Engram): void {
   const rec = row as Record<string, unknown>
   delete rec.pinned
@@ -266,9 +280,10 @@ export function buildProjectedEngram(
   const tombstone = packTombstoneReason(existing)
   const wasPackRetired = existing.status === 'retired' && typeof tombstone === 'string' && tombstone.startsWith('pack_')
   const keepManualRetirement = existing.status === 'retired' && !wasPackRetired
-  const existingSdClean = wasPackRetired ? withoutPackTombstone(existing.structured_data) : existing.structured_data
-  const mergedSdObj = (existingSdClean || base.structured_data)
-    ? { ...(existingSdClean ?? {}), ...(base.structured_data ?? {}) }
+  const existingSdRaw = wasPackRetired ? withoutPackTombstone(existing.structured_data) : existing.structured_data
+  const existingHostSd = preserveHostPackSd(existingSdRaw, opts?.extraReservedKeys)
+  const mergedSdObj = (existingHostSd || base.structured_data)
+    ? { ...(existingHostSd ?? {}), ...(base.structured_data ?? {}) }
     : undefined
   const cleanedSd = wasPackRetired ? withoutPackTombstone(mergedSdObj) : mergedSdObj
   const wasRescoped = Boolean(existing.structured_data && (existing.structured_data as Record<string, unknown>)._rescoped)

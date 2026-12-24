@@ -31,6 +31,13 @@ with explicit typed state and `remote-failure.ts` reads `RemoteHttpError.serverC
 (preserving identical HTTP failure classification); key-before-POST, claim exclusion,
 withdrawal, retirement, and locked merge-back semantics are unchanged.
 
+Checked against 0.26.0 pre-release audit fix (`unsent-content.ts`): still holds and
+strengthens `Moves.NotLost`. Custom `structured_data` keys are now qualified as
+`structured_data.<key>` (keeping built-in `body`/`outcome` unqualified) and numeric/boolean
+values count as content, so custom keys that collide with top-level wire/label keys or hold
+numeric/boolean values are reported by `unsentContent`/`lacksContent` and hashed by
+`movedContent` rather than dropped on move.
+
 How the model reads the code: one memory, one target server, edits that change its text. Pushes
 do not overlap (`WritePath.claimed_at_most_once_across_processes`). Store writes are atomic and
 under the lock (`SaveDurable.lean`).

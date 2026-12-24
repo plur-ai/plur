@@ -195,7 +195,7 @@ async function executeLockedLearn(
   if (cross.hit && !crossHasNew && !plur._isTeamValidation(scope, cross.hit)) {
     return await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
   }
-  if (cross.hit) await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
+  if (cross.hit && !inferred) await plur._recordCrossScopeRecurrence(cross.hit, engrams, scope, context)
   const unpersistableHit = sameScopeForeign ?? cross.foreign
 
   let secondarySupersedes: SecondarySupersede[] = []

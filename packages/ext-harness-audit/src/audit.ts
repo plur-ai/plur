@@ -49,6 +49,8 @@ export interface AuditFinding {
 export interface AuditReport {
   source: string
   scanned: number
+  /** Entries left unaudited because `shouldStop` asked to stop. */
+  not_scanned?: number
   findings: AuditFinding[]
   counts: Record<string, number>
   harnesses?: Record<string, number>
@@ -310,11 +312,12 @@ export async function auditEntries(
   target: AuditRecallTarget,
   source: string,
   entries: readonly MemoryEntry[],
-  options: { limit?: number; harnesses?: Record<string, number> } = {},
+  options: { limit?: number; harnesses?: Record<string, number>; shouldStop?: () => boolean } = {},
 ): Promise<AuditReport> {
   const limit = options.limit ?? 5
   const findings: AuditFinding[] = []
   for (const entry of entries) {
+    if (options.shouldStop?.()) break
     const query = `${entry.topic} ${entry.description}`.trim().slice(0, 200)
     const recall = await target.recall(query || entry.body.slice(0, 200), limit)
     findings.push(classifyAuditEntry(entry, recall))
@@ -323,7 +326,8 @@ export async function auditEntries(
   for (const f of findings) counts[f.classification] = (counts[f.classification] ?? 0) + 1
   return {
     source,
-    scanned: entries.length,
+    scanned: findings.length,
+    ...(findings.length < entries.length ? { not_scanned: entries.length - findings.length } : {}),
     findings,
     counts,
     ...(options.harnesses ? { harnesses: options.harnesses } : {}),

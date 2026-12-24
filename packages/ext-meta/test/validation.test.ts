@@ -148,4 +148,23 @@ describe('validateMetaEngram', () => {
     // After 3rd failure, should demote from top to mop
     expect(metaField.hierarchy.level).toBe('mop')
   })
+  it('#2086: reads a meta kept only in the plur-meta slot, and prefers the slot to a stale legacy field', async () => {
+    const field = makeMeta().structured_data!.meta as MetaField
+    const slotOnly = makeMeta({ structured_data: { 'plur-meta': structuredClone(field) } })
+    const med = [makeTestEngram('ENG-MED-001', 'Fixed maximum drug doses assume metabolic independence')]
+    let calls = 0
+    const counting: LlmFunction = async p => { calls++; return mockLlm(p) }
+    const r = await validateMetaEngram(slotOnly, med, 'medicine', counting)
+    expect(calls).toBe(1)
+    expect(r.prediction_held).toBe(true)
+    expect((slotOnly.structured_data!['plur-meta'] as MetaField).domain_coverage.validated).toContain('medicine')
+
+    const stale = structuredClone(field)
+    const both = makeMeta({ structured_data: { meta: stale, 'plur-meta': { ...structuredClone(field), domain_coverage: { validated: [], failed: ['d1', 'd2'], predicted: [] } } } })
+    const cook = [makeTestEngram('ENG-COOK-001', 'cooking recipe for pasta needs salt in the water')]
+    const retired = await validateMetaEngram(both, cook, 'cooking', mockLlm)
+    expect(retired.retired).toBe(true)
+    expect((both.structured_data!['plur-meta'] as MetaField & { status?: string }).status).toBe('retired')
+    expect(stale.domain_coverage.failed).toEqual([])
+  })
 })
