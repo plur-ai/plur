@@ -19,7 +19,7 @@ import {
   retirePackProjectionsInRows,
 } from '../packs/projection.js'
 import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
-import { type RegisteredPackState, projectedRowRegistered, readPackRegistry, registeredPackState, warnPackRegistryOnce } from '../packs/registered.js'
+import { type PackAdmission, packAdmission, projectedRowRegistered, readPackRegistry, unregisteredPackDirs, warnPackRegistryOnce } from '../packs/registered.js'
 import type { Engram } from '../schemas/engram.js'
 import { isScopeWithin } from '../scope-util.js'
 
@@ -134,7 +134,7 @@ function stampProjectedPackRow(row: Engram): Engram {
  * treat a hidden row as not found, the same as recall.
  */
 export function projectedRowHidden(plur: Pick<Plur, 'paths'>, row: Engram): boolean {
-  return !projectedRowAdmitted(registeredPackState(plur.paths.packs), row)
+  return !projectedRowAdmitted(packAdmission(plur.paths.packs), row)
 }
 
 function packDirFromStructuredData(row: Engram): string {
@@ -154,14 +154,14 @@ function packAllowsInjection(registry: readonly RegistryEntry[], packName: strin
  * passes either way: it is the tombstone uninstall leaves (its pack has no row
  * any more), and a retired row is not recalled or injected.
  */
-export function projectedRowAdmitted(state: RegisteredPackState, row: Engram): boolean {
+export function projectedRowAdmitted(state: PackAdmission, row: Engram): boolean {
   if (typeof row.pack !== 'string' || row.pack.length === 0) return false
   return row.status === 'retired' || projectedRowRegistered(state, row.pack, packDirFromStructuredData(row))
 }
 
 function sanitizeProjectedRowsOnRead(plur: Plur, projPath: string, rows: Engram[]): Engram[] {
   // Rows of a pack the registry does not list are hidden (#2093); an unreadable registry admits no pack.
-  const state = registeredPackState(plur.paths.packs)
+  const state = packAdmission(plur.paths.packs)
   if (state.registry_error) warnPackRegistryOnce(state.registry_error)
   const registry = state.registry
   const validRows = rows.filter(r => projectedRowAdmitted(state, r))
@@ -311,7 +311,7 @@ function resolveInstalledPackTarget(
   }
   const dir = path.basename(match.path)
   if (match.registered === false) {
-    const hint = registeredPackState(plur.paths.packs).unregistered.find(u => u.dir === dir)?.command
+    const hint = unregisteredPackDirs(plur.paths.packs).dirs.find(u => u.dir === dir)?.command
       ?? `plur packs install ${match.path}`
     throw new Error(
       `Pack "${match.name}" in ${match.path} is not in the pack registry, so it is not loaded and cannot be updated. `
@@ -531,7 +531,7 @@ async function applyFeedbackInProjectedRows(
   signal: 'positive' | 'negative' | 'neutral',
   nowIso: string,
   applyOpts: { source?: FeedbackSource },
-  state: RegisteredPackState,
+  state: PackAdmission,
 ): Promise<boolean> {
   const day = nowIso.slice(0, 10)
   const rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
@@ -575,7 +575,7 @@ export async function feedbackPackWithoutMutatingArtifact(
   const nowIso = plur._now().toISOString()
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
   // Unreadable: no row is admitted, so nothing is found (#2093).
-  const state = registeredPackState(plur.paths.packs)
+  const state = packAdmission(plur.paths.packs)
   const error = state.registry_error
   const resolved = error ? null : findPackMatchById(packs, state.registry, id) ?? await findRawPackDirMatch(plur, id, state.registry)
   const projPath = packProjectionsPath(plur)

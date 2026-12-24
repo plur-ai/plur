@@ -1,4 +1,10 @@
 anchors:
+  packages/core/src/packs/registered.ts#integrityNote:
+    kind: guarantee
+    rule: Doctor offers --force for an unregistered pack folder only with the reason and the alternative; --force skips only the integrity check, never the scope gate (#2093).
+    tests:
+    - 'packages/cli/test/doctor-unregistered-packs-2093.test.ts::a folder with no integrity file at scope %s: the printed command installs it'
+    - 'packages/cli/test/doctor-unregistered-packs-2093.test.ts::--force does not open the scope gate: without --accept-global a global pack is still refused'
   packages/core/src/packs/registered.ts#UnregisteredPackDir:
     kind: note
     why: Describes which scopes the install gate (checkPackGlobalScopeGate) refuses, so doctor's suggested command matches it; the gate's rule is anchored with the gate.

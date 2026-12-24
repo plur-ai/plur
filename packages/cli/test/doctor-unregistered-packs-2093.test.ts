@@ -81,8 +81,8 @@ describe('doctor: unregistered pack directories (#2093)', () => {
   })
 
   // Review round 2: the printed command runs as printed for a folder with no INTEGRITY file, and --force keeps the scope gate.
-  for (const scope of ['global', 'user:alice', 'local', 'project:demo', 'group:acme/eng']) {
-    it(`a folder with no integrity file at scope ${scope}: the printed command installs it`, () => {
+  it.each(['global', 'user:alice', 'local', 'project:demo', 'group:acme/eng'])(
+    'a folder with no integrity file at scope %s: the printed command installs it', (scope) => {
       dir = mkdtempSync(join(tmpdir(), 'plur-doctor-2093-'))
       placePack(dir, 'bare-pack', scope)
       const [d] = readUnregisteredPacks({ path: dir }).dirs
@@ -99,7 +99,6 @@ describe('doctor: unregistered pack directories (#2093)', () => {
       })
       expect(readUnregisteredPacks({ path: dir }).dirs).toEqual([])
     }, 60_000)
-  }
 
   it('--force does not open the scope gate: without --accept-global a global pack is still refused', () => {
     dir = mkdtempSync(join(tmpdir(), 'plur-doctor-2093-'))

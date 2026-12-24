@@ -38,7 +38,9 @@ Lean core, extensions & Engram Format v2.1.
   projected rows (with your feedback on them) stop loading until you reinstall each pack
   there. Run `plur doctor` on each machine after upgrading; it lists each such folder with
   the command that reinstalls it through the scope check (`plur packs install <folder>`,
-  with `--accept-global` or `--scope <scope>` when the pack has personal-scope memories).
+  with `--accept-global` or `--scope <scope>` when the pack has personal-scope memories,
+  and `--force` with its reason when the folder has no integrity file or no longer matches
+  it: reinstall from the original source instead if you have it).
   After the reinstall the pack loads again with its earlier feedback. Whether personal
   sync should carry the registry is #2110.
 - **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`

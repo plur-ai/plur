@@ -527,7 +527,11 @@ export function unregisteredPackLines(state: ReturnType<typeof unregisteredPackD
   if (state.dirs.length === 0) return lines
   lines.push(`⚠  ${state.dirs.length} pack folder(s) have no registry entry, so they are not loaded: copied in by hand, brought in by sync, or installed before the registry existed.`)
   lines.push('   Install the ones you want through the scope check:')
-  for (const d of state.dirs) lines.push(`   ${d.dir} ("${d.name}"): ${d.command}${d.global ? '   (or --scope <scope> in place of --accept-global)' : ''}`)
+  for (const d of state.dirs) {
+    lines.push(`   ${d.dir} ("${d.name}"): ${d.command}${d.global ? '   (or --scope <scope> in place of --accept-global)' : ''}`)
+    // `--force` skips only the integrity check, so it is never offered without saying so.
+    if (d.note) lines.push(`      ${d.dir} needs --force: ${d.note}.`)
+  }
   return lines
 }
 

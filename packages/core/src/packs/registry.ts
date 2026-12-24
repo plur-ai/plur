@@ -130,10 +130,15 @@ export function loadRegistry(packsDir: string): RegistryEntry[] {
   if (!Array.isArray(packs)) {
     throw new PackRegistryUnreadableError(p, `"packs" is ${typeof packs}, expected a list`)
   }
+  const kind = (v: unknown): string => v === null ? 'null' : Array.isArray(v) ? 'a list' : typeof v
   const bad = packs.findIndex(r => r === null || typeof r !== 'object' || Array.isArray(r))
   if (bad >= 0) {
-    const got = packs[bad] === null ? 'null' : Array.isArray(packs[bad]) ? 'a list' : typeof packs[bad]
-    throw new PackRegistryUnreadableError(p, `entry ${bad + 1} of "packs" is ${got}, expected a mapping`)
+    throw new PackRegistryUnreadableError(p, `entry ${bad + 1} of "packs" is ${kind(packs[bad])}, expected a mapping`)
+  }
+  // A `dir` that is not a string would make a row with no folder look like a folder's own row (#2093).
+  const badDir = packs.findIndex(r => 'dir' in (r as object) && typeof (r as { dir?: unknown }).dir !== 'string')
+  if (badDir >= 0) {
+    throw new PackRegistryUnreadableError(p, `entry ${badDir + 1} of "packs" has a "dir" that is ${kind((packs[badDir] as { dir?: unknown }).dir)}, expected a folder name`)
   }
   return packs as RegistryEntry[]
 }

@@ -36,10 +36,13 @@ function normalizePackManifestVersion(raw: Record<string, any>): Record<string, 
   return raw
 }
 
-export function loadPack(packDir: string): LoadedPack {
+/**
+ * A pack's validated manifest without its engrams: what deciding which
+ * folders are installed needs (#2093), at the cost of one small file.
+ */
+export function loadPackManifest(packDir: string): { manifest: PackManifest; statedLicense?: string } {
   const skillMdPath = `${packDir}/SKILL.md`
   const manifestYamlPath = `${packDir}/manifest.yaml`
-  const engramsPath = `${packDir}/engrams.yaml`
 
   // SKILL.md is the canonical manifest. manifest.yaml is DEPRECATED: it still
   // loads (with a warning) and installPack auto-upgrades the installed copy to
@@ -67,12 +70,17 @@ export function loadPack(packDir: string): LoadedPack {
     throw new Error(`Invalid pack manifest in ${packDir} — SKILL.md frontmatter failed validation: ${why}`)
   }
 
-  const manifest = result.data
+  return { manifest: result.data, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
+}
+
+export function loadPack(packDir: string): LoadedPack {
+  const engramsPath = `${packDir}/engrams.yaml`
+  const { manifest, statedLicense } = loadPackManifest(packDir)
   if (fs.existsSync(engramsPath) && fs.lstatSync(engramsPath).isSymbolicLink()) {
     throw new Error(`Refusing to load symlinked engrams.yaml in pack ${packDir}`)
   }
   const engrams = loadEngrams(engramsPath)
-  return { manifest, engrams, ...(typeof rawManifest.license === 'string' ? { statedLicense: rawManifest.license } : {}) }
+  return { manifest, engrams, ...(statedLicense !== undefined ? { statedLicense } : {}) }
 }
 
 /**
@@ -86,9 +94,14 @@ export function isTransientPackDir(entry: string): boolean {
   return /\.(installing|replacing)-\d+-\d+$/.test(entry)
 }
 
-export function loadAllPacks(packsDir: string): LoadedPack[] {
+/**
+ * The pack folders under `packsDir`, in readdir order: not a transient
+ * install directory, a directory right now, and holding a SKILL.md or
+ * manifest.yaml.
+ */
+export function packFolders(packsDir: string): string[] {
   if (!fs.existsSync(packsDir)) return []
-  const packs: LoadedPack[] = []
+  const out: string[] = []
   for (const entry of fs.readdirSync(packsDir)) {
     // An install's staging / displaced copy is not a pack: it shares the live
     // pack's manifest name and would load its engrams twice.
@@ -104,8 +117,16 @@ export function loadAllPacks(packsDir: string): LoadedPack[] {
     }
     if (!isDir) continue
     if (!fs.existsSync(`${packDir}/SKILL.md`) && !fs.existsSync(`${packDir}/manifest.yaml`)) continue
+    out.push(entry)
+  }
+  return out
+}
+
+export function loadAllPacks(packsDir: string): LoadedPack[] {
+  const packs: LoadedPack[] = []
+  for (const entry of packFolders(packsDir)) {
     try {
-      packs.push({ ...loadPack(packDir), dir: entry })
+      packs.push({ ...loadPack(`${packsDir}/${entry}`), dir: entry })
     } catch (err) {
       logger.warning(`Failed to load pack ${entry}: ${err}`)
     }
