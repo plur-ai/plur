@@ -213,6 +213,10 @@ describe('release.sh reports what happened', () => {
     expect(r.out).toMatch(/npm stage publish/)
     expect(r.out).toContain('✓ @plur-ai/core@0.99.0 available')
     expectNothingPublished(r.calls)
+    // core's loader refuses an extension whose code version differs from its package (#2088).
+    for (const ext of ['ext-graph', 'ext-harness-audit', 'ext-importers', 'ext-meta']) {
+      expect(readFileSync(join(repo, 'packages', ext, 'src/version.ts'), 'utf8'), ext).toContain(`export const VERSION = '${VERSION}'`)
+    }
   })
 
   it('a full run ends with every published package and the website', () => {
