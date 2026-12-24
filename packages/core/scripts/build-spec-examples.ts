@@ -44,7 +44,7 @@ const engram = (id: string, overrides: Record<string, unknown> = {}) =>
     source: 'https://example.org/grants/handbook',
     attribution: {
       asserted_by: 'local:maintainer',
-      runtime: { name: 'plur-mcp', version: '0.18.0' },
+      runtime: { name: 'vscode', version: '1.95.0' },
       on_behalf_of: 'local:maintainer',
     },
     provenance: { origin: 'session:example', license: 'cc-by-4.0' },
