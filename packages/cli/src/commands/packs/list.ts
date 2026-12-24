@@ -28,6 +28,8 @@ export function runPacksList(plur: Plur, flags: GlobalFlags): void {
         ? ' ⚠️  UNVERIFIED — no registry entry, integrity cannot be checked'
         : ''
     outputText(`${p.name} v${version}${creator} (${p.engram_count} engrams)${hash}${integrityFlag}`)
+    // #2093: only a pack the registry admits is loaded.
+    if (p.registered === false) outputText('  ⚠️  NOT LOADED — no registry entry of its own; `plur doctor` gives the command that installs it')
     if (p.license) outputText(`  Licence: ${p.license}`)
     if (p.installed_at) {
       const date = p.installed_at.slice(0, 10)

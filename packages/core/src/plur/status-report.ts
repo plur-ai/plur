@@ -13,6 +13,7 @@ import { isFromRemoteStore, storeScopeOf } from '../internal-meta.js'
 import { refusalError } from '../write-gate.js'
 import { logger } from '../logger.js'
 import { type OutboxSummary } from '../outbox-health.js'
+import { basename } from 'path'
 import { listPacks } from '../packs.js'
 import { isPackProjected, projectedPackMembership } from '../packs/projection.js'
 import { isPackRowVisibleInRemoteOnly, loadProjectedPackRows, visibleInstalledPacks } from './pack-projection.js'
@@ -231,7 +232,8 @@ export const statusReportMethods: StatusReportMethods & ThisType<Plur> = {
       local_engram_count: active.length - remoteCached,
       remote_cached_engram_count: remoteCached,
       episode_count: episodes.length,
-      pack_count: packs.length,
+      pack_count: packs.filter(p => p.registered).length,
+      ...(packs.some(p => !p.registered) ? { unregistered_pack_dirs: packs.filter(p => !p.registered).map(p => basename(p.path)) } : {}),
       storage_root: this.paths.root,
       provenance_identity: this._configuredIdentity() ?? 'agent:unidentified',
       config: this.config,

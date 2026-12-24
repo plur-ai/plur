@@ -68,7 +68,8 @@ export async function installBundledPacks(dir: string, root: string): Promise<st
 }
 
 async function installMissingPacks(plur: Plur, dir: string): Promise<string> {
-  const installed = new Map(plur.listPacks().map(p => [basename(p.path), p.manifest?.version]))
+  // A directory with no registry row is not installed (#2093): it is installed again, through the check.
+  const installed = new Map(plur.listPacks().filter(p => p.registered).map(p => [basename(p.path), p.manifest?.version]))
   const lines: string[] = []
   const names = readdirSync(dir).filter(n => statSync(join(dir, n)).isDirectory())
   for (const name of names) {

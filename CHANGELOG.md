@@ -29,6 +29,20 @@ Lean core, extensions & Engram Format v2.1.
   `global` is still refused without `acceptGlobal`) or `acceptGlobal: true` (the only opt-out);
   `requireScope` is deprecated and ignored. OpenClaw:
   `/packs install <path> --scope <scope>` or `--accept-global`.
+- **Unregistered pack folders are no longer loaded** (#2093): the pack registry decides
+  which packs are installed. A folder under `packs/` with no registry entry (copied in by
+  hand, brought in by sync, or installed before April 2026) is not recalled, injected or
+  projected, and neither are its projected rows; an unreadable registry loads no pack.
+  If you sync a personal store between machines through git, the registry is not synced:
+  on every machine other than the one where you installed a pack, your own packs and their
+  projected rows (with your feedback on them) stop loading until you reinstall each pack
+  there. Run `plur doctor` on each machine after upgrading; it lists each such folder with
+  the command that reinstalls it through the scope check (`plur packs install <folder>`,
+  with `--accept-global` or `--scope <scope>` when the pack has personal-scope memories,
+  and `--force` with its reason when the folder has no integrity file or no longer matches
+  it: reinstall from the original source instead if you have it).
+  After the reinstall the pack loads again with its earlier feedback. Whether personal
+  sync should carry the registry is #2110.
 - **Removed from `@plur-ai/core`:** `PostgresAdapter` (#1917), the legacy `inject.ts`
   path (#1975, #2030), `StoreOption.scope` and `namedStore()` (pass `store` instead),
   `PLUR_USE_RECONCILED_SCORING`, `PLUR_DEBUG_SESSION_SCOPES`, and

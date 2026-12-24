@@ -185,6 +185,7 @@ const PACK_TOOLS: RegisteredToolDefinition[] = [
           integrity_status: p.integrity_status,
           ...(p.baseline ? { baseline: p.baseline } : {}),
           ...(p.registry_ambiguous ? { registry_ambiguous: true } : {}),
+          ...(p.registered === false ? { registered: false } : {}),
           installed_at: p.installed_at,
           source: p.source,
         })),

@@ -26,6 +26,23 @@ import { Plur } from '../src/index.js'
 import { readHistoryForEngram } from '../src/history.js'
 import { runImport } from '../../ext-importers/src/index.js'
 import type { Engram } from '../src/schemas/engram.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 const dirs: string[] = []
 const tmp = () => { const d = mkdtempSync(join(tmpdir(), 'plur-r2apply-f-')); dirs.push(d); return d }
@@ -43,6 +60,7 @@ describe('learnAsync never NOOPs/UPDATEs into a row the writer cannot persist', 
     const packDir = join(dir, 'packs', 'p1')
     mkdirSync(packDir, { recursive: true })
     writeFileSync(join(packDir, 'SKILL.md'), '---\nname: p1\nversion: 1.0.0\ndescription: t\nlicense: cc0-1.0\n---\n\n# p1\n')
+    registerPlacedPack(packDir, 'p1')
     writeFileSync(join(packDir, 'engrams.yaml'), yaml.dump({ engrams: [
       await rowLike(dir, 'Keep pull requests small and focused', 'ENG-2026-09-26-010', 'project:mine'),
     ] }))

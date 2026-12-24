@@ -293,8 +293,8 @@ export { categorizeTension, generateTensionId, loadTensions, saveTensions, tensi
 export { CapabilityCanary, type CanaryStatus, type Capability } from './capability-canary.js'
 export { readCapsule, verifyCapsuleIntegrity, writeCapsule } from './capsule.js'
 export type { ReadCapsuleResult, WriteCapsuleOptions } from './capsule.js'
-export { checkPackGlobalScopeGate, comparePackVersions, isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity } from './packs.js'
-export type { InstallOptions, InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PackScopeGateResult, PreviewResult, PrivacyIssue, PrivacyScanResult, ProjectionDiff, RegistryEntry } from './packs.js'
+export { checkPackGlobalScopeGate, comparePackVersions, isTransientPackDir, PACK_TRUST_NOTE, shortPackIntegrity, unregisteredPackDirs } from './packs.js'
+export type { InstallOptions, InstallResult, NeutralizedCounts, PackIntegrityMigrationReport, PackProvenanceView, PackScopeGateResult, PreviewResult, PrivacyIssue, PrivacyScanResult, ProjectionDiff, RegistryEntry, UnregisteredPackDir } from './packs.js'
 export type { PackProjectionMigrationReport, UpdatePackOptions, UpdatePackResult } from './plur/pack-projection.js'
 export {
   CAPSULE_FLAG_RESERVED_MASK, CAPSULE_FLAGS, CAPSULE_MAGIC,

@@ -21,6 +21,7 @@ import {
   tokenEnvUnsetDetail,
   tokenEnvUnsetFix,
   tokenFromEnv,
+  unregisteredPackDirs,
   type HeldServerClaims,
   type ServerStoreCheck,
 } from '@plur-ai/core'
@@ -505,4 +506,36 @@ export function findTokenEnv(flags: GlobalFlags): { unset: DoctorReport['tokenEn
     }
   } catch { /* no config: nothing to report */ }
   return { unset, found }
+}
+
+
+/** Pack directories with no registry row, which are not loaded (#2093), and why none loads when the registry is unreadable. */
+export function readUnregisteredPacks(flags: GlobalFlags): ReturnType<typeof unregisteredPackDirs> {
+  try {
+    return unregisteredPackDirs(join(plurRoot(flags), 'packs'))
+  } catch (err: unknown) {
+    return { dirs: [], registry_error: ((err as Error)?.message ?? String(err)).split('\n')[0] }
+  }
+}
+
+export function unregisteredPackLines(state: ReturnType<typeof unregisteredPackDirs>): string[] {
+  const lines: string[] = []
+  if (state.registry_error) {
+    lines.push(`✗ The pack registry cannot be read, so no pack is loaded: ${state.registry_error}`)
+    lines.push('   Fix the file, or delete it and run `plur packs install <dir>` for each pack to rebuild it.')
+  }
+  if (state.dirs.length === 0) return lines
+  lines.push(`⚠  ${state.dirs.length} pack folder(s) have no registry entry, so they are not loaded: copied in by hand, brought in by sync, or installed before the registry existed.`)
+  lines.push('   Install the ones you want through the scope check:')
+  for (const d of state.dirs) {
+    lines.push(`   ${d.dir} ("${d.name}"): ${d.command}${d.global ? '   (or --scope <scope> in place of --accept-global)' : ''}`)
+    // `--force` skips only the integrity check, so it is never offered without saying so.
+    if (d.note) lines.push(`      ${d.dir} needs --force: ${d.note}.`)
+  }
+  return lines
+}
+
+/** The pack state passes doctor when the registry can be read; unregistered folders only warn (#2093). */
+export function packChecksPass(state: ReturnType<typeof unregisteredPackDirs>): boolean {
+  return !state.registry_error
 }

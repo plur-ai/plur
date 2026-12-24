@@ -26,6 +26,9 @@ export {
   legacyScopeEntryLines,
   readInvalidConfigKeys,
   readPinOverflow,
+  packChecksPass,
+  readUnregisteredPacks,
+  unregisteredPackLines,
 } from './doctor/checks-store.js'
 export {
   embedderWithVcRuntime,

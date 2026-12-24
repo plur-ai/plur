@@ -9,6 +9,23 @@ import {
 } from '../src/index.js'
 import { loadEngrams, packEngramId } from '../src/engrams.js'
 import { computePackIntegrity } from '../src/packs.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 interface TestEngramSpec {
   id: string
@@ -228,6 +245,7 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     const legacyDir = createPackDir(join(root, 'packs'), 'legacy-pack', { name: 'Legacy Pack', version: '1.0.0' }, [
       { id: 'ENG-2026-0101-201', statement: 'Legacy unprojected guidance for migration test', scope: 'project:legacy' },
     ])
+    registerPlacedPack(legacyDir, 'Legacy Pack')
     const yamlBefore = readFileSync(join(legacyDir, 'engrams.yaml'), 'utf8')
 
     const plur = new Plur({ path: root, autoDiscover: false })
@@ -271,10 +289,10 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
   })
 
   it('rating 1 engram of an unprojected legacy pack projects all sibling rows without vanishing them (A-02)', async () => {
-    createPackDir(join(root, 'packs'), 'legacy-multi', { name: 'Legacy Multi', version: '1.0.0' }, [
+    registerPlacedPack(createPackDir(join(root, 'packs'), 'legacy-multi', { name: 'Legacy Multi', version: '1.0.0' }, [
       { id: 'ENG-2026-0101-401', statement: 'LEGACY_MULTI_FIRST_RULE', scope: 'global', domain: 'ops' },
       { id: 'ENG-2026-0101-402', statement: 'LEGACY_MULTI_SECOND_RULE', scope: 'global', domain: 'ops' },
-    ])
+    ]), 'Legacy Multi')
     const plur = new Plur({ path: root, autoDiscover: false })
     await plur.feedback('ENG-2026-0101-401', 'positive')
     const secondRecalled = await plur.recall('LEGACY_MULTI_SECOND_RULE', { remote: false })
@@ -588,6 +606,8 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     git(cloneB, ['config', 'user.name', 'Test'])
     writeFileSync(join(cloneB, 'config.yaml'), 'embeddings:\n  enabled: false\nindex: false\n')
     const plurB = new Plur({ path: cloneB, autoDiscover: false })
+    // #2093: registry.yaml is not synced, so B installs the pack itself, through the scope check.
+    await plurB.installPack(packSrc)
 
     // Diverge on both machines: A rates rule 1, B rates rule 2
     const pid1 = packEngramId('ENG-2026-0101-811', 'Sync Pack')
@@ -684,6 +704,7 @@ describe('Pack projection, target scope, and versioned updates (#1023, #1024, #1
     mkdirSync(join(root, 'packs'), { recursive: true })
     rememberExtension(root, 'trusted-ext', '1.0.0')
     const projPath = join(root, 'packs', 'projected-engrams.yaml')
+    registerPlacedPack(join(root, 'packs', 'tampered'), 'Tampered Pack', undefined)
     writeFileSync(
       projPath,
       yaml.dump({

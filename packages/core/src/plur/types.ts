@@ -54,7 +54,10 @@ export interface StatusResult {
   /** Schema version, files left by interrupted processes and config problems. Absent for a store that is not a YAML file. */
   upkeep?: StoreUpkeep
   episode_count: number
+  /** Packs the registry lists (#2093). */
   pack_count: number
+  /** Directories under packs/ that no registry row admits: not loaded. Absent when none. */
+  unregistered_pack_dirs?: string[]
   storage_root: string
   config: PlurConfig
   /** Configured `provenance.identity` recorded as `attribution.asserted_by`, or `agent:unidentified`. */

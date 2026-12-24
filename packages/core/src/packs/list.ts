@@ -5,6 +5,7 @@ import { isTransientPackDir, loadPack, type LoadedPack } from './load.js'
 import type { PackManifest } from '../schemas/pack.js'
 import { INTEGRITY_V2_RE, computePackIntegrity, packIntegrityMatches } from './integrity.js'
 import { type RegistryEntry, findRegistryRowIndex, isAmbiguousLegacyRow, isDirNow, loadRegistry } from './registry.js'
+import { packAdmission } from './registered.js'
 
 /**
  * Installed-pack listing and integrity status reporting (split from packs.ts).
@@ -69,12 +70,19 @@ export interface PackInfo {
    * appearing as a healthy pack with 0 engrams.
    */
   load_error?: string
+  /**
+   * `false` when no registry row admits this directory (#2093): it is listed
+   * but not loaded, recalled or projected until it is installed through the
+   * scope check (`plur doctor` gives the command).
+   */
+  registered: boolean
 }
 
 export function listPacks(packsDir: string): PackInfo[] {
   if (!fs.existsSync(packsDir)) return []
 
   const registry = loadRegistry(packsDir)
+  const admission = packAdmission(packsDir)
   // By directory first; a legacy row (no `dir`) by manifest name.
   const rowFor = (dir: string, name: string | undefined): RegistryEntry | undefined => {
     const idx = findRegistryRowIndex(registry, dir, name)
@@ -120,6 +128,7 @@ export function listPacks(packsDir: string): PackInfo[] {
           ? { baseline: 'carried-from-v1' as const }
           : {}),
         ...(registryAmbiguous ? { registry_ambiguous: true as const } : {}),
+        registered: admission.admitsDir(entry),
       })
     } catch (manifestErr) {
       // Per-pack fallback: the manifest would not load, so report what can
@@ -148,6 +157,7 @@ export function listPacks(packsDir: string): PackInfo[] {
         // question cannot be answered: a state to report, not to omit.
         integrity_status: 'unverified',
         load_error: loadError,
+        registered: admission.admitsDir(entry),
       })
     }
   }

@@ -186,5 +186,9 @@ export interface DoctorReport {
     repair_summary?: string
   } | null
   suppressionProblem?: string | null
+  /** Pack folders with no registry row: not loaded (#2093). Absent when none. */
+  unregisteredPacks?: Array<{ dir: string; path: string; name: string; global: boolean; integrity: 'ok' | 'absent' | 'modified'; command: string; note?: string }>
+  /** Set when packs/registry.yaml cannot be read: then no pack is loaded. */
+  packRegistryError?: string
   overall: 'ok' | 'fail' | 'unverified'
 }

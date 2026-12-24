@@ -7,6 +7,23 @@ import { Plur } from '../src/index.js'
 import { logger } from '../src/logger.js'
 import { namespaceEngramId } from '../src/engrams.js'
 import { _resetRemoteCapabilityCache, _resetRemoteHostBreaker } from '../src/store/remote-store.js'
+import { existsSync as regExists, readFileSync as regRead, writeFileSync as regWrite } from 'fs'
+import { basename as regBasename, dirname as regDirname, join as regJoin } from 'path'
+import regYaml from 'js-yaml'
+
+/**
+ * #2093: only a pack the registry lists is loaded. The packs here are placed
+ * by hand to reach the loader's own checks, so each gets the registry row an
+ * install writes: a registered pack whose files changed on disk afterwards.
+ */
+function registerPlacedPack(packDir: string, name: string = regBasename(packDir), dir: string | undefined = regBasename(packDir)): void {
+  const reg = regJoin(regDirname(packDir), 'registry.yaml')
+  const doc = (regExists(reg) ? regYaml.load(regRead(reg, 'utf8')) : null) as { packs: Array<Record<string, unknown>> } | null
+  const packs = (doc?.packs ?? []).filter(r => r.dir !== dir || dir === undefined)
+  packs.push({ name, ...(dir !== undefined ? { dir } : {}), installed_at: '2026-01-01T00:00:00.000Z', source: packDir, integrity: 'sha256:0' })
+  regWrite(reg, regYaml.dump({ packs }))
+}
+
 
 const URL_ = 'https://team.example.invalid'
 const SCOPE = 'group:acme/eng'
@@ -96,6 +113,7 @@ describe('a memory that is not the owner’s says so in the injected text', () =
     const pack = join(dir, 'packs', 'ops-pack')
     mkdirSync(pack, { recursive: true })
     writeFileSync(join(pack, 'SKILL.md'), '---\nname: ops-pack\nversion: 1.0.0\n---\n')
+    registerPlacedPack(pack)
     writeFileSync(join(pack, 'engrams.yaml'), yaml.dump({ engrams: [{
       id: 'ENG-2026-02-02-001', version: 2, status: 'active', type: 'behavioral', scope: 'global', statement: 'payments deploy from the pack',
       activation: { retrieval_strength: 0.9, storage_strength: 1, frequency: 1, last_accessed: '2026-12-01' }, tags: [],

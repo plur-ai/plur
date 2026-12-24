@@ -122,7 +122,8 @@ async function handlePacksCommand(ctx: OpenClawCommandContext, path: string, wor
       text: packs.map(p =>
         `${p.name} v${p.manifest?.version ?? '?'} (${p.engram_count} engrams)` +
         `${p.integrity ? ` [${shortPackIntegrity(p.integrity)}]` : ''}` +
-        `${p.baseline === 'carried-from-v1' ? ' (baseline carried from v1, not checked again against its source)' : ''}`,
+        `${p.baseline === 'carried-from-v1' ? ' (baseline carried from v1, not checked again against its source)' : ''}` +
+        `${p.registered === false ? ' (not loaded: no registry entry; see plur doctor)' : ''}`,
       ).join('\n'),
     }
   }

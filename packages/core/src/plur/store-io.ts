@@ -8,7 +8,7 @@ import { join, resolve } from 'path'
 import { resolveBackendTier, type BackendSelection } from '../backend-selection.js'
 import { maybeDailyBackup } from '../backup.js'
 import { describeQuarantined, namespaceEngramId, namespacePackEngrams, packEngramId } from '../engrams.js'
-import { loadAllPacks, type LoadedPack } from '../packs/load.js'
+import { type LoadedPack } from '../packs/load.js'
 import { computeQueryHash, mintedIdsWithPrefix, readHistoryForEngram } from '../history.js'
 import type { Plur } from '../index.js'
 import { logger } from '../logger.js'
@@ -18,7 +18,7 @@ import {
 } from '../remote-recall.js'
 import { guardPackRows } from '../packs/load-guard.js'
 import { type ProjectedPackMembership, isPackProjected, projectedPackMembership } from '../packs/projection.js'
-import { loadRegistry, type RegistryEntry } from '../packs/registry.js'
+import { registeredPackState, warnPackRegistryOnce } from '../packs/registered.js'
 import {
   isPackRowVisibleInRemoteOnly,
   isSafeContainedFile,
@@ -299,10 +299,10 @@ export const storeIoMethods: StoreIoMethods & ThisType<Plur> = {
   },
 
   _loadInstalledPacks(): LoadedPack[] {
-    const packs = loadAllPacks(this.paths.packs)
+    // Only packs a registry row admits (#2093); an unreadable registry loads none.
+    const { packs, registry, registry_error } = registeredPackState(this.paths.packs)
+    if (registry_error) warnPackRegistryOnce(registry_error)
     if (packs.length === 0) return []
-    let registry: RegistryEntry[] = []
-    try { registry = loadRegistry(this.paths.packs) } catch { /* unreadable: no pack's text is taken as allowed */ }
     const extraReservedKeys = knownExtensionNames(this.paths.root)
     return packs.map(pack => {
       const allowInjection = registry.some(r => r.dir === pack.dir && r.injection_allowed === true)

@@ -8,7 +8,7 @@ import { isScopeWithin } from '../scope-util.js'
 import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
 import { escapeRegExp } from '../redact-token.js'
 import { REMOTE_PROBE_TIMEOUT_MS } from './helpers.js'
-import { packProjectionsPath } from './pack-projection.js'
+import { packProjectionsPath, projectedRowHidden } from './pack-projection.js'
 
 export interface RoutingMethods {
   /** @internal */ _tokenEnvFor(url: string, scope?: string): string | undefined
@@ -123,7 +123,8 @@ export const routingMethods: RoutingMethods & ThisType<Plur> = {
       const projPath = packProjectionsPath(this)
       if (!this._remoteOnly && fs.existsSync(projPath)) {
         const projected = await this._loadCached(projPath)
-        if (projected.find(e => e.id === id)) {
+        const row = projected.find(e => e.id === id)
+        if (row && !projectedRowHidden(this, row)) {
           return { path: projPath, readonly: false, originalId: id }
         }
       }
