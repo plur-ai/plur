@@ -3,7 +3,7 @@
 // before the registry existed) is not loaded: not recalled, not injected, not
 // projected by migration or feedback. Its projected rows are hidden too.
 // Installing it through the global-scope check is how it is brought in.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -285,6 +285,39 @@ describe('unregistered pack directories are ignored (#2093)', () => {
     expect(byDir['intact'].integrity).toBe('ok')
     expect(byDir['intact'].command).not.toContain('--force')
     expect(byDir['intact'].note).toBeUndefined()
+  })
+
+  // Review round 3 of #2093.
+  it('a manifest.yaml pack: one recall and one inject log the deprecation warning exactly once', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(writePack(work, 'yaml-pack', 'Yaml Pack'), { acceptGlobal: true })
+    plur.close()
+    // An installed copy is upgraded to SKILL.md; put the deprecated manifest back, as an older install left it.
+    const dir = join(root, 'packs', 'yaml-pack')
+    rmSync(join(dir, 'SKILL.md'))
+    writeFileSync(join(dir, 'manifest.yaml'), 'name: Yaml Pack\nversion: "1.0.0"\n')
+    rmSync(join(root, 'packs', 'projected-engrams.yaml'), { force: true })
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const again = new Plur({ path: root, autoDiscover: false })
+      await again.recall(QUERY, { scope: 'global', remote: false, limit: 20 })
+      await again.inject(QUERY)
+      again.close()
+      const warned = spy.mock.calls.filter(c => c.join(' ').includes(`${dir} ships a manifest.yaml`))
+      expect(warned).toHaveLength(1)
+    } finally { spy.mockRestore() }
+  })
+
+  it('plur packs list and the loader agree on a folder whose engrams do not load (legacy name-only row)', async () => {
+    const dir = writePack(join(root, 'packs'), 'legit', 'Shared Name')
+    writeFileSync(join(dir, 'engrams.yaml'), 'engrams: [unterminated\n')
+    writeFileSync(join(root, 'packs', 'registry.yaml'), `packs:\n  - name: "Shared Name"\n    installed_at: "2026-01-01T00:00:00.000Z"\n    source: x\n    integrity: "sha256:0"\n`)
+    const plur = new Plur({ path: root, autoDiscover: false })
+    const listed = plur.listPacks().find(p => p.path.endsWith('legit'))!
+    expect(listed.load_error).toBeDefined()
+    expect(listed.registered).toBe(true)
+    expect(unregisteredPackDirs(join(root, 'packs')).dirs).toEqual([])
+    plur.close()
   })
 
   it('update refuses an unregistered directory with the install command; uninstall still removes it', async () => {
