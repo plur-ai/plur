@@ -18,8 +18,7 @@ import { applyReconciliation, planReconciliation, type ReconciliationPlan } from
 import {
   APPLIED_BUDGET_BYTES, APPLIED_ENTRY_RESERVE_BYTES, appliedBytes, auditAnswer, MAX_REPORTED_ID_CHARS, reconcileAnswer,
 } from './answer.js'
-
-const VERSION = '0.26.0'
+import { VERSION } from './version.js'
 
 function optString(args: Record<string, unknown>, key: string): string | undefined {
   const v = args[key]
