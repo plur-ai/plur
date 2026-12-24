@@ -1,4 +1,7 @@
 anchors:
+  packages/core/src/packs/registered.ts#UnregisteredPackDir:
+    kind: note
+    why: Describes which scopes the install gate (checkPackGlobalScopeGate) refuses, so doctor's suggested command matches it; the gate's rule is anchored with the gate.
   packages/core/src/packs/registered.ts#registeredPackState:
     kind: guarantee
     rule: Only pack directories a registry row admits are loaded; an unreadable registry admits none, never a folder scan (#2093).

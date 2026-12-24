@@ -2,6 +2,7 @@ import * as path from 'path'
 import { loadAllPacks, type LoadedPack } from './load.js'
 import { loadRegistry, type RegistryEntry } from './registry.js'
 import type { Engram } from '../schemas/engram.js'
+import { isPersonalScope } from '../scope-util.js'
 import { logger } from '../logger.js'
 
 /**
@@ -18,9 +19,13 @@ export interface UnregisteredPackDir {
   path: string
   /** The manifest name. */
   name: string
-  /** Ships at least one memory in scope `global`: installing it needs `--accept-global` or `--scope`. */
+  /**
+   * Ships at least one memory in a personal scope (`global`, `local`, `user:`,
+   * or none, which means `global`), the scopes the install gate refuses
+   * without `--accept-global` or `--scope`.
+   */
   global: boolean
-  /** The command that installs it through the check. */
+  /** A command that installs it through the check, as it can be run. */
   command: string
 }
 
@@ -31,6 +36,8 @@ export interface RegisteredPackState {
   unregistered: UnregisteredPackDir[]
   /** Set when the registry exists but is unreadable: then no pack is admitted. */
   registry_error?: string
+  /** Directories admitted: every `dir` row's (also when its folder is gone or did not load), and those `packs` came from. */
+  admittedDirs: Set<string>
 }
 
 /**
@@ -55,15 +62,18 @@ export function admittingRegistryRow(
 
 /**
  * Is a projected row (from `projected-engrams.yaml`) from a pack the registry
- * lists? By its recorded directory when it has one, else by manifest name.
+ * lists? The folder rule decides, one rule for folders and rows: a row that
+ * records its directory is admitted when that directory has its own registry
+ * row (even if the folder itself is gone: the registry says it is installed),
+ * or when `registeredPackState` admits the folder. A legacy name-only row thus
+ * admits a row only while exactly one folder on disk carries the name; with
+ * the folder gone, it admits nothing. A row with no directory is admitted when
+ * an admitted folder or a dir row carries its pack name.
  */
-export function projectedRowRegistered(registry: readonly RegistryEntry[], packName: string, packDir: string): boolean {
-  if (packDir) {
-    if (registry.some(r => r.dir === packDir)) return true
-    return registry.some(r => r.dir === undefined && r.name === packName && r.ambiguous !== true)
-      && !registry.some(r => r.dir !== undefined && r.name === packName)
-  }
-  return registry.some(r => r.name === packName)
+export function projectedRowRegistered(state: Pick<RegisteredPackState, 'registry' | 'packs' | 'admittedDirs'>, packName: string, packDir: string): boolean {
+  if (packDir) return state.admittedDirs.has(packDir)
+  return state.packs.some(p => p.manifest.name === packName)
+    || state.registry.some(r => r.dir !== undefined && r.name === packName)
 }
 
 function shellArg(p: string): string {
@@ -71,9 +81,7 @@ function shellArg(p: string): string {
 }
 
 function installCommand(packPath: string, global: boolean): string {
-  return global
-    ? `plur packs install ${shellArg(packPath)} --accept-global   (or --scope <scope>)`
-    : `plur packs install ${shellArg(packPath)}`
+  return `plur packs install ${shellArg(packPath)}${global ? ' --accept-global' : ''}`
 }
 
 const warned = new Set<string>()
@@ -101,24 +109,27 @@ export function readPackRegistry(packsDir: string): { registry: RegistryEntry[];
  */
 export function registeredPackState(packsDir: string): RegisteredPackState {
   const { registry, error } = readPackRegistry(packsDir)
-  if (error) return { packs: [], registry: [], unregistered: [], registry_error: error }
+  if (error) return { packs: [], registry: [], unregistered: [], registry_error: error, admittedDirs: new Set() }
   const all = loadAllPacks(packsDir)
   const named = new Map<string, number>()
   for (const p of all) named.set(p.manifest.name, (named.get(p.manifest.name) ?? 0) + 1)
   const packs: LoadedPack[] = []
+  const admittedDirs = new Set<string>(registry.map(r => r.dir).filter((d): d is string => typeof d === 'string'))
   const unregistered: UnregisteredPackDir[] = []
   for (const pack of all) {
     const dir = pack.dir!
     if (admittingRegistryRow(registry, dir, pack.manifest.name, named.get(pack.manifest.name) ?? 0)) {
       packs.push(pack)
+      admittedDirs.add(dir)
       continue
     }
     const packPath = path.join(packsDir, dir)
-    const global = pack.engrams.some((e: Engram) => e.scope === 'global')
+    // The same predicate as the install gate (checkPackGlobalScopeGate), so the command it suggests is accepted.
+    const global = pack.engrams.some((e: Engram) => isPersonalScope(e.scope ?? 'global'))
     unregistered.push({ dir, path: packPath, name: pack.manifest.name, global, command: installCommand(packPath, global) })
   }
   unregistered.sort((a, b) => a.dir.localeCompare(b.dir))
-  return { packs, registry, unregistered }
+  return { packs, registry, unregistered, admittedDirs }
 }
 
 /** Pack directories with no registry row, for `plur doctor` (#2093). */

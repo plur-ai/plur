@@ -19,7 +19,7 @@ import {
   retirePackProjectionsInRows,
 } from '../packs/projection.js'
 import { findRegistryRowIndex, loadRegistry, type RegistryEntry } from '../packs/registry.js'
-import { projectedRowRegistered, readPackRegistry, registeredPackState, warnPackRegistryOnce } from '../packs/registered.js'
+import { type RegisteredPackState, projectedRowRegistered, readPackRegistry, registeredPackState, warnPackRegistryOnce } from '../packs/registered.js'
 import type { Engram } from '../schemas/engram.js'
 import { isScopeWithin } from '../scope-util.js'
 
@@ -134,8 +134,7 @@ function stampProjectedPackRow(row: Engram): Engram {
  * treat a hidden row as not found, the same as recall.
  */
 export function projectedRowHidden(plur: Pick<Plur, 'paths'>, row: Engram): boolean {
-  const { registry } = readPackRegistry(plur.paths.packs)
-  return !projectedRowAdmitted(registry, row)
+  return !projectedRowAdmitted(registeredPackState(plur.paths.packs), row)
 }
 
 function packDirFromStructuredData(row: Engram): string {
@@ -155,16 +154,17 @@ function packAllowsInjection(registry: readonly RegistryEntry[], packName: strin
  * passes either way: it is the tombstone uninstall leaves (its pack has no row
  * any more), and a retired row is not recalled or injected.
  */
-export function projectedRowAdmitted(registry: readonly RegistryEntry[], row: Engram): boolean {
+export function projectedRowAdmitted(state: RegisteredPackState, row: Engram): boolean {
   if (typeof row.pack !== 'string' || row.pack.length === 0) return false
-  return row.status === 'retired' || projectedRowRegistered(registry, row.pack, packDirFromStructuredData(row))
+  return row.status === 'retired' || projectedRowRegistered(state, row.pack, packDirFromStructuredData(row))
 }
 
 function sanitizeProjectedRowsOnRead(plur: Plur, projPath: string, rows: Engram[]): Engram[] {
   // Rows of a pack the registry does not list are hidden (#2093); an unreadable registry admits no pack.
-  const { registry, error } = readPackRegistry(plur.paths.packs)
-  if (error) warnPackRegistryOnce(error)
-  const validRows = rows.filter(r => projectedRowAdmitted(registry, r))
+  const state = registeredPackState(plur.paths.packs)
+  if (state.registry_error) warnPackRegistryOnce(state.registry_error)
+  const registry = state.registry
+  const validRows = rows.filter(r => projectedRowAdmitted(state, r))
   if (validRows.length === 0) return []
   const extraReservedKeys = knownExtensionNames(plur.paths.root)
   const groups = new Map<string, { packName: string; packDir: string; indices: number[]; rows: Engram[] }>()
@@ -531,13 +531,13 @@ async function applyFeedbackInProjectedRows(
   signal: 'positive' | 'negative' | 'neutral',
   nowIso: string,
   applyOpts: { source?: FeedbackSource },
-  registry: readonly RegistryEntry[],
+  state: RegisteredPackState,
 ): Promise<boolean> {
   const day = nowIso.slice(0, 10)
   const rows = fs.existsSync(projPath) ? await plur._storeAt(projPath).load() : []
   const existingIdx = findProjectedRowIndex(rows, id, resolved)
   // A hidden row (its pack has no registry row, #2093) is not rated: not found, like on recall.
-  if (existingIdx >= 0 && !projectedRowAdmitted(registry, rows[existingIdx])) return false
+  if (existingIdx >= 0 && !projectedRowAdmitted(state, rows[existingIdx])) return false
   if (existingIdx >= 0) {
     applyFeedbackSignal(rows[existingIdx], signal, day, applyOpts)
     await plur._writeEngrams(projPath, rows)
@@ -575,12 +575,13 @@ export async function feedbackPackWithoutMutatingArtifact(
   const nowIso = plur._now().toISOString()
   const packs = fs.existsSync(plur.paths.packs) ? plur._loadInstalledPacks() : []
   // Unreadable: no row is admitted, so nothing is found (#2093).
-  const { registry, error } = readPackRegistry(plur.paths.packs)
-  const resolved = error ? null : findPackMatchById(packs, registry, id) ?? await findRawPackDirMatch(plur, id, registry)
+  const state = registeredPackState(plur.paths.packs)
+  const error = state.registry_error
+  const resolved = error ? null : findPackMatchById(packs, state.registry, id) ?? await findRawPackDirMatch(plur, id, state.registry)
   const projPath = packProjectionsPath(plur)
   const handled = error ? false : await plur._withStoreLock(
     projPath,
-    () => applyFeedbackInProjectedRows(plur, projPath, id, resolved, signal, nowIso, applyOpts, registry),
+    () => applyFeedbackInProjectedRows(plur, projPath, id, resolved, signal, nowIso, applyOpts, state),
   )
   if (handled) {
     await plur._syncIndex()

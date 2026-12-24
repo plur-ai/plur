@@ -309,4 +309,27 @@ describe('a pack directory brought in by sync without a registry row (#2093)', (
     expect(existsSync(join(b, 'packs', 'team-pack'))).toBe(false)
     plurB.close()
   })
+
+  it('personal sync: the pack stops loading on the second machine and comes back with its feedback after a reinstall there', async () => {
+    const plurA = new Plur({ path: a, autoDiscover: false })
+    await plurA.learn('Machine A keeps its own note', { scope: 'global' })
+    await plurA.installPack(writePack(work, 'my-pack', 'My Pack'), { acceptGlobal: true })
+    const id = (await plurA.list()).find(e => e.statement === STATEMENT)!.id
+    await plurA.feedback(id, 'positive')
+    plurA.close()
+    sync(a, remote)
+
+    writeFileSync(join(b, 'engrams.yaml'), 'engrams: []\n')
+    // A store that has run before has packs/; a first personal-sync join into one without it fails to lock packs/projected-engrams.yaml (separate from #2093).
+    mkdirSync(join(b, 'packs'))
+    sync(b, remote, { join: true })
+    const plurB = new Plur({ path: b, autoDiscover: false })
+    expect(await plurB.getById(id)).toBeNull()
+    const [d] = unregisteredPackDirs(join(b, 'packs')).dirs
+    expect(d.dir).toBe('my-pack')
+    await plurB.installPack(d.path, { acceptGlobal: true })
+    expect((await plurB.getById(id))?.feedback_signals?.positive).toBe(1)
+    plurB.close()
+  })
 })
+

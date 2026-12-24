@@ -130,6 +130,11 @@ export function loadRegistry(packsDir: string): RegistryEntry[] {
   if (!Array.isArray(packs)) {
     throw new PackRegistryUnreadableError(p, `"packs" is ${typeof packs}, expected a list`)
   }
+  const bad = packs.findIndex(r => r === null || typeof r !== 'object' || Array.isArray(r))
+  if (bad >= 0) {
+    const got = packs[bad] === null ? 'null' : Array.isArray(packs[bad]) ? 'a list' : typeof packs[bad]
+    throw new PackRegistryUnreadableError(p, `entry ${bad + 1} of "packs" is ${got}, expected a mapping`)
+  }
   return packs as RegistryEntry[]
 }
 

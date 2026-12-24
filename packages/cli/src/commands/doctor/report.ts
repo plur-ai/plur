@@ -57,6 +57,7 @@ import {
   readInvalidConfigKeys,
   readPinOverflow,
   readRawStores,
+  packChecksPass,
   readUnregisteredPacks,
   readUpkeep,
 } from './checks-store.js'
@@ -287,7 +288,7 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
   // Every check except the live handshake; a connection not checked is never ok.
   const staticChecksPass =
     (upkeep?.schema.ok ?? true) &&
-    folderMap === null && suppressions === null && !packState.registry_error &&
+    folderMap === null && suppressions === null && packChecksPass(packState) &&
     serverStores.every(s => s.ok) && hookTrust.every(h => h.ok) &&
     hooksInstalled && mcpRegistered && !wiring.installWarnings.some(w => w.broken) &&
     (!claudeCodeHooks || claudeCodeMcp.registered) &&
