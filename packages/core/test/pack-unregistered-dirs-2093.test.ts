@@ -254,6 +254,39 @@ describe('unregistered pack directories are ignored (#2093)', () => {
     })
   }
 
+  // Review round 2 of #2093: a dir that is not a string makes the registry unreadable.
+  for (const [label, dirYaml] of [['null', 'null'], ['a number', '5'], ['a list', '[m]']] as const) {
+    it(`a registry row whose dir is ${label} fails closed: no pack, no projected row, a reported error`, async () => {
+      writePack(join(root, 'packs'), 'hand-pack', 'Shared Name')
+      writeFileSync(join(root, 'packs', 'registry.yaml'), `packs:\n  - name: "Shared Name"\n    dir: ${dirYaml}\n    installed_at: "2026-01-01T00:00:00.000Z"\n    source: x\n    integrity: "sha256:0"\n`)
+      writeProjected([{ id: 'ENG-2026-1224-301-p' }])
+      expect(unregisteredPackDirs(join(root, 'packs')).registry_error).toMatch(/dir/)
+      const plur = new Plur({ path: root, autoDiscover: false })
+      expect(await recalls(plur)).toBe(false)
+      expect((await plur.list()).some(e => e.id === 'ENG-2026-1224-301-p')).toBe(false)
+      expect(await plur.getById('ENG-2026-1224-301-p')).toBeNull()
+      await expect(plur.feedback('ENG-2026-1224-301-p', 'positive')).rejects.toThrow(/not found/i)
+      plur.close()
+    })
+  }
+
+  it('doctor names the integrity state of an unregistered folder and a command that installs it', () => {
+    const noFile = writePack(join(root, 'packs'), 'no-integrity', 'No Integrity', 'project:demo')
+    rmSync(join(noFile, 'INTEGRITY'))
+    const edited = writePack(join(root, 'packs'), 'edited', 'Edited', 'project:demo')
+    writeFileSync(join(edited, 'engrams.yaml'), readFileSync(join(edited, 'engrams.yaml'), 'utf8').replace('Quillfeather', 'Quillfeathers'))
+    writePack(join(root, 'packs'), 'intact', 'Intact', 'project:demo')
+    const byDir = Object.fromEntries(unregisteredPackDirs(join(root, 'packs')).dirs.map(d => [d.dir, d]))
+    expect(byDir['no-integrity'].integrity).toBe('absent')
+    expect(byDir['no-integrity'].command).toMatch(/ --force$/)
+    expect(byDir['no-integrity'].note).toMatch(/no integrity file/)
+    expect(byDir['edited'].integrity).toBe('modified')
+    expect(byDir['edited'].command).toMatch(/ --force$/)
+    expect(byDir['intact'].integrity).toBe('ok')
+    expect(byDir['intact'].command).not.toContain('--force')
+    expect(byDir['intact'].note).toBeUndefined()
+  })
+
   it('update refuses an unregistered directory with the install command; uninstall still removes it', async () => {
     writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack', 'project:infra')
     const plur = new Plur({ path: root, autoDiscover: false })

@@ -79,4 +79,40 @@ describe('doctor: unregistered pack directories (#2093)', () => {
     expect(packChecksPass(readUnregisteredPacks({ path: dir }))).toBe(false)
     expect(verdict(packChecksPass(readUnregisteredPacks({ path: dir })))).toBe('fail')
   })
+
+  // Review round 2: the printed command runs as printed for a folder with no INTEGRITY file, and --force keeps the scope gate.
+  for (const scope of ['global', 'user:alice', 'local', 'project:demo', 'group:acme/eng']) {
+    it(`a folder with no integrity file at scope ${scope}: the printed command installs it`, () => {
+      dir = mkdtempSync(join(tmpdir(), 'plur-doctor-2093-'))
+      placePack(dir, 'bare-pack', scope)
+      const [d] = readUnregisteredPacks({ path: dir }).dirs
+      expect(d.integrity).toBe('absent')
+      const text = unregisteredPackLines({ dirs: [d] }).join('\n')
+      expect(text).toMatch(/no integrity file/)
+      expect(text).toMatch(/original source/)
+      expect(text).toMatch(/only if you trust/)
+      expect(d.command.startsWith('plur packs install ')).toBe(true)
+      const args = d.command.slice('plur '.length).split(' ')
+      expect(args[2]).toBe(d.path)
+      execFileSync(process.execPath, [CLI, ...args, '--path', dir, '--json'], {
+        encoding: 'utf-8', timeout: 30000, env: { PATH: process.env.PATH ?? '', HOME: dir, PLUR_OFFLINE: '1', PLUR_DISABLE_EMBEDDINGS: '1' },
+      })
+      expect(readUnregisteredPacks({ path: dir }).dirs).toEqual([])
+    }, 60_000)
+  }
+
+  it('--force does not open the scope gate: without --accept-global a global pack is still refused', () => {
+    dir = mkdtempSync(join(tmpdir(), 'plur-doctor-2093-'))
+    placePack(dir, 'bare-pack', 'global')
+    const [d] = readUnregisteredPacks({ path: dir }).dirs
+    let err = ''
+    try {
+      execFileSync(process.execPath, [CLI, 'packs', 'install', d.path, '--force', '--path', dir, '--json'], {
+        encoding: 'utf-8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '', HOME: dir, PLUR_OFFLINE: '1', PLUR_DISABLE_EMBEDDINGS: '1' },
+      })
+    } catch (e: any) { err = `${e.stdout ?? ''}${e.stderr ?? ''}` }
+    expect(err).toMatch(/--accept-global/)
+    expect(readUnregisteredPacks({ path: dir }).dirs.map(x => x.dir)).toEqual(['bare-pack'])
+  }, 60_000)
 })
+
