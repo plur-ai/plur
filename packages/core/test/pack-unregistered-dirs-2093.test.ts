@@ -1,0 +1,235 @@
+// #2093: the pack registry is the source of truth. A directory under packs/
+// with no registry row (copied by hand, brought in by sync, or installed
+// before the registry existed) is not loaded: not recalled, not injected, not
+// projected by migration or feedback. Its projected rows are hidden too.
+// Installing it through the global-scope check is how it is brought in.
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import yaml from 'js-yaml'
+import { Plur } from '../src/index.js'
+import { computePackIntegrity, unregisteredPackDirs } from '../src/packs.js'
+import { sync } from '../src/sync.js'
+import { isolateGitConfig } from './helpers/git-isolation.js'
+
+const STATEMENT = 'Quillfeather rule keeps release tarballs reproducible'
+const QUERY = 'quillfeather release tarballs reproducible'
+
+function writePack(parent: string, dirName: string, name: string, scope = 'global'): string {
+  const dir = join(parent, dirName)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\nversion: "1.0.0"\n---\n\n# ${name}\n`)
+  writeFileSync(join(dir, 'engrams.yaml'), [
+    'engrams:',
+    '  - id: ENG-2026-1224-001',
+    '    version: 2',
+    '    status: active',
+    '    type: behavioral',
+    `    scope: ${JSON.stringify(scope)}`,
+    '    visibility: public',
+    `    statement: ${JSON.stringify(STATEMENT)}`,
+    '    tags: []',
+    '    activation:',
+    '      retrieval_strength: 0.7',
+    '      storage_strength: 1.0',
+    '      frequency: 0',
+    '      last_accessed: "2026-01-01"',
+  ].join('\n') + '\n')
+  writeFileSync(join(dir, 'INTEGRITY'), `${computePackIntegrity(dir)}\n`)
+  return dir
+}
+
+function projectedRows(root: string): Array<Record<string, unknown>> {
+  const p = join(root, 'packs', 'projected-engrams.yaml')
+  if (!existsSync(p)) return []
+  const doc = yaml.load(readFileSync(p, 'utf8')) as { engrams?: Array<Record<string, unknown>> } | Array<Record<string, unknown>> | null
+  if (!doc) return []
+  return Array.isArray(doc) ? doc : doc.engrams ?? []
+}
+
+async function recalls(plur: Plur): Promise<boolean> {
+  const hits = await plur.recall(QUERY, { scope: 'global', remote: false, limit: 20 })
+  return hits.some(e => e.statement === STATEMENT)
+}
+
+describe('unregistered pack directories are ignored (#2093)', () => {
+  let root: string
+  let work: string
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'plur-2093-root-'))
+    work = mkdtempSync(join(tmpdir(), 'plur-2093-src-'))
+  })
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(work, { recursive: true, force: true })
+  })
+
+  it('a hand-placed pack directory is not recalled, injected, listed as memory, or projected', async () => {
+    writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack')
+    const plur = new Plur({ path: root, autoDiscover: false })
+
+    expect(await recalls(plur)).toBe(false)
+    const injected = await plur.inject(QUERY)
+    expect([injected.directives, injected.constraints, injected.consider].join('\n')).not.toContain('Quillfeather')
+    expect((await plur.list()).some(e => e.statement === STATEMENT)).toBe(false)
+
+    const report = await plur.migratePackProjections()
+    expect(report.migrated_packs).toEqual([])
+    expect(projectedRows(root)).toEqual([])
+
+    await expect(plur.feedback('ENG-2026-1224-001', 'positive')).rejects.toThrow(/not found/i)
+    await expect(plur.feedback('ENG-HAND-PACK-2026-1224-001', 'positive')).rejects.toThrow(/not found/i)
+    expect(projectedRows(root)).toEqual([])
+    plur.close()
+  })
+
+  it('a pack installed before the registry existed (no registry file) is treated the same way', async () => {
+    writePack(join(root, 'packs'), 'old-pack', 'Old Pack')
+    writePack(join(root, 'packs'), 'other-old', 'Other Old', 'project:infra')
+    const plur = new Plur({ path: root, autoDiscover: false })
+    expect(await recalls(plur)).toBe(false)
+    expect((await plur.migratePackProjections()).migrated_packs).toEqual([])
+    plur.close()
+  })
+
+  it('projected rows of a pack with no registry row are hidden from recall and refused by feedback', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(writePack(work, 'proj-pack', 'Proj Pack'), { acceptGlobal: true })
+    expect(await recalls(plur)).toBe(true)
+    const rows = projectedRows(root)
+    expect(rows.length).toBeGreaterThan(0)
+    const id = String(rows[0].id)
+    plur.close()
+
+    // The registry loses the row (a synced projected-engrams.yaml, a lost registry).
+    writeFileSync(join(root, 'packs', 'registry.yaml'), 'packs: []\n')
+    const again = new Plur({ path: root, autoDiscover: false })
+    expect(await recalls(again)).toBe(false)
+    expect((await again.list()).some(e => e.statement === STATEMENT)).toBe(false)
+    await expect(again.feedback(id, 'positive')).rejects.toThrow(/not found/i)
+    again.close()
+  })
+
+  it('installing the directory through the check brings it in', async () => {
+    writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack')
+    const plur = new Plur({ path: root, autoDiscover: false })
+    const listed = unregisteredPackDirs(join(root, 'packs'))
+    expect(listed.registry_error).toBeUndefined()
+    expect(listed.dirs.map(d => d.dir)).toEqual(['hand-pack'])
+    expect(listed.dirs[0].global).toBe(true)
+    expect(listed.dirs[0].command).toContain('plur packs install')
+    expect(listed.dirs[0].command).toContain('--accept-global')
+
+    // Without consent the check still refuses.
+    await expect(plur.installPack(join(root, 'packs', 'hand-pack'))).rejects.toThrow(/--accept-global/)
+    expect(await recalls(plur)).toBe(false)
+
+    await plur.installPack(join(root, 'packs', 'hand-pack'), { acceptGlobal: true })
+    expect(await recalls(plur)).toBe(true)
+    expect(unregisteredPackDirs(join(root, 'packs')).dirs).toEqual([])
+    expect(projectedRows(root).length).toBeGreaterThan(0)
+    plur.close()
+  })
+
+  it('registered packs keep working: a dir row and a legacy name-only row', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(writePack(work, 'reg-pack', 'Reg Pack'), { acceptGlobal: true })
+    expect(await recalls(plur)).toBe(true)
+    plur.close()
+
+    // Legacy row: no `dir`, matched by manifest name. Projections removed so the disk pack is read.
+    const reg = yaml.load(readFileSync(join(root, 'packs', 'registry.yaml'), 'utf8')) as { packs: Array<Record<string, unknown>> }
+    for (const r of reg.packs) delete r.dir
+    writeFileSync(join(root, 'packs', 'registry.yaml'), yaml.dump(reg))
+    rmSync(join(root, 'packs', 'projected-engrams.yaml'), { force: true })
+    const legacy = new Plur({ path: root, autoDiscover: false })
+    expect(await recalls(legacy)).toBe(true)
+    expect(unregisteredPackDirs(join(root, 'packs')).dirs).toEqual([])
+    legacy.close()
+  })
+
+  it('a copy of a registered pack under another directory name is not loaded', async () => {
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await plur.installPack(writePack(work, 'reg-pack', 'Reg Pack'), { acceptGlobal: true })
+    plur.close()
+    cpSync(join(root, 'packs', 'reg-pack'), join(root, 'packs', 'reg-pack-copy'), { recursive: true })
+    expect(unregisteredPackDirs(join(root, 'packs')).dirs.map(d => d.dir)).toEqual(['reg-pack-copy'])
+    const again = new Plur({ path: root, autoDiscover: false })
+    const packs = again.listPacks()
+    expect(packs.find(p => p.path.endsWith('reg-pack-copy'))?.registered).toBe(false)
+    expect(packs.find(p => p.path.endsWith('/reg-pack'))?.registered).toBe(true)
+    again.close()
+  })
+
+  it('an unreadable registry fails closed: no disk pack is loaded, and the reason is reported', async () => {
+    writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack')
+    writeFileSync(join(root, 'packs', 'registry.yaml'), 'packs: [unterminated\n')
+    const plur = new Plur({ path: root, autoDiscover: false })
+    expect(await recalls(plur)).toBe(false)
+    const state = unregisteredPackDirs(join(root, 'packs'))
+    expect(state.registry_error).toMatch(/registry/)
+    const status = await plur.status()
+    expect(JSON.stringify(status.store_errors ?? {})).toMatch(/registry/)
+    plur.close()
+  })
+
+  it('update refuses an unregistered directory with the install command; uninstall still removes it', async () => {
+    writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack', 'project:infra')
+    const plur = new Plur({ path: root, autoDiscover: false })
+    await expect(plur.updatePack('hand-pack')).rejects.toThrow(/plur packs install/)
+    plur.uninstallPack('hand-pack')
+    expect(existsSync(join(root, 'packs', 'hand-pack'))).toBe(false)
+    plur.close()
+  })
+})
+
+describe('a pack directory brought in by sync without a registry row (#2093)', () => {
+  isolateGitConfig()
+  let a: string
+  let b: string
+  let remote: string
+  let work: string
+
+  beforeEach(() => {
+    a = mkdtempSync(join(tmpdir(), 'plur-2093-a-'))
+    b = mkdtempSync(join(tmpdir(), 'plur-2093-b-'))
+    remote = mkdtempSync(join(tmpdir(), 'plur-2093-remote-'))
+    work = mkdtempSync(join(tmpdir(), 'plur-2093-src-'))
+    execSync('git init --bare', { cwd: remote, stdio: 'ignore' })
+  })
+
+  afterEach(() => {
+    for (const d of [a, b, remote, work]) rmSync(d, { recursive: true, force: true })
+  })
+
+  it('is ignored on the receiving machine; sync does not fail or loop; uninstall removes it', async () => {
+    const plurA = new Plur({ path: a, autoDiscover: false })
+    await plurA.learn('Machine A keeps its own note', { scope: 'global' })
+    // A teammate's pack with a global engram: shared sync sends it (global counts as public in a pack).
+    await plurA.installPack(writePack(work, 'team-pack', 'Team Pack'), { acceptGlobal: true })
+    plurA.close()
+    sync(a, remote, { remoteType: 'shared' })
+
+    writeFileSync(join(b, 'engrams.yaml'), 'engrams: []\n')
+    sync(b, remote, { remoteType: 'shared', join: true })
+    expect(existsSync(join(b, 'packs', 'team-pack', 'engrams.yaml'))).toBe(true)
+    expect(existsSync(join(b, 'packs', 'registry.yaml'))).toBe(false)
+
+    const plurB = new Plur({ path: b, autoDiscover: false })
+    const hits = await plurB.recall(QUERY, { scope: 'global', remote: false, limit: 20 })
+    expect(hits.some(e => e.statement === STATEMENT)).toBe(false)
+    expect(unregisteredPackDirs(join(b, 'packs')).dirs.map(d => d.dir)).toEqual(['team-pack'])
+
+    // Neither throws, and the second finds nothing left to do: no loop re-adding the pack.
+    sync(b, remote, { remoteType: 'shared' })
+    expect(sync(b, remote, { remoteType: 'shared' }).action).toBe('up-to-date')
+
+    plurB.uninstallPack('team-pack')
+    expect(existsSync(join(b, 'packs', 'team-pack'))).toBe(false)
+    plurB.close()
+  })
+})
