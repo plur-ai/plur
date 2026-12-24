@@ -177,6 +177,83 @@ describe('unregistered pack directories are ignored (#2093)', () => {
     plur.close()
   })
 
+  // Review round 1 of #2093: one rule for folders and projected rows.
+  function writeProjected(rows: Array<{ id: string; dir?: string; status?: string }>): void {
+    const engrams = rows.map(r => ({
+      id: r.id, version: 2, status: r.status ?? 'active', type: 'behavioral', scope: 'global', visibility: 'public',
+      statement: `${STATEMENT} ${r.id}`, tags: [], pack: 'Shared Name',
+      ...(r.dir !== undefined ? { structured_data: { _pack_dir: r.dir } } : {}),
+      activation: { retrieval_strength: 0.7, storage_strength: 1, frequency: 0, last_accessed: '2026-01-01' },
+    }))
+    writeFileSync(join(root, 'packs', 'projected-engrams.yaml'), yaml.dump({ engrams }))
+  }
+  const legacyRow = (name: string) => `packs:\n  - name: ${JSON.stringify(name)}\n    installed_at: "2026-01-01T00:00:00.000Z"\n    source: x\n    integrity: "sha256:0"\n`
+
+  it('a legacy name-only row two folders carry admits neither the folders nor their projected rows', async () => {
+    writePack(join(root, 'packs'), 'legit', 'Shared Name')
+    writePack(join(root, 'packs'), 'evil-copy', 'Shared Name')
+    writeFileSync(join(root, 'packs', 'registry.yaml'), legacyRow('Shared Name'))
+    writeProjected([{ id: 'ENG-2026-1224-201-p', dir: 'legit' }, { id: 'ENG-2026-1224-202-p', dir: 'evil-copy' }])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    expect(plur.listPacks().map(p => p.registered)).toEqual([false, false])
+    expect((await plur.list()).some(e => e.statement.startsWith(STATEMENT))).toBe(false)
+    expect(await recalls(plur)).toBe(false)
+    plur.close()
+  })
+
+  it('a legacy name-only row one folder carries admits that folder and its projected rows', async () => {
+    writePack(join(root, 'packs'), 'legit', 'Shared Name')
+    writeFileSync(join(root, 'packs', 'registry.yaml'), legacyRow('Shared Name'))
+    writeProjected([{ id: 'ENG-2026-1224-201-p', dir: 'legit' }, { id: 'ENG-2026-1224-203-p' }])
+    const plur = new Plur({ path: root, autoDiscover: false })
+    const listed = (await plur.list()).filter(e => e.statement.startsWith(STATEMENT)).map(e => e.id).sort()
+    expect(listed).toEqual(['ENG-2026-1224-201-p', 'ENG-2026-1224-203-p'])
+    plur.close()
+  })
+
+  it('a projected row whose folder is gone: kept with its own dir row, hidden with only a legacy name row', async () => {
+    mkdirSync(join(root, 'packs'), { recursive: true })
+    writeFileSync(join(root, 'packs', 'registry.yaml'), `packs:\n  - name: "Shared Name"\n    dir: gone\n    installed_at: "2026-01-01T00:00:00.000Z"\n    source: x\n    integrity: "sha256:0"\n`)
+    writeProjected([{ id: 'ENG-2026-1224-204-p', dir: 'gone' }])
+    const withDirRow = new Plur({ path: root, autoDiscover: false })
+    expect((await withDirRow.list()).some(e => e.id === 'ENG-2026-1224-204-p')).toBe(true)
+    withDirRow.close()
+
+    writeFileSync(join(root, 'packs', 'registry.yaml'), legacyRow('Shared Name'))
+    const legacyOnly = new Plur({ path: root, autoDiscover: false })
+    expect((await legacyOnly.list()).some(e => e.id === 'ENG-2026-1224-204-p')).toBe(false)
+    legacyOnly.close()
+  })
+
+  it('the suggested install command passes the scope gate for every personal scope', async () => {
+    writePack(join(root, 'packs'), 'bob-pack', 'Bob Pack', 'user:bob')
+    writePack(join(root, 'packs'), 'local-pack', 'Local Pack', 'local')
+    writePack(join(root, 'packs'), 'team-pack', 'Team Pack', 'project:infra')
+    const dirs = unregisteredPackDirs(join(root, 'packs')).dirs
+    const byDir = Object.fromEntries(dirs.map(d => [d.dir, d]))
+    expect(byDir['bob-pack'].command).toMatch(/--accept-global$/)
+    expect(byDir['local-pack'].command).toMatch(/--accept-global$/)
+    expect(byDir['team-pack'].command).not.toContain('--accept-global')
+    const plur = new Plur({ path: root, autoDiscover: false })
+    for (const d of dirs) {
+      await plur.installPack(d.path, d.command.endsWith('--accept-global') ? { acceptGlobal: true } : {})
+    }
+    expect(unregisteredPackDirs(join(root, 'packs')).dirs).toEqual([])
+    plur.close()
+  })
+
+  for (const [label, body] of [['null', 'packs: [null]\n'], ['a string', 'packs:\n  - just-a-name\n']] as const) {
+    it(`a registry row that is ${label} fails closed with a reported error, not a TypeError`, async () => {
+      writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack')
+      writeFileSync(join(root, 'packs', 'registry.yaml'), body)
+      expect(unregisteredPackDirs(join(root, 'packs')).registry_error).toMatch(/registry/)
+      const plur = new Plur({ path: root, autoDiscover: false })
+      expect(() => plur.listPacks()).toThrow(/registry/)
+      expect(await recalls(plur)).toBe(false)
+      plur.close()
+    })
+  }
+
   it('update refuses an unregistered directory with the install command; uninstall still removes it', async () => {
     writePack(join(root, 'packs'), 'hand-pack', 'Hand Pack', 'project:infra')
     const plur = new Plur({ path: root, autoDiscover: false })
