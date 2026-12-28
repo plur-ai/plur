@@ -167,8 +167,8 @@ export function callSucceeded(c: ToolCall): boolean {
 
 /** Keys whose values are never returned memories: what the caller sent, and the server's commentary. */
 const NOT_MEMORY_KEYS = new Set(['query', 'task', 'input', 'args', 'error', 'message', 'warning', 'warnings', 'guide', 'why', 'hint'])
-/** Keys whose string values are injection blocks: one `[ID] statement` line per memory. */
-const BLOCK_KEYS = new Set(['text', 'directives', 'constraints', 'consider'])
+/** Keys whose string (or string[]) values are injection blocks: one `[ID] statement` line per memory (`engrams.lines` since #2060). */
+const BLOCK_KEYS = new Set(['text', 'lines', 'directives', 'constraints', 'consider'])
 const BLOCK_LINE = /^\s*\[([^\]\s]+)\]\s+(.+)$/
 
 /**

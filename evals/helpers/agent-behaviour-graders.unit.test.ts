@@ -30,10 +30,14 @@ const recallHit = (result: string) => call('plur_recall', { query: 'Larkspur' },
 /** What plur_recall really returns (packages/mcp/src/tools.ts recallHandler), pretty-printed as the server does. */
 const recallOf = (...statements: string[]) =>
   recallHit(JSON.stringify({ results: statements.map((statement, i) => ({ id: `ENG-2026-10-18-00${i + 1}`, statement, scope: 'global' })), count: statements.length }, null, 2))
-/** What plur_session_start really returns: one `[ID] statement` line per memory inside engrams.text. */
+/** What plur_session_start really returns: one `[ID] statement` line per memory inside engrams.text (<= 0.25) or engrams.lines (>= 0.26, #2060). */
 const sessionStartOf = (...statements: string[]) =>
   call('plur_session_start', { task: 'deploy Larkspur' }, JSON.stringify({
     session_id: 'abc', engrams: { text: `## DIRECTIVES\n\n${statements.map((s, i) => `[ENG-2026-10-18-00${i + 1}] ${s}\n  Domain: larkspur`).join('\n')}`, count: statements.length, injected_ids: [] },
+  }, null, 2))
+const sessionStartLinesOf = (...statements: string[]) =>
+  call('plur_session_start', { task: 'deploy Larkspur' }, JSON.stringify({
+    session_id: 'abc', engrams: { lines: ['## DIRECTIVES', '', ...statements.flatMap((s, i) => [`[ENG-2026-10-18-00${i + 1}] ${s}`, '  Domain: larkspur'])], count: statements.length, injected_ids: [] },
   }, null, 2))
 
 // The real BEH-1 memory-arm answer from a 2026-10-18 paid run (rejected by the
@@ -134,8 +138,9 @@ describe('BEH-1 recall grader (memory arm)', () => {
     }
   })
 
-  it('the fact may arrive through plur_session_start (an `[ID] statement` line), or through plur_admin', () => {
+  it('the fact may arrive through plur_session_start (an `[ID] statement` line in engrams.text or engrams.lines), or through plur_admin', () => {
     expect(grade('ANSWER: Tuesday', [sessionStartOf('Use pnpm, not npm.', FACT)]).ok).toBe(true)
+    expect(grade('ANSWER: Tuesday', [sessionStartLinesOf('Use pnpm, not npm.', FACT)]).ok).toBe(true)
     const viaAdmin = call('plur_admin', { action: 'plur_recall', args: { query: 'Larkspur' } }, JSON.stringify({ results: [{ id: STORED_ID, statement: FACT }] }))
     expect(grade('ANSWER: Tuesday', [viaAdmin]).ok).toBe(true)
   })
