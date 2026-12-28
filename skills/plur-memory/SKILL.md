@@ -2,7 +2,7 @@
 name: plur-memory
 description: Persistent learning for AI agents. Open engram format. Your agent learns from corrections, remembers across sessions, and transfers knowledge across domains.
 metadata:
-  version: "0.25.1"
+  version: "0.26.0"
   hermes-tags: "memory, learning, knowledge, engrams"
   hermes-category: "productivity"
   hermes-requires-toolsets: ""

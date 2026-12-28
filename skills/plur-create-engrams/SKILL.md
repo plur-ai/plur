@@ -2,7 +2,7 @@
 name: plur-create-engrams
 description: Create or improve PLUR engrams from conversations, documents, decisions, observations, and explicit preferences. Use for memory extraction, engram authoring, or reviewing proposed memories, including global, scoped, pinned, retrieved, and provisional knowledge. Ordinary use of existing memories does not require this skill.
 metadata:
-  version: "0.25.1"
+  version: "0.26.0"
 ---
 
 # Create PLUR Engrams

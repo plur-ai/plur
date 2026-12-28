@@ -28,7 +28,7 @@ from typing import Any, Callable, Sequence, TypeVar
 
 # Canonical @plur-ai/cli pin for the npx fallback across plur-memory, plur-hermes,
 # and plur-langchain. Enforced by packages/hermes/scripts/check_version_sync.py.
-_NPX_CLI_VERSION = "0.25.1"
+_NPX_CLI_VERSION = "0.26.0"
 _DEFAULT_TIMEOUT = 30
 
 # Outer retry on lock-acquisition failures (CLI itself retries O_EXCL 5x).
