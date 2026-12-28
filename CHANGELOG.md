@@ -65,6 +65,10 @@ Lean core, extensions & Engram Format v2.1.
 - **`injection.mode: legacy` is ignored** (#1975, #2030): injection always uses the
   unified selection. `plur doctor` reports the key as invalid. Remove it from
   `config.yaml`.
+- **`plur_session_start` returns `engrams.lines` instead of `engrams.text`** (#2060):
+  injected memory text is now serialized as an array of short lines (`engrams.lines: string[]`)
+  inside the single JSON block so large spilled tool results page cleanly line by line.
+  Programmatic callers reading `engrams.text` should join `engrams.lines` with `"\n"`.
 
 ### New
 
