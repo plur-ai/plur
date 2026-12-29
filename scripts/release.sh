@@ -811,6 +811,12 @@ for ext in ext-graph ext-harness-audit ext-importers ext-meta; do
     fs.writeFileSync(p, JSON.stringify(data, null, 2) + "\n");
   ' "./packages/$ext/package.json" "$VERSION"
   echo "  ✓ packages/$ext/package.json (version + @plur-ai/core >=$VERSION)"
+
+  # extension.ts imports VERSION from here, and core's loader refuses an
+  # extension whose code version differs from its package (#2088);
+  # packages/$ext/test/version-parity.test.ts guards the pair.
+  sed -i '' "s/export const VERSION = '.*'/export const VERSION = '$VERSION'/" "packages/$ext/src/version.ts"
+  echo "  ✓ packages/$ext/src/version.ts"
 done
 
 # The lockfile now names the new floors; prove it still installs as committed,

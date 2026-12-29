@@ -2,6 +2,7 @@ import { basename } from 'node:path'
 import type { ExtensionLearnContext, JobContext, PlurExtension } from '@plur-ai/core'
 import type { FieldMapping, ImportRecord } from './types.js'
 import { getImportSource, listImportSources } from './registry.js'
+import { VERSION } from './version.js'
 
 const MAX_EXTENSION_RECORDS = 500
 const MAX_EXTENSION_CONTENT_BYTES = 2 * 1024 * 1024
@@ -92,7 +93,7 @@ async function importViaExtension(args: Record<string, unknown>, ctx: JobContext
 export const plurImportersExtension: PlurExtension = {
   apiVersion: 1,
   name: 'plur-importers',
-  version: '0.26.0',
+  version: VERSION,
   operations: {
     sources: {
       description: 'List supported import formats (generic, mem0, gp-engram)',

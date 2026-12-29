@@ -48,6 +48,7 @@ async function verifyChain(ctx: { records: ExtensionRecords }): Promise<{ ok: bo
 export const provenanceHooksExample: PlurExtension = {
   apiVersion: 1,
   name: 'example-provenance-hooks',
+  // Equal to "version" in your package.json: PLUR refuses to load an extension whose code and package versions differ.
   version: '0.26.0',
   hooks: {
     afterWrite: appendProvenance,
