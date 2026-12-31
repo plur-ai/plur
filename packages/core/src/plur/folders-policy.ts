@@ -442,6 +442,8 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
   async teamScopeProblem(scope: string, alsoKnown: readonly string[] = []): Promise<string | null> {
     // `project:` scopes are shared too, but name a repository, not a team: PLUR keeps them here without a store.
     if (!isSharedScope(scope) || isStorelessScope(scope) || alsoKnown.includes(scope)) return null
+    // The save refuses such a scope itself there, and the personal store, scope names included, stays unread.
+    if (this._remoteOnly) return null
     this.reloadConfigIfChanged()
     const configured = [...new Set((this.config.stores ?? []).map(s => s.scope).filter(Boolean))]
     if (configured.includes(scope)) return null

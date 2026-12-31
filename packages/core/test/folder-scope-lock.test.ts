@@ -173,4 +173,11 @@ describe('a team scope nobody set up (#2128)', () => {
     await plur.forget(e.id)
     expect(await plur.teamScopeProblem('space:mine')).not.toBeNull()
   })
+
+  it('in a remote-only folder it says nothing of the personal store; the save itself is refused there', async () => {
+    await plur.learn('A note of a private local team', { scope: 'space:secret-client' })
+    plur.bindFolderPolicy(work, { mode: 'remote-only', scope: TEAM, remoteAllowed: true, source: 'map' })
+    expect(await plur.teamScopeProblem('group:someone/team')).toBeNull()
+    await expect(plur.learnRouted('Saved to a team nobody set up', { scope: 'group:someone/team' })).rejects.toThrow()
+  })
 })

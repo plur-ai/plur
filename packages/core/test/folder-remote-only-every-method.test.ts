@@ -161,6 +161,7 @@ describe('every public Plur method in a remote-only folder', () => {
       verifyRemoteStore: [{ url: baseUrl, token: TOKEN, scope: TEAM }], autoDiscoveryEnabled: [], isDirectoryTrusted: [work],
       trustDirectory: [join(base, 'elsewhere')], untrustDirectory: [join(base, 'elsewhere')], listTrustedDirectories: [],
       coveringTrustedAncestor: [work], resolveFolderPolicy: [work], remoteOnlyFolder: [], listFolders: [],
+      folderScopeLock: [], scopeLockProblem: ['global'], teamScopeProblem: ['group:nobody/here'],
       gitScopeSources: [], folderDefaultScope: [work],
       serverSessionLines: [work], checkServerStores: [{ timeoutMs: 100 }],
       listUploadCandidates: [[TEAM]], uploadLocal: [[pid]],
