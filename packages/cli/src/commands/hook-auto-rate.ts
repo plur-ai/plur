@@ -15,7 +15,7 @@ import { enqueueTurn, hasLeftoverBatches, spawnWorker, runWorker, WORKER_CEILING
  *   inside the editor's timeout or gets killed holding the store lock.
  */
 
-const EDITORS: readonly AutoRateEditor[] = ['claude', 'codex', 'cursor', 'agy']
+const EDITORS: readonly AutoRateEditor[] = ['claude', 'codex', 'cursor', 'agy', 'vibe']
 
 /**
  * Hard ceiling on the whole run: exit quietly before the shortest budget the
@@ -62,6 +62,10 @@ export function readTurn(editor: AutoRateEditor, input: Record<string, unknown>)
       const sessionId = str(input.conversation_id) || str(input.session_id)
       if (!sessionId) return null
       return { sessionId, reply: str(input.text) }
+    }
+    case 'vibe': {
+      const sessionId = str(input.session_id)
+      return sessionId ? { sessionId, reply: str(input.response_text), cwd: str(input.cwd) || undefined } : null
     }
     case 'agy': {
       const sessionId = str(input.conversationId)

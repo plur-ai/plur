@@ -14,6 +14,7 @@ import {
 import { hasPlurCursorHooks, readCursorHooksConfig } from '../../cursor-hooks.js'
 import { isPlurHookCommand, isPlurHookSpec } from '../../lib/hook-command.js'
 import { hasPlurCodexHooks, readCodexHooksConfig } from '../../codex-hooks.js'
+import { vibeWiring } from '../../vibe-config.js'
 import { hasPlurAgyHooks, readAgyHooksConfig } from '../../antigravity-hooks.js'
 import { CLAUDE_INJECT_TIMEOUT_S, flatHooksShapeProblem, hooksShapeProblem } from '@plur-ai/gateway/harness'
 import { opencodeConfigDir, opencodeConfigPath, readOpencodeConfig, PLUR_OPENCODE_PLUGIN } from '../../opencode-config.js'
@@ -189,6 +190,11 @@ export function inspectConfigs(): ConfigFileReport[] {
         hasPlurHooks: !hooksProblem && hasPlurCursorHooks(hooksConfig),
         ...(hooksProblem ? { hooksProblem } : {}),
       }
+    }
+    if (cf.kind === 'vibe-hooks' || cf.kind === 'vibe-toml') {
+      const hooks = cf.kind === 'vibe-hooks'
+      const wired = vibeWiring(cf.path, hooks ? 'hooks' : 'mcp_servers')
+      return { label: cf.label, path: cf.path, exists: true, hasPlurMcp: !hooks && wired, hasDatacoreMcp: false, hasPlurHooks: hooks && wired }
     }
     if (cf.kind === 'agy-hooks') {
       const hooksConfig = readAgyHooksConfig(cf.path)

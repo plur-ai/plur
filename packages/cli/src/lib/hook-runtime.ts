@@ -7,6 +7,7 @@ import {
   constants as fsConstants,
 } from 'fs'
 import { randomBytes } from 'crypto'
+import { contextPayload } from './hook-host.js'
 import { exitWhenStoreIdle, EXIT_LOCK_WAIT_MS } from './store-lock-exit.js'
 import { withDeadline, DEADLINE_MISSED, ensurePrivateDir } from '@plur-ai/core'
 
@@ -110,9 +111,7 @@ export function emitHookSpecificOutput(
   shouldSkip?: () => boolean,
 ): void {
   if (shouldSkip?.()) return
-  process.stdout.write(JSON.stringify({
-    hookSpecificOutput: { hookEventName, additionalContext },
-  }))
+  process.stdout.write(JSON.stringify(contextPayload(hookEventName, additionalContext)))
 }
 
 /**
@@ -129,7 +128,7 @@ export function emitConfirmed(
   return new Promise(resolve => {
     try {
       process.stdout.write(
-        JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext } }),
+        JSON.stringify(contextPayload(hookEventName, additionalContext)),
         err => resolve(!err),
       )
     } catch {

@@ -5,6 +5,7 @@ import { parseTOML, getStaticTOMLValue, type AST } from 'toml-eslint-parser'
 import yaml from 'js-yaml'
 import { olderOrEqual, writeWithBackup } from '@plur-ai/core'
 import { codexConfigTomlPath } from './mcp-config.js'
+import { tomlLiteral, type TomlValue } from './lib/toml-literal.js'
 import { classifyMcpLaunch, findMcpJsEntry, isOwnWin32CmdShimCommand, isPlurLaunch, type McpServerEntry } from './lib/mcp-launch.js'
 export { olderOrEqual }
 
@@ -68,13 +69,6 @@ export function codexLaunchKind(entry: CodexEntry, cliVersion: string): 'upgrade
   return 'custom'
 }
 
-type TomlValue = string | TomlValue[] | { [key: string]: TomlValue }
-function literal(value: TomlValue): string {
-  if (typeof value === 'string') return JSON.stringify(value)
-  if (Array.isArray(value)) return '[' + value.map(literal).join(', ') + ']'
-  return '{ ' + Object.entries(value).map(([k, v]) => JSON.stringify(k) + ' = ' + literal(v)).join(', ') + ' }'
-}
-
 /** Replace only value spans; unrelated settings and comments keep their bytes. */
 export function patchCodexEntry(text: string, values: Record<string, TomlValue>): string {
   const { nodes, ast } = document(text)
@@ -93,15 +87,15 @@ export function patchCodexEntry(text: string, values: Record<string, TomlValue>)
         // Append after the final element, before any trailing comma/comment.
         const elements = node.value.elements
         const at = elements.length ? elements[elements.length - 1].range[1] : node.value.range[0] + 1
-        edits.push({ start: at, end: at, text: (elements.length ? ', ' : '') + value.slice(previous.length).map(literal).join(', ') })
+        edits.push({ start: at, end: at, text: (elements.length ? ', ' : '') + value.slice(previous.length).map(tomlLiteral).join(', ') })
       } else {
         const comments = ast.comments.filter(c => c.range[0] >= node.value.range[0] && c.range[1] <= node.value.range[1])
         const rendered = comments.length && Array.isArray(value)
-          ? '[' + newline + comments.map(c => text.slice(...c.range) + newline).join('') + value.map(literal).join(', ') + newline + ']'
-          : literal(value)
+          ? '[' + newline + comments.map(c => text.slice(...c.range) + newline).join('') + value.map(tomlLiteral).join(', ') + newline + ']'
+          : tomlLiteral(value)
         edits.push({ start: node.value.range[0], end: node.value.range[1], text: rendered })
       }
-    } else missing.push(`${name} = ${literal(value)}`)
+    } else missing.push(`${name} = ${tomlLiteral(value)}`)
   }
   if (missing.length) {
     const parent = anchor.parent

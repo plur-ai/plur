@@ -52,6 +52,7 @@ export const COMMAND_ACCESS: Readonly<Record<string, CommandAccess>> = {
   'hook-cursor-session-start': 'hook', 'hook-cursor-guard': 'hook', 'hook-cursor-post-tool': 'hook', 'hook-cursor-stop': 'hook',
   'hook-codex-session-start': 'hook', 'hook-codex-inject': 'hook', 'hook-codex-guard': 'hook',
   'hook-codex-post-tool': 'hook', 'hook-codex-session-end': 'hook',
+  'hook-host': 'hook',
   'hook-agy-pre-invocation': 'hook', 'hook-agy-guard': 'hook',
 }
 

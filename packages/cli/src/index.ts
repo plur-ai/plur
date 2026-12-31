@@ -142,6 +142,7 @@ const COMMANDS: Record<string, string> = {
   'hook-codex-guard': './commands/hook-codex-guard.js',
   'hook-codex-post-tool': './commands/hook-codex-post-tool.js',
   'hook-codex-session-end': './commands/hook-codex-session-end.js',
+  'hook-host': './commands/hook-host.js',
   'hook-agy-pre-invocation': './commands/hook-agy-pre-invocation.js',
   'hook-agy-guard': './commands/hook-agy-guard.js',
   // Hidden internal subcommand — spawned by `plur doctor` to isolate the

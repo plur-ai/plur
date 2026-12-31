@@ -187,6 +187,14 @@ function printHarnessesSection(report: DoctorReport, ctx: FormatCtx): void {
     outputText('   orphaned index you can delete whenever convenient. YAML remains the source of')
     outputText('   truth. (Optional: `plur migrate` ports the old vectors over, skipping the rebuild.)')
   }
+  for (const [detected, wired, name, flag] of [
+    [report.vibeDetected, report.vibeWired, 'Mistral Vibe', '--vibe'],
+    [report.copilotDetected, report.copilotWired, 'GitHub Copilot (VS Code and Copilot CLI)', '--copilot'],
+  ] as const) {
+    if (!detected) continue
+    outputText(`${tick(wired)} ${name}: hooks and MCP server wired to plur`)
+    if (!wired) outputText(`  If you use it, run \`plur init ${flag}\`. (Advisory: does not fail the check above.)`)
+  }
   if (report.agyDetected) {
     outputText(`${tick(report.agyWired)} Antigravity: ~/.gemini/config hooks.json + mcp_config.json wired to plur`)
     if (!report.agyWired) {
@@ -550,7 +558,7 @@ export function printText(report: DoctorReport, flags?: GlobalFlags): void {
   }
   const ctx: FormatCtx = { color, tick: b => (b ? '✓' : '✗'), outputText, command }
 
-  writeInfo(`${paint('bold', 'plur doctor', color)} ${paint('dim', '— Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic', color)}`, flags)
+  writeInfo(`${paint('bold', 'plur doctor', color)} ${paint('dim', '— Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode / Vibe / Copilot diagnostic', color)}`, flags)
   writeInfo('', flags)
   printConfigFiles(report, ctx)
   printWiringSection(report, flags, ctx)

@@ -20,6 +20,9 @@ import {
 import { isPlurOpencodePluginEntry, opencodeConfigDir, unambiguousJsonc } from '../opencode-config.js'
 import { bundledSkillsDir, CURSOR_GITIGNORE_LINES } from './init.js'
 import { CURSOR_RULES_IGNORE } from '../lib/cursor-hook-io.js'
+import { copilotHooksPath, copilotInstructionsPath, copilotMcpPath } from '../copilot-config.js'
+import { removeFromVibe } from '../vibe-config.js'
+import { vibeConfigPath, vibeHome, vibeHooksPath } from '../lib/vibe-paths.js'
 import { deriveFlags, parseFlags, type FlagSpec } from '../lib/parse-flags.js'
 
 /**
@@ -50,8 +53,9 @@ const HOOK_KEYS = new Set(['type', 'command', 'args', 'timeout', 'async', 'statu
 
 function isOwnServer(entry: unknown, ownEnv: Obj = {}): boolean {
   if (!isObj(entry) || !isPlurLaunch(entry)) return false
-  const { command: _c, args: _a, type, env, ...rest } = entry
+  const { command: _c, args: _a, type, env, tools, ...rest } = entry
   return Object.keys(rest).length === 0 && (type === undefined || type === 'stdio') &&
+    (tools === undefined || JSON.stringify(tools) === '["*"]') &&
     (env === undefined || (isObj(env) && Object.entries(env).every(([k, v]) => ownEnv[k] === v)))
 }
 
@@ -142,6 +146,18 @@ class Planner implements Plan {
       else if (r) this.edit(path, text, r.text, ['MCP server'])
     } catch (err) {
       this.failed.push({ path, what: message(err) })
+    }
+  }
+
+  vibeToml(path: string, key: 'hooks' | 'mcp_servers'): void {
+    const text = this.read(path)
+    if (text === null) return
+    try {
+      const r = removeFromVibe(text, key)
+      for (const what of r.kept) this.kept.push({ path, what })
+      this.edit(path, text, r.text.trim() === '' ? null : r.text, r.removed > 0 ? [key === 'hooks' ? 'hooks' : 'MCP server'] : [])
+    } catch (err) {
+      this.failed.push({ path, what: `${message(err)}, so it was left alone; remove the PLUR entries by hand, or fix it and run this again` })
     }
   }
 
@@ -265,6 +281,12 @@ function buildPlan(root: string): Planner {
   plan.text(join(codexHome(), 'AGENTS.md'))
   plan.json(agyHooksConfigPath(), agyHooks)
   plan.json(agyMcpConfigPath(), server())
+  plan.vibeToml(vibeHooksPath(), 'hooks')
+  plan.vibeToml(vibeConfigPath(), 'mcp_servers')
+  plan.text(join(vibeHome(), 'AGENTS.md'))
+  plan.json(copilotHooksPath(), hooks)
+  plan.json(copilotMcpPath(), server())
+  plan.text(copilotInstructionsPath())
   for (const name of ['opencode.json', 'opencode.jsonc']) plan.json(join(opencodeConfigDir(), name), opencode)
   for (const project of projects(root)) {
     plan.json(join(project, '.claude', 'settings.json'), both, { project })
