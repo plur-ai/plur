@@ -9,8 +9,8 @@ from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResp
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from plur_ai.adapter import router_tier
 
-from ._client import router_tier
 from ._utils import load_memories, make_bridge, save_inferred
 
 

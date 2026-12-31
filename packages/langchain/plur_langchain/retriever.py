@@ -6,8 +6,8 @@ from typing import Optional
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
+from plur_ai.adapter import read_injection_id
 
-from ._client import injection_id
 from ._utils import make_bridge
 
 
@@ -30,7 +30,7 @@ class PlurRetriever(BaseRetriever):
         payload = make_bridge(self.plur_path).recall_scoped(
             query, scope=self.scope, domain=self.domain, limit=self.k
         )
-        shared = {"injection_id": i} if (i := injection_id(payload)) else {}
+        shared = {"injection_id": i} if (i := read_injection_id(payload)) else {}
         return [
             Document(
                 id=row["id"],

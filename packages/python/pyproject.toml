@@ -22,6 +22,16 @@ classifiers = [
 ]
 dependencies = []
 
+# The agent frameworks of plur_ai.integrations. They need Python 3.10 or later.
+# Each minimum is the version the adapter was tested with.
+[project.optional-dependencies]
+agno = ["agno>=3.3.7,<4"]
+crewai = ["crewai>=1.15.56,<2"]
+google-adk = ["google-adk>=2.17.1,<3"]
+openai-agents = ["openai-agents>=0.30.0,<1"]
+pydantic-ai = ["pydantic-ai-slim>=2.85.0,<3"]
+strands = ["strands-agents>=1.71.0,<2"]
+
 [project.urls]
 Homepage = "https://plur.ai"
 Repository = "https://github.com/plur-ai/plur"
