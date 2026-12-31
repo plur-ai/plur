@@ -2,8 +2,25 @@
 
 ## Unreleased
 
+### Added
+
+- `plur init --vibe` sets up Mistral Vibe; `plur init --vscode` (or `--copilot`) sets up VS Code's
+  Copilot sessions and the GitHub Copilot CLI. `plur doctor` and `plur uninstall` know both (#2126).
+- `plur-memory` has adapters for CrewAI, Pydantic AI, OpenAI Agents SDK, Google ADK, Strands and
+  Agno, each an extra: `pip install "plur-memory[crewai]"` (#2124).
+- New packages, not published yet: `@plur-ai/ai-sdk` (Vercel AI SDK and Mastra), `@plur-ai/pi`
+  and `@plur-ai/cline` (#2125).
+- `plur folders set <folder> --scope <s> --lock-scope`: every memory saved in that folder goes to
+  `<s>`, whatever scope an agent names. A personal scope is refused instead when `<s>` is a team
+  scope. `--no-lock-scope` lifts it (#2129).
+
 ### When you upgrade
 
+- **The memory server refuses a team scope that is not set up** (#2128): an agent that saves to a
+  `group:`, `space:`, `team:`, `org:` or `public` scope gets a refusal listing the scopes that work,
+  unless a store has that scope, a memory on this machine already uses it, or the folder or session
+  names it. Before, the memory stayed on this machine under a name no team reads. The `plur` command
+  still accepts a new one.
 - **Unregistered pack folders are no longer loaded** (#2093): the pack registry decides
   which packs are installed. A folder under `packs/` with no registry entry (copied in by
   hand, brought in by sync, or installed before April 2026) is not recalled, injected or

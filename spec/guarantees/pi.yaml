@@ -1,0 +1,11 @@
+anchors:
+  packages/pi/src/session.ts#SessionMemory:
+    kind: guarantee
+    rule: "In Pi and Cline, nothing is recalled or saved in a folder that is off or undecided, and a failing store does not stop the agent."
+    tests:
+      - "packages/pi/test/pi.test.ts::off: no memory is added or saved, and the tools say so"
+      - "packages/pi/test/pi.test.ts::undecided: no memory is added or saved, and the model is told how the user can decide"
+      - "packages/pi/test/pi.test.ts::a broken store does not stop the agent, and the tool tells the model"
+      - "packages/cline/test/cline.test.ts::off: no memory is added or saved, and the tools say so"
+      - "packages/cline/test/cline.test.ts::undecided: no memory is added or saved, and the model is told how the user can decide"
+      - "packages/cline/test/cline.test.ts::a broken store does not stop the agent, and the tool tells the model"

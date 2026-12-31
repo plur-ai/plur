@@ -1,0 +1,66 @@
+{
+  "name": "@plur-ai/ai-sdk",
+  "version": "0.25.1",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@plur-ai/core": "workspace:>=0.25.1 <1"
+  },
+  "peerDependencies": {
+    "@mastra/core": "^1.91.0",
+    "ai": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@mastra/core": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@mastra/core": "1.91.0",
+    "@types/node": "^22.0.0",
+    "ai": "7.1.23"
+  },
+  "license": "Apache-2.0",
+  "description": "PLUR memory for the Vercel AI SDK and Mastra \u2014 memories in the system prompt, and tools to recall, save and rate them",
+  "keywords": [
+    "ai",
+    "memory",
+    "ai-sdk",
+    "vercel",
+    "mastra",
+    "agent",
+    "learning"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/ai-sdk"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./mastra": {
+      "types": "./dist/mastra.d.ts",
+      "import": "./dist/mastra.js"
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "name": "@plur-ai/cline",
+  "version": "0.25.1",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "cline": {
+    "plugins": [
+      {
+        "paths": [
+          "./dist/index.js"
+        ],
+        "capabilities": [
+          "tools",
+          "hooks"
+        ]
+      }
+    ]
+  },
+  "dependencies": {
+    "@plur-ai/core": "workspace:>=0.25.1 <1"
+  },
+  "peerDependencies": {
+    "@cline/sdk": "*"
+  },
+  "peerDependenciesMeta": {
+    "@cline/sdk": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@cline/sdk": "0.2.3",
+    "@types/node": "^22.0.0"
+  },
+  "license": "Apache-2.0",
+  "description": "PLUR memory plugin for Cline \u2014 lasting memories in the prompt, and tools to recall, save and rate them",
+  "keywords": [
+    "ai",
+    "memory",
+    "cline",
+    "cline-plugin",
+    "coding-agent",
+    "agent",
+    "learning"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/cline"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}
