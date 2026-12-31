@@ -14,6 +14,7 @@ repository's request.
 | `plur: off` | PLUR does nothing at all here, the `plur` command included. |
 | `plur: ask` | Ask once per session what to do here. |
 | `scope: <s>` | The default scope for memories saved here. Implies `on`, except below an `ask` of yours. |
+| `lock_scope: true` + `scope: <s>` | Every memory saved here goes to `<s>`, whatever scope an agent names. |
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server. |
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in scope `<s>`. Your personal memories are neither read nor written there. |
 
@@ -29,7 +30,7 @@ project setup is asked about once per session.
 ```
 plur folders list
 plur folders set <folder> --on | --off | --ask | --scope <s> | --remote-only --scope <s>
-                          [--trusted | --no-trusted]
+                          [--lock-scope | --no-lock-scope] [--trusted | --no-trusted]
 plur folders rm <folder>
 plur trust <folder>        # same as: plur folders set <folder> --trusted
 plur untrust <folder>
@@ -82,6 +83,46 @@ front of its lines, and the `[]` after `folders:` if it is still there. You can
 edit the file by hand: every CLI write keeps your comments and the order of
 entries, and changes only the entry it is about. A `folders.yaml` PLUR cannot
 read is never overwritten; fix or remove it first.
+
+## Locking the scope
+
+`scope` is a default: an agent that names another scope still gets it. To decide
+it for good:
+
+```
+plur folders set ~/work/app --scope project:app --lock-scope
+plur folders set ~/work/app --no-lock-scope     # lift it again
+```
+
+In a locked folder:
+
+- every save goes to the folder's scope: single saves, batches, what a session
+  saves when it ends, promoted episodes, ingested text and installed packs. When
+  the agent named another scope, the reply says so (`scope_locked`);
+- a personal scope (`global`, `local`, `user:…`, `agent:…`) is **refused** when
+  the lock is a team scope, so the lock never publishes a personal note;
+- text that looks sensitive is still kept off a team scope, as everywhere;
+- a memory cannot be moved to another scope from there, and a pack installed for
+  another scope is not updated from there;
+- a session's default scope, `PLUR_SCOPE` and a repository's `.plur.yaml` change
+  nothing.
+
+The lock belongs to the entry that sets the scope. An entry of yours for a
+folder further down that names its own scope decides for itself. In an editor
+window with several folders, the lock holds only when all of them have the same
+one, because a save does not say which folder it is about. Reading is not
+affected. Summaries made by `plur_meta_extract` keep the scope they are given.
+It is friction, not a security boundary, like the owner check above. A PLUR
+older than 0.27 ignores the lock.
+
+## Team scopes an agent names
+
+The memory server refuses a save to a team scope (`group:`, `space:`, `team:`,
+`org:`, `public`) that is not set up: no store has it, no memory on this machine
+uses it, and neither the folder nor the session names it. The refusal lists the
+team scopes that work. `global`, `local`, `project:`, `user:` and `agent:` always
+work. To start a team scope that lives only on this machine, save its first
+memory yourself: `plur learn "…" --scope space:mine`.
 
 ## The `plur` command
 

@@ -50,7 +50,11 @@ export function createWorkspaceBinder(instance: Plur, folder: string): Workspace
       dir: pick.dir,
       policy: { ...pick.policy, git, scope: pick.policy.mode === 'remote-only' ? pick.policy.scope : scope },
     }
-    instance.bindFolderPolicy(pick.dir, { ...pick.policy, git, withheld: mergeWithheld(defaultPolicies.map(p => p.withheld)) })
+    // A lock holds in a window only when every open folder has the same one: a save does not say which folder it is about.
+    const sameLock = scope !== undefined && defaultPolicies.every(p => p.scopeLocked === true)
+    const { scopeLocked: _own, ...picked } = pick.policy
+    const lock = pick.policy.mode === 'remote-only' ? pick.policy.scopeLocked === true : sameLock
+    instance.bindFolderPolicy(pick.dir, { ...picked, ...(lock ? { scopeLocked: true as const } : {}), ...(sameLock && pick.policy.mode === 'on' ? { scope } : {}), git, withheld: mergeWithheld(defaultPolicies.map(p => p.withheld)) })
   }
 
   const bindForWorkspace = (ws: { roots: string[]; cwd: string }, includeRootDefaults = true): void => {

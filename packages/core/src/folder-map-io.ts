@@ -389,7 +389,7 @@ export function repairFolderMap(root: string, opts: { apply: boolean; expect?: s
 
 export function cleanEntry(e: FolderEntry): FolderEntry {
   const out: FolderEntry = { ...e }
-  for (const k of ['plur', 'scope', 'trusted', 'literal'] as const) if (out[k] === undefined) delete out[k]
+  for (const k of ['plur', 'scope', 'lock_scope', 'trusted', 'literal'] as const) if (out[k] === undefined) delete out[k]
   return out
 }
 

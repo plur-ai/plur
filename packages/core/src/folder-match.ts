@@ -15,6 +15,8 @@ export interface FolderEntry {
   plur?: FolderMode
   scope?: string
   trusted?: boolean
+  /** Every save goes to `scope`, whatever scope the caller names (scope-lock.ts). Means nothing without `scope`. */
+  lock_scope?: boolean
   /**
    * The path is a literal folder even though it contains `*` or `?` (a folder
    * really named `proj?`): it is never read as a glob.

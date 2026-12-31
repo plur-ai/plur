@@ -21,6 +21,7 @@ export const FolderEntrySchema = z.object({
   plur: z.enum(['on', 'off', 'ask', 'remote-only']).optional(),
   scope: z.string().min(1).optional(),
   trusted: z.boolean().optional(),
+  lock_scope: z.boolean().optional(),
   literal: z.boolean().optional(),
 }).passthrough()
 
@@ -62,7 +63,7 @@ export type FolderMapRepairPlan =
   | { status: 'unfixable'; issues: FolderMapIssue[] }
 
 const TOP_KEYS = ['version', 'folders'] as const
-const ENTRY_KEYS = new Set(['path', 'plur', 'scope', 'trusted', 'literal'])
+const ENTRY_KEYS = new Set(['path', 'plur', 'scope', 'lock_scope', 'trusted', 'literal'])
 const MODES = ['on', 'off', 'ask', 'remote-only'] as const
 /** Words that read as a yes/no: never guessed into a mode (`no` is one letter from `on`). */
 const YES_NO = new Set(['yes', 'no', 'y', 'n', 'true', 'false', 'none', 'non', 'null', '~'])
@@ -504,7 +505,7 @@ export function checkFolderMapText(text: string): FolderMapCheck {
           fixable = suggestion !== null
           message = `\`plur:\` in entry ${idx + 1} must be on, off or ask, or remote-only with a team scope` +
             (suggestion ? ` — it looks like \`${suggestion}\` with the wrong case or a typo` : '')
-        } else if (key === 'trusted' || key === 'literal') {
+        } else if (key === 'trusted' || key === 'lock_scope' || key === 'literal') {
           message = `\`${key}:\` in entry ${idx + 1} must be true or false`
         } else {
           message = `\`${key}:\` in entry ${idx + 1} must be non-empty text`

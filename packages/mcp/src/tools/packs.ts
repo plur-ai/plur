@@ -3,6 +3,7 @@ import { homedir } from 'os'
 import { basename, join } from 'path'
 import { PACK_TRUST_NOTE } from '@plur-ai/core'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
+import { refuseNamedScope } from './named-scope.js'
 
 interface PackSourceArgs {
   source: string
@@ -74,6 +75,7 @@ const PACK_TOOLS: RegisteredToolDefinition[] = [
       required: ['source'],
     },
     handler: async (args, plur) => {
+      await refuseNamedScope(args.scope, args, plur)
       const result = await plur.installPack(args.source, {
         requireIntegrity: true,
         requireScope: true,
@@ -119,6 +121,7 @@ const PACK_TOOLS: RegisteredToolDefinition[] = [
       required: ['name'],
     },
     handler: async (args, plur) => {
+      await refuseNamedScope(args.scope, args, plur)
       const result = await plur.updatePack(args.name, {
         requireIntegrity: true,
         ...(args.source !== undefined ? { source: args.source } : {}),

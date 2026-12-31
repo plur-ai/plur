@@ -59,6 +59,7 @@ import { EngineRuntime } from './runtime.js'
 import { ServerStoreEntrySchema, type PlurConfig, type StoreEntry } from './schemas/config.js'
 import type { Engram } from './schemas/engram.js'
 import { detectSecrets } from './secrets.js'
+import type { ScopeLock } from './scope-lock.js'
 import type { Requester } from './serve-rule.js'
 import type { FolderBinding } from './services/folder-policy.js'
 import { SessionScopeRegistry } from './session-scopes.js'
@@ -80,6 +81,7 @@ type LockBindingContext = {
   git?: GitScopeOutcome
   mode?: string
   withheld?: WithheldServers
+  scopeLock?: ScopeLock
 }
 
 export class Plur {
@@ -94,6 +96,7 @@ export class Plur {
   /** @internal */ _boundGit?: GitScopeOutcome
   /** @internal */ _boundMode?: string
   /** @internal */ _boundWithheld?: WithheldServers
+  /** @internal */ _boundScopeLock?: ScopeLock
 
   /**
    * The open session, when the host knows of exactly one. What extensions do
@@ -286,6 +289,13 @@ export class Plur {
     return this._runtime.folderPolicy.gitFolderScope(this._activeGitScope())
   }
 
+  /** The folder's scope lock in effect, or undefined. */
+  /** @internal */ get _scopeLock(): ScopeLock | undefined {
+    if (this._fixedBinding !== undefined) return this._fixedBinding.scopeLock
+    const ctx = Plur._lockBinding.getStore()
+    return ctx?.plur === this ? ctx.scopeLock : this._boundScopeLock
+  }
+
   /** @internal */ get _remoteOnly(): RemoteOnlyBinding | null { return this._activeBinding() }
 
   /** Run `fn` with the binding captured now, unless an outer operation of this instance already captured one. */
@@ -297,6 +307,7 @@ export class Plur {
         git: this._fixedBinding.git,
         mode: this._fixedBinding.mode,
         withheld: this._fixedBinding.withheld,
+        scopeLock: this._fixedBinding.scopeLock,
       }, fn)
     }
     const ctx = Plur._lockBinding.getStore()
@@ -307,6 +318,7 @@ export class Plur {
       git: this._boundGit,
       mode: this._boundMode,
       withheld: this._boundWithheld,
+      scopeLock: this._boundScopeLock,
     }, fn)
   }
 
@@ -534,6 +546,7 @@ export class Plur {
         git: this._fixedBinding.git,
         mode: this._fixedBinding.mode,
         withheld: this._fixedBinding.withheld,
+        scopeLock: this._fixedBinding.scopeLock,
       }, () => this._withStoreLockBound(path, fn, lockOptions))
     }
     const ctx = Plur._lockBinding.getStore()
@@ -544,6 +557,7 @@ export class Plur {
       git: this._boundGit,
       mode: this._boundMode,
       withheld: this._boundWithheld,
+      scopeLock: this._boundScopeLock,
     }, () => this._withStoreLockBound(path, fn, lockOptions))
   }
 
@@ -619,7 +633,7 @@ for (const name of Object.getOwnPropertyNames(Plur.prototype)) {
     if (fixed !== undefined) {
       const root = (this as unknown as { _root: Plur })._root
       return als.run(
-        { plur: root, binding: fixed.remoteOnly, git: fixed.git, mode: fixed.mode, withheld: fixed.withheld },
+        { plur: root, binding: fixed.remoteOnly, git: fixed.git, mode: fixed.mode, withheld: fixed.withheld, scopeLock: fixed.scopeLock },
         () => original.apply(this, args),
       )
     }
@@ -632,6 +646,7 @@ for (const name of Object.getOwnPropertyNames(Plur.prototype)) {
         git: (this as unknown as { _boundGit?: GitScopeOutcome })._boundGit,
         mode: (this as unknown as { _boundMode?: string })._boundMode,
         withheld: (this as unknown as { _boundWithheld?: WithheldServers })._boundWithheld,
+        scopeLock: (this as unknown as { _boundScopeLock?: ScopeLock })._boundScopeLock,
       },
       () => original.apply(this, args),
     )

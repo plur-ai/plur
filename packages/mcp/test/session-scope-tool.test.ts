@@ -65,6 +65,8 @@ describe('plur_session_scope (#243)', () => {
   })
 
   it('set → show → clear roundtrip against a live session', async () => {
+    // A team scope must be in use here or have a store (#2128).
+    await plur.learn('A person started this scope here', { scope: 'group:plur/eng' })
     const session = await startSession()
 
     const before = await callTool('plur_session_scope', { op: 'show' })
@@ -100,6 +102,7 @@ describe('plur_session_scope (#243)', () => {
   it('clear reverts to the session-start default, not to null', async () => {
     await startSession({ default_scope: 'project:base' })
 
+    await plur.learn('A person started this scope here', { scope: 'group:elsewhere' })
     await callTool('plur_session_scope', { op: 'set', scope: 'group:elsewhere' })
     const cleared = await callTool('plur_session_scope', { op: 'clear' })
     expect(cleared.previous_scope).toBe('group:elsewhere')

@@ -734,6 +734,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   // In a remote-only folder, AI dedup only ever compares against and merges into the folder's team scope.
   async learnAsync(statement: string, context?: LearnAsyncContext): Promise<LearnAsyncResult> {
     this._assertWritable()
+    context = this._scopeLockedContext(context)
     if (this._remoteOnly) context = this._remoteOnlyContext(context)
     const { learnAsync: learnAsyncImpl } = await import('../learn-async.js')
     const result = await learnAsyncImpl(await this._learnAsyncDeps(), statement, this._canonicalLearnContext(context))
@@ -743,6 +744,7 @@ export const learnMethods: LearnMethods & ThisType<Plur> = {
   // In a remote-only folder, every batch item is checked before any write so a refused item never half-applies the batch.
   async learnBatch(statements: Array<{ statement: string; context?: LearnAsyncContext }>, llm?: LlmFunction, opts?: { maxLlmCalls?: number }): Promise<LearnBatchResult> {
     this._assertWritable()
+    if (this._scopeLock) statements = statements.map(s => ({ ...s, context: this._scopeLockedContext(s.context) }))
     if (this._remoteOnly) statements = statements.map(s => ({ ...s, context: this._remoteOnlyContext(s.context) }))
     const { learnBatch: learnBatchImpl } = await import('../learn-async.js')
     const out = await learnBatchImpl(

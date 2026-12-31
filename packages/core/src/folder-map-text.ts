@@ -34,6 +34,9 @@ export const FOLDER_MAP_TEMPLATE = [
   '  #   plur:     ask           # ask: ask once per session what to do here',
   '  # - path: ~/work/**',
   '  #   scope:    group:acme/eng   # scope: default scope for memories saved here (implies on)',
+  '  # - path: ~/work/app',
+  '  #   scope:    project:app',
+  '  #   lock_scope: true        # lock_scope: every save goes to `scope`, whatever scope an agent names',
   '  # - path: ~/src/team-repo',
   '  #   trusted:  true          # trusted: this folder\'s .plur.yaml may set its scope and team server',
   '  # - path: ~/client-work/**',
@@ -65,7 +68,7 @@ function renderScalar(v: unknown): string {
 }
 
 /** A new entry's keys in reading order: the folder, then what is decided for it. */
-const KEY_ORDER = ['path', 'plur', 'scope', 'trusted', 'literal']
+const KEY_ORDER = ['path', 'plur', 'scope', 'lock_scope', 'trusted', 'literal']
 
 function ordered(e: Entry): Entry {
   const out: Entry = {}

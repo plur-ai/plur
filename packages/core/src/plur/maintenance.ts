@@ -499,8 +499,9 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
         await this.learn(candidate.statement, {
           type: candidate.type,
           // remote-only: no explicit scope, so it goes to the folder's team
-          // scope; elsewhere `global`.
-          scope: options?.scope ?? (this._remoteOnly ? undefined : 'global'),
+          // scope; a locked folder, so it goes to its scope;
+          // elsewhere `global`.
+          scope: options?.scope ?? (this._remoteOnly || this._scopeLock ? undefined : 'global'),
           domain: options?.domain,
           visibility: options?.visibility,
           source: candidate.source,
@@ -523,6 +524,8 @@ export const maintenanceMethods: MaintenanceMethods & ThisType<Plur> = {
   async installPack(source: string, opts?: InstallOptions): Promise<ReturnType<typeof installPack>> {
     this._assertWritable()
     this._remoteOnlyRefuseLocalStore('Installing a pack')
+    // A locked folder decides where a pack's memories go; `acceptGlobal` alone names the personal namespace.
+    if (this._scopeLock) opts = { ...opts, scope: this._scopeLockedContext({ scope: opts?.scope ?? (opts?.acceptGlobal ? 'global' : undefined) })!.scope }
     const existing = await this._loadAllEngrams()
     const result = await installPack(this.paths.packs, source, existing, opts)
     const explicitScope = opts?.explicitScope ?? (opts?.scope !== undefined)

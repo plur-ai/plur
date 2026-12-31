@@ -33,6 +33,8 @@ export interface FolderChange {
   scope?: string
   /** true sets `trusted`, false clears it. */
   trusted?: boolean
+  /** true sets `lock_scope`, false clears it. */
+  lockScope?: boolean
 }
 
 /**
@@ -74,7 +76,7 @@ function answerKey(a: FolderAnswer | undefined | null): string | null {
   if ('remove' in a) return a.remove === true ? 'remove' : null
   if ('notNow' in a) return a.notNow === true ? 'not-now' : null
   const mode = a.mode ?? (a.scope !== undefined ? 'on' : null)
-  return JSON.stringify(['set', mode, a.scope ?? null, a.trusted ?? null])
+  return JSON.stringify(['set', mode, a.scope ?? null, a.trusted ?? null, a.lockScope ?? null])
 }
 
 function describeAnswer(a: FolderAnswer | undefined | null): string {
@@ -89,6 +91,7 @@ function describeAnswer(a: FolderAnswer | undefined | null): string {
   else if (a.mode !== undefined && a.mode !== 'remote-only') parts.push(`--${a.mode}`)
   if (a.trusted === true) parts.push('--trusted')
   if (a.trusted === false) parts.push('--no-trusted')
+  if (a.lockScope !== undefined) parts.push(a.lockScope ? '--lock-scope' : '--no-lock-scope')
   return parts.join(' ') || 'no answer'
 }
 
@@ -233,6 +236,7 @@ function cleanAnswer(a: FolderAnswer): FolderAnswer {
     ...(a.mode !== undefined ? { mode: a.mode } : {}),
     ...(a.scope !== undefined ? { scope: a.scope } : {}),
     ...(a.trusted !== undefined ? { trusted: a.trusted } : {}),
+    ...(a.lockScope !== undefined ? { lockScope: a.lockScope } : {}),
   }
 }
 

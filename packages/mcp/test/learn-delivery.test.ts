@@ -30,6 +30,8 @@ describe('plur_learn reports delivery (#1264)', () => {
 
   it('a shared scope with no matching store reports local and warns, naming the scope', async () => {
     const plur = new Plur({ path: dir })
+    // In use on this machine only: a team scope nobody uses is refused (#2128).
+    await plur.learn('a person started this scope here', { scope: TEAM })
     const r = await learn(plur, { statement: 'team fact with nowhere to go', scope: TEAM })
     expect(r.delivery).toBe('local')
     expect(String(r.delivery_warning)).toContain(TEAM)
@@ -39,6 +41,7 @@ describe('plur_learn reports delivery (#1264)', () => {
   it('a save absorbed into another team scope warns about the scope asked for', async () => {
     const plur = new Plur({ path: dir })
     await plur.learn('canary before every deploy', { scope: TEAM })
+    await plur.learn('a person started this scope here', { scope: 'group:example/ops' })
     const r = await learn(plur, { statement: 'canary before every deploy', scope: 'group:example/ops' })
     if (r.scope !== 'group:example/ops') {
       expect(r.delivery).toBe('local')

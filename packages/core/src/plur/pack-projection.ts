@@ -1,3 +1,4 @@
+import { scopeLockMoveRefusal } from '../scope-lock.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import { matchLegacyPackId, namespacePackEngrams, packEngramId } from '../engrams.js'
@@ -386,7 +387,11 @@ export async function updateInstalledPack(
   if (!source) {
     throw new Error(`No recorded source for pack "${target.manifestName}". Pass --source <path-or-url> to update it.`)
   }
-  const install = await plur.installPack(source, buildUpdateInstallOptions(opts, target.entry?.target_scope, target.dir))
+  const options = buildUpdateInstallOptions(opts, target.entry?.target_scope, target.dir)
+  // An update keeps the pack where it was installed, so a locked folder updates only packs of its own scope.
+  const lockedOut = plur._scopeLock ? scopeLockMoveRefusal(plur._scopeLock, options.scope ?? 'the scopes the pack names') : null
+  if (lockedOut) throw lockedOut
+  const install = await plur.installPack(source, options)
   return buildUpdateResult(target, install)
 }
 

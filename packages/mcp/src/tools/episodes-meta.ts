@@ -4,6 +4,7 @@ import {
 } from '@plur-ai/core'
 import { extractMetaEngrams, metaFieldOf, validateMetaEngram } from '@plur-ai/ext-meta'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
+import { refuseNamedScope, scopeLockedFields } from './named-scope.js'
 import type { WriteSessionTarget } from './types.js'
 import { VISIBILITY_INPUT, llmEndpointProps } from './schemas.js'
 import { RootsDisagreeError, _writeSession } from './session-state.js'
@@ -212,6 +213,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
       required: ['content'],
     },
     handler: async (args, plur) => {
+      if (args.extract_only !== true) await refuseNamedScope(args.scope, args, plur)
       const candidates = await plur.ingest(args.content, {
         source: args.source,
         extract_only: args.extract_only,
@@ -227,6 +229,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
         })),
         count: candidates.length,
         saved: !(args.extract_only ?? false),
+        ...(args.extract_only !== true ? scopeLockedFields(plur, args.scope) : {}),
       }
     },
   }),
@@ -391,6 +394,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
       let target: WriteSessionTarget
       try { target = await _writeSession(args, plur) }
       catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
+      await refuseNamedScope(args.scope, args, plur, target)
       const engram = await plur.episodeToEngram(args.episode_id, {
         scope: args.scope,
         // Episode promotion always uses the write session default, never the process-wide slot.
@@ -405,6 +409,7 @@ const EPISODES_META_TOOLS: RegisteredToolDefinition[] = [
         memory_class: engram.knowledge_type?.memory_class,
         episode_ids: engram.episode_ids,
         source: engram.source,
+        ...scopeLockedFields(plur, args.scope),
       }
     },
   }),

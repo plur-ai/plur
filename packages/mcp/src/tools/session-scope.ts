@@ -1,4 +1,5 @@
-import { isSharedScope, type Plur } from '@plur-ai/core'
+import { isSharedScope, scopeLockLine, type Plur } from '@plur-ai/core'
+import { refuseNamedScope } from './named-scope.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
 import type { SessionTelemetry } from './types.js'
 import {
@@ -45,7 +46,7 @@ function handleScopeShow(ctx: ScopeOpContext): Record<string, unknown> {
   })
 }
 
-function handleScopeSet(ctx: ScopeOpContext): Record<string, unknown> {
+async function handleScopeSet(ctx: ScopeOpContext): Promise<Record<string, unknown>> {
   if (ctx.noSessionSlot) {
     throw new Error(
       'plur_session_scope: no session is open, so there is no session scope to set — an id-less ' +
@@ -60,6 +61,9 @@ function handleScopeSet(ctx: ScopeOpContext): Record<string, unknown> {
   if (!/^\S+$/.test(scope) || scope.length > 200) {
     throw new Error(`plur_session_scope: invalid scope ${JSON.stringify(scope)} — a scope is a single token without whitespace (e.g. "project:myapp", "group:org/team"), max 200 chars`)
   }
+  const lock = ctx.plur.folderScopeLock()
+  if (lock && scope !== lock.scope) throw new Error(`plur_session_scope: ${scopeLockLine(lock)} A session default would change nothing, so none was set.`)
+  await refuseNamedScope(scope, ctx.args, ctx.plur)
   const { previous, next } = ctx.plur.adjustSessionScope(scope, { session: ctx.session, reason: ctx.args.reason, trigger: 'set' })
   if (ctx.record) ctx.record.scope_adjusted = true
   const remoteEntry = ctx.remote_scopes.find(s => s.scope === scope)
@@ -122,7 +126,7 @@ const SESSION_SCOPE_TOOLS: RegisteredToolDefinition[] = [
         },
         scope: {
           type: 'string',
-          description: 'New session default scope (op:"set" only), e.g. "project:myapp" or "group:org/team". Must match a configured store scope to route writes to a remote store — other strings stay local under that namespace.',
+          description: 'New session default scope (op:"set" only), e.g. "project:myapp" or "group:org/team". A team scope must be set up here: a configured store scope, or one that already holds memories on this machine.',
         },
         reason: {
           type: 'string',

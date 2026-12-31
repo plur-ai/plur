@@ -77,6 +77,8 @@ export interface FolderPolicy {
    * hint. For `remote-only`, the team scope all of the folder's memory uses.
    */
   scope?: string
+  /** The map entry `scope` comes from locks it: every save goes there (scope-lock.ts). Never set by a repository. */
+  scopeLocked?: true
   /** True only when a `.plur.yaml` names a remote AND a covering entry is `trusted`. */
   remoteAllowed: boolean
   source: FolderPolicySource
@@ -313,7 +315,9 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
   }
 
   const matching = entries.map((e, i) => ({ e, i })).filter(c => entryCovers(c.e, strict, home, false))
-  const mapScope = mostSpecific(matching.filter(c => c.e.scope), home)?.scope
+  const scopeEntry = mostSpecific(matching.filter(c => c.e.scope), home)
+  const mapScope = scopeEntry?.scope
+  const lockOf = (e: FolderEntry | undefined) => (e?.scope && e.lock_scope === true ? { scopeLocked: true as const } : {})
 
   const configPath = findProjectConfigPath(dir)
   const marker = configPath ? 'plur-yaml' : findPlurMarker(dir, home)
@@ -336,7 +340,7 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
   const bestMode = mostSpecific(modeEntries, home)
   if (bestMode?.plur === 'remote-only') {
     const scope = bestMode.scope ?? mapScope
-    return { mode: 'remote-only', ...(scope ? { scope } : {}), remoteAllowed: false, source: 'map' }
+    return { mode: 'remote-only', ...(scope ? { scope } : {}), ...lockOf(bestMode.scope ? bestMode : scopeEntry), remoteAllowed: false, source: 'map' }
   }
   // An `ask` of the user's own (the closest entry with a mode) is a decision
   // too: no marker a repository ships turns memory on there, and neither does
@@ -378,6 +382,7 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
     return {
       mode: 'on',
       ...(scope ? { scope } : {}),
+      ...lockOf(scopeEntry),
       remoteAllowed: remote.remoteProject !== null,
       source: marker,
     }
@@ -385,7 +390,7 @@ function resolveExplicitFolderPolicy(dir: string, opts: FolderPolicyOptions): Fo
 
   if (best) {
     const mode = best.plur ?? 'on'
-    return { mode, ...(mode === 'on' && mapScope ? { scope: mapScope } : {}), remoteAllowed: false, source: 'map' }
+    return { mode, ...(mode === 'on' && mapScope ? { scope: mapScope, ...lockOf(scopeEntry) } : {}), remoteAllowed: false, source: 'map' }
   }
   return { mode: 'ask', remoteAllowed: false, source: 'default' }
 }
@@ -479,7 +484,7 @@ export function workspaceScopeDecision(inputs: string[], policyOf: (dir: string)
 }
 
 /** The keys of an entry PLUR decides; any other is the user's. */
-const OWN_KEYS: ReadonlySet<string> = new Set(['path', 'plur', 'scope', 'trusted', 'literal'])
+const OWN_KEYS: ReadonlySet<string> = new Set(['path', 'plur', 'scope', 'lock_scope', 'trusted', 'literal'])
 
 /**
  * Create or update the entry for `folder` (under the folder-map lock). See
@@ -490,8 +495,8 @@ export function setFolderEntry(root: string, folder: string, change: FolderChang
 }
 
 function validateSetFolderChange(change: FolderChange, opts: SetFolderOptions): void {
-  if (change.mode === undefined && change.scope === undefined && change.trusted === undefined) {
-    throw new FolderMapError('invalid', 'Nothing to set: pass --scope <s>, --on, --off, --ask, --remote-only --scope <s>, --trusted or --no-trusted.')
+  if (change.mode === undefined && change.scope === undefined && change.trusted === undefined && change.lockScope === undefined) {
+    throw new FolderMapError('invalid', 'Nothing to set: pass --scope <s>, --on, --off, --ask, --remote-only --scope <s>, --lock-scope, --no-lock-scope, --trusted or --no-trusted.')
   }
   if (change.mode === 'remote-only') {
     if (change.scope === undefined) {
@@ -551,8 +556,9 @@ function mergeExistingFolderEntries(
     }
   }
   if (appliedEntries.some(c => c.e.trusted === true)) entry.trusted = true
-  const scope = mostSpecific(appliedEntries.filter(c => c.e.scope !== undefined), home)?.scope
-  if (scope !== undefined) entry.scope = scope
+  const scoped = mostSpecific(appliedEntries.filter(c => c.e.scope !== undefined), home)
+  if (scoped?.scope !== undefined) entry.scope = scoped.scope
+  if (scoped?.lock_scope === true) entry.lock_scope = true
   // A name-only entry can only make the mode more restrictive; its `on` never becomes the mode.
   const mode = mostRestrictive([
     ...applied.map(i => map.folders[i].plur),
@@ -600,7 +606,14 @@ function applySetFolderChange(
   if (change.mode !== undefined) entry.plur = change.mode
   if (change.trusted === true) entry.trusted = true
   if (change.trusted === false) delete entry.trusted
-  for (const k of ['plur', 'scope', 'trusted', 'literal'] as const) {
+  if (change.lockScope === false) delete entry.lock_scope
+  if (change.lockScope === true) {
+    if (entry.scope === undefined) {
+      throw new FolderMapError('invalid', '--lock-scope needs a scope to lock, and this folder\'s own entry has none: add --scope <s>. Nothing was changed.')
+    }
+    entry.lock_scope = true
+  }
+  for (const k of ['plur', 'scope', 'lock_scope', 'trusted', 'literal'] as const) {
     if (k in entry) { const v = entry[k]; delete entry[k]; (entry as unknown as Record<string, unknown>)[k] = v }
   }
   for (const { e } of appliedEntries) {
