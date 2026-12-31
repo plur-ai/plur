@@ -9,6 +9,7 @@ import { loadGitScopeSources, readGitOrigin, type GitScopeOutcome, type GitScope
 import { canonicalize } from '../project-config.js'
 import type { RemoteOnlyBinding } from '../remote-only.js'
 import type { StoreEntry } from '../schemas/config.js'
+import type { ScopeLock } from '../scope-lock.js'
 import { isLocalOnlyScope } from '../scope-target.js'
 import { isSharedScope } from '../scope-util.js'
 import { resolveScopeTarget } from '../store-resolver.js'
@@ -27,6 +28,23 @@ export interface FolderBinding {
   readonly mode: FolderMode
   readonly withheld: WithheldServers | undefined
   readonly defaultScope: string | null
+  readonly scopeLock: ScopeLock | undefined
+}
+
+function remoteOnlyOf(dir: string, policy: FolderPolicy): RemoteOnlyBinding | null {
+  if (policy.reason === 'resolver-error') {
+    return { folder: dir, scope: null, blocked: `the folder decision for ${folderEscaped(dir)} could not be resolved` }
+  }
+  if (policy.reason === 'malformed-map') {
+    const where = policy.mapError
+    const line = where?.line !== undefined ? ` (line ${where.line})` : ''
+    return { folder: dir, scope: null, blocked: `the folder map ${where ? `${folderEscaped(where.file)}${line} ` : ''}could not be read` }
+  }
+  return policy.mode === 'remote-only' ? { folder: dir, scope: policy.scope ?? null } : null
+}
+
+function scopeLockOf(dir: string, policy: FolderPolicy): ScopeLock | undefined {
+  return policy.scopeLocked && policy.scope ? { folder: dir, scope: policy.scope } : undefined
 }
 
 /**
@@ -70,20 +88,10 @@ export class FolderPolicyService {
     const git = policy.mode === 'on' ? policy.git : undefined
     const mode = policy.mode
     const withheld = policy.withheld
-    let remoteOnly: RemoteOnlyBinding | null
-    if (policy.reason === 'malformed-map' || policy.reason === 'resolver-error') {
-      const where = policy.mapError
-      const why = policy.reason === 'resolver-error'
-        ? `the folder decision for ${folderEscaped(dir)} could not be resolved`
-        : where
-          ? `the folder map ${folderEscaped(where.file)}${where.line !== undefined ? ` (line ${where.line})` : ''} could not be read`
-          : 'the folder map could not be read'
-      remoteOnly = { folder: dir, scope: null, blocked: why }
-    } else {
-      remoteOnly = policy.mode === 'remote-only' ? { folder: dir, scope: policy.scope ?? null } : null
-    }
+    const remoteOnly = remoteOnlyOf(dir, policy)
     const defaultScope = policy.scope ?? this.gitFolderScope(git)
-    return Object.freeze({ folder: dir, policy, remoteOnly, git, mode, withheld, defaultScope })
+    const scopeLock = scopeLockOf(dir, policy)
+    return Object.freeze({ folder: dir, policy, remoteOnly, git, mode, withheld, defaultScope, scopeLock })
   }
 
   buildUnresolvedBinding(dir: string, why: string): FolderBinding {
@@ -97,6 +105,7 @@ export class FolderPolicyService {
       mode: 'ask' as const,
       withheld: undefined,
       defaultScope: null,
+      scopeLock: undefined,
     })
   }
 

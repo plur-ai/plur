@@ -1242,6 +1242,31 @@ anchors:
       - >-
         packages/core/test/folder-remote-only.test.ts::recall and inject dial the folder scope and read packs, never the
         personal local store
+  packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.teamScopeProblem:
+    kind: guarantee
+    rule: In a remote-only folder the unknown-scope check never reads the personal store, scope names included.
+    tests:
+      - "packages/core/test/folder-scope-lock.test.ts::in a remote-only folder it says nothing of the personal store; the save itself is refused there"
+  packages/core/src/scope-lock.ts#(module):
+    kind: guarantee
+    rule: >-
+      In a folder whose scope is locked, every save goes to that scope whatever scope is named; naming a personal scope
+      under a team lock is refused, and a memory cannot be moved out.
+    tests:
+      - "packages/core/test/folder-scope-lock.test.ts::goes to the folder scope whatever scope is named, by every way of saving"
+      - "packages/core/test/folder-scope-lock.test.ts::a personal scope is refused, not redirected, when the lock is a team scope"
+      - "packages/core/test/folder-scope-lock.test.ts::a memory cannot be moved out, and can be moved in"
+      - "packages/core/test/folder-scope-lock.test.ts::a repository cannot change it through its .plur.yaml, trusted or not"
+  packages/core/src/scope-lock.ts#scopeLockRefusal:
+    kind: guarantee
+    rule: Under a team lock a save that names a personal scope is refused and nothing is saved.
+    tests:
+      - "packages/core/test/folder-scope-lock.test.ts::a personal scope is refused, not redirected, when the lock is a team scope"
+  packages/core/src/scope-lock.ts#scopeLockMoveRefusal:
+    kind: guarantee
+    rule: From a locked folder a memory moves only into the locked scope, never to another one.
+    tests:
+      - "packages/core/test/folder-scope-lock.test.ts::a memory cannot be moved out, and can be moved in"
   packages/core/src/folder-map-io.ts#FolderMapFault:
     kind: note
     why: Type documentation; 'cannot be used' describes the fault.

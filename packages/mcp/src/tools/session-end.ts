@@ -7,6 +7,7 @@ import {
 } from '@plur-ai/core'
 import { anchorManifest, EXPERIMENTAL_NOTE } from '@plur-ai/gateway'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
+import { refuseNamedScope, scopeLockedFields } from './named-scope.js'
 import { TYPE_INPUT, VISIBILITY_INPUT } from './schemas.js'
 import {
   readTrustedProjectConfig, RootsDisagreeError,
@@ -84,8 +85,7 @@ async function persistSuggestions(
   episodeId: string | undefined,
   projectDomain: string | undefined,
 ) {
-  let engrams_created = 0
-  const engram_results: Array<{ index: number; id: string; scope: string; delivery: string; destination: string; decision?: 'REINFORCE' }> = []
+  const engram_results: Array<{ index: number; id: string; scope: string; delivery: string; destination: string; decision?: 'REINFORCE'; scope_locked?: { requested: string; scope: string } }> = []
   const engrams_failed: Array<{ index: number; statement?: string; error: string }> = []
   const unsaved: Array<{ index: number; statement: string } & RootsDisagreeError['refusal']> = []
 
@@ -97,6 +97,7 @@ async function persistSuggestions(
     }
     try {
       const target = await _writeSession({ ...args, scope }, plur, endSession)
+      await refuseNamedScope(scope, args, plur, target)
       const saved = await plur.learnRouted(statement, {
         type,
         session: target.session,
@@ -117,14 +118,14 @@ async function persistSuggestions(
         delivery: delivered.delivery,
         destination: delivered.destination,
         ...(plur.reinforcementOf(saved) ? { decision: 'REINFORCE' as const } : {}),
+        ...scopeLockedFields(plur, scope),
       })
-      engrams_created++
     } catch (err) {
       if (err instanceof RootsDisagreeError) { unsaved.push({ index: i, statement, ...err.refusal }); continue }
       engrams_failed.push({ index: i, ...(err instanceof WriteRefusedError ? {} : { statement: statement.slice(0, 80) }), error: (err as Error).message })
     }
   }
-  return { engrams_created, engram_results, engrams_failed, unsaved }
+  return { engrams_created: engram_results.length, engram_results, engrams_failed, unsaved }
 }
 
 interface ManifestCheckpoint {

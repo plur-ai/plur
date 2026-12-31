@@ -1,0 +1,58 @@
+{
+  "name": "@plur-ai/pi",
+  "version": "0.25.1",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  },
+  "dependencies": {
+    "@plur-ai/core": "workspace:>=0.25.1 <1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@types/node": "^22.0.0"
+  },
+  "license": "Apache-2.0",
+  "description": "PLUR memory for the Pi coding agent \u2014 lasting memories in the prompt, and tools to recall, save and rate them",
+  "keywords": [
+    "ai",
+    "memory",
+    "pi-package",
+    "pi",
+    "coding-agent",
+    "agent",
+    "learning"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/pi"
+  },
+  "engines": {
+    "node": ">=22.19"
+  },
+  "author": "PLUR <info@plur.ai>",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

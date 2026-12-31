@@ -67,6 +67,7 @@ describe('MCP pack scope gate and plur_packs_update (#1024, #1026)', () => {
 
     await expect(installTool.handler({ source: packDir }, plur)).rejects.toThrow(/scope "global"/)
 
+    await plur.learn('A person started this scope here', { scope: 'group:acme/release' })
     const installed = await installTool.handler({ source: packDir, scope: 'group:acme/release' }, plur) as Record<string, unknown>
     expect(installed.success).toBe(true)
     expect(installed.target_scope).toBe('group:acme/release')

@@ -19,6 +19,8 @@ export const FLAG_SPEC = {
   scope: { flag: '--scope', kind: 'string' },
   trusted: { flag: '--trusted', kind: 'boolean' },
   noTrusted: { flag: '--no-trusted', kind: 'boolean' },
+  lockScope: { flag: '--lock-scope', kind: 'boolean' },
+  noLockScope: { flag: '--no-lock-scope', kind: 'boolean' },
   nonce: { flag: '--nonce', kind: 'string' },
   session: { flag: '--session', kind: 'string' },
   notNow: { flag: '--not-now', kind: 'boolean' },
@@ -28,11 +30,12 @@ export const FLAG_SPEC = {
 const USAGE =
   'Usage: plur folders list\n' +
   '       plur folders repair [--yes]\n' +
-  '       plur folders set <folder> (--scope <s> | --on | --off | --ask | --remote-only --scope <s>) [--trusted | --no-trusted] [--nonce <n>] [--session <id>]\n' +
+  '       plur folders set <folder> (--scope <s> | --on | --off | --ask | --remote-only --scope <s>) [--lock-scope | --no-lock-scope] [--trusted | --no-trusted] [--nonce <n>] [--session <id>]\n' +
   '       plur folders set <folder> --not-now --nonce <n> [--session <id>]\n' +
   '       plur folders rm <folder> [--nonce <n>]\n' +
   'Without --nonce, set and rm work only from an interactive terminal (stdin and stdout), outside an agent session.\n' +
   'That check is friction against an agent, not a security boundary: a program running as you can open a pseudo-terminal or edit folders.yaml.\n' +
+  '--lock-scope sends every save made in the folder to its scope, whatever scope an agent names. --no-lock-scope lifts it.\n' +
   '--trusted covers the .plur.yaml files in every folder below it. A repository\'s own memory store is still added only after plur folders set <repo> --on, or plur trust <repo>.\n' +
   'Under pinning.agents request or deny, a repository\'s own store and the server its .plur.yaml names are connected only by the owner at a terminal (without --nonce), after a typed yes.'
 
@@ -85,7 +88,7 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (v.session === '') exit(1, `--session needs a value.\n${USAGE}`)
 
   if (sub === 'rm') {
-    const disallowed = (['on', 'off', 'ask', 'remoteOnly', 'scope', 'trusted', 'noTrusted', 'session', 'notNow', 'yes'] as const)
+    const disallowed = (['on', 'off', 'ask', 'remoteOnly', 'scope', 'trusted', 'noTrusted', 'lockScope', 'noLockScope', 'session', 'notNow', 'yes'] as const)
       .find(k => v[k] !== false && v[k] !== undefined)
     if (disallowed) exit(1, `Unexpected argument ${FLAG_SPEC[disallowed].flag}.\n${USAGE}`)
     const rmNonce = v.nonce
@@ -113,6 +116,10 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
   if (v.scope !== undefined) change.scope = v.scope
   if (v.trusted) change.trusted = true
   if (v.noTrusted) change.trusted = false
+  if (v.lockScope && v.noLockScope) exit(1, `Pass only one of --lock-scope and --no-lock-scope.\n${USAGE}`)
+  if (v.lockScope && (v.off || v.ask || v.notNow)) exit(1, `--lock-scope cannot be combined with --off, --ask or --not-now.\n${USAGE}`)
+  if (v.lockScope) change.lockScope = true
+  if (v.noLockScope) change.lockScope = false
   let modes = [v.on, v.off, v.ask, v.scope !== undefined, v.notNow].filter(Boolean).length
   if (remoteOnly) {
     // `--remote-only --scope <s>` is one decision: the scope is where the
@@ -124,12 +131,12 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
     modes = 1
   }
   if (modes > 1) exit(1, `Pass only one of --scope, --on, --off, --ask, --not-now, --remote-only --scope <s>.\n${USAGE}`)
-  if (modes === 0 && change.trusted === undefined) exit(1, `Nothing to set.\n${USAGE}`)
+  if (modes === 0 && change.trusted === undefined && change.lockScope === undefined) exit(1, `Nothing to set.\n${USAGE}`)
 
   // "Not now" (the MCP folder question): consume the nonce issued for
   // that answer and write nothing. It means nothing without its nonce.
   if (notNow) {
-    if (change.trusted !== undefined) exit(1, `--not-now takes no --trusted / --no-trusted.\n${USAGE}`)
+    if (change.trusted !== undefined || change.lockScope !== undefined) exit(1, `--not-now takes no --trusted, --no-trusted or --no-lock-scope.\n${USAGE}`)
     if (nonce === undefined) exit(1, `--not-now is an answer to the folder question and needs its --nonce.\n${USAGE}`)
     const plur = createPlur(flags)
     try {
@@ -293,7 +300,7 @@ export function requireOwnerForFolder(
 function describe(f: FolderEntry): string {
   const mode = f.plur ?? (f.scope !== undefined || f.trusted === true ? 'on' : '(no decision)')
   const parts = [mode]
-  if (f.scope) parts.push(`scope ${f.scope}`)
+  if (f.scope) parts.push(`scope ${f.scope}${f.lock_scope ? ' (locked)' : ''}`)
   if (f.trusted) parts.push('trusted')
   // Written by hand or by an older PLUR; see core's `folderEntryIsRelative`.
   if (folderEntryIsRelative(f)) parts.push('relative path: it grants nothing; remove it and set the folder by its full path')

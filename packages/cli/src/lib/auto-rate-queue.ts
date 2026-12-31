@@ -17,7 +17,7 @@ import { cleanupStaleSessionFiles } from './codex-hook-io.js'
  * and the detached background worker (`runWorker`).
  */
 
-export type AutoRateEditor = 'claude' | 'codex' | 'cursor' | 'agy'
+export type AutoRateEditor = 'claude' | 'codex' | 'cursor' | 'agy' | 'vibe'
 
 export interface QueuedTurn {
   reply: string

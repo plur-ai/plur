@@ -34,6 +34,9 @@ import {
 } from '../remote-only.js'
 import { formatServerSessionLine, type ServerSessionState } from '../save-destination.js'
 import type { Engram } from '../schemas/engram.js'
+import { escapedPath } from '../folder-ask.js'
+import { scopeLockRefusal, type ScopeLock } from '../scope-lock.js'
+import { isStorelessScope } from '../scope-target.js'
 import { isScopeWithin, isSharedScope } from '../scope-util.js'
 import { resolveScopeTarget } from '../store-resolver.js'
 import { isQueuedForFolder } from '../store/remote-only-store-guard.js'
@@ -140,6 +143,18 @@ export interface FoldersPolicyMethods {
 
   /** The remote-only folder this instance is bound to, or null. */
   remoteOnlyFolder(): RemoteOnlyBinding | null
+
+  /** The scope lock of the folder this instance is bound to, or null. */
+  folderScopeLock(): ScopeLock | null
+
+  /** Why a save naming `scope` is refused in the locked folder this instance is bound to, or null. */
+  scopeLockProblem(scope: string | undefined): string | null
+
+  /** Why `scope` is a team scope nobody set up: no store has it, no active memory here uses it, and it is not in `alsoKnown`. Null when it is fine. */
+  teamScopeProblem(scope: string, alsoKnown?: readonly string[]): Promise<string | null>
+
+  /** @internal The context a save in a locked folder gets: the folder's scope, or a refusal. */
+  _scopeLockedContext<T extends LearnContext>(context: T | undefined): T | undefined
 
   /** The folder map entries, in file order. */
   listFolders(): FolderEntry[]
@@ -321,6 +336,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
     this._boundMode = binding.mode
     this._boundWithheld = binding.withheld
     this._boundFolder = binding.remoteOnly
+    this._boundScopeLock = binding.scopeLock
   },
 
   bindFolderUnresolved(dir: string, why: string): void {
@@ -330,6 +346,7 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
     this._boundMode = binding.mode
     this._boundWithheld = binding.withheld
     this._boundFolder = binding.remoteOnly
+    this._boundScopeLock = binding.scopeLock
   },
 
   _remoteOnlyError(refusal: RemoteOnlyRefusal, requested?: string, detail?: string): RemoteOnlyWriteError {
@@ -412,6 +429,39 @@ export const foldersPolicyMethods: FoldersPolicyMethods & ThisType<Plur> = {
 
   remoteOnlyFolder(): RemoteOnlyBinding | null {
     return this._remoteOnly ? { ...this._remoteOnly } : null
+  },
+
+  folderScopeLock(): ScopeLock | null {
+    return this._scopeLock ? { ...this._scopeLock } : null
+  },
+
+  scopeLockProblem(scope: string | undefined): string | null {
+    return this._scopeLock ? scopeLockRefusal(this._scopeLock, scope, this.config.stores ?? [])?.message ?? null : null
+  },
+
+  async teamScopeProblem(scope: string, alsoKnown: readonly string[] = []): Promise<string | null> {
+    // `project:` scopes are shared too, but name a repository, not a team: PLUR keeps them here without a store.
+    if (!isSharedScope(scope) || isStorelessScope(scope) || alsoKnown.includes(scope)) return null
+    // The save refuses such a scope itself there, and the personal store, scope names included, stays unread.
+    if (this._remoteOnly) return null
+    this.reloadConfigIfChanged()
+    const configured = [...new Set((this.config.stores ?? []).map(s => s.scope).filter(Boolean))]
+    if (configured.includes(scope)) return null
+    const used = new Set((await this._loadCached(this.paths.engrams)).filter(e => e.status === 'active').map(e => e.scope))
+    if (used.has(scope)) return null
+    const choices = [...new Set([...configured, ...alsoKnown, ...[...used].filter(s => isSharedScope(s) && !isStorelessScope(s))])].sort()
+    return `${escapedPath(scope)} is a team scope that is not set up here, so nothing was saved. ` +
+      (choices.length ? `Team scopes that work here: ${choices.map(c => escapedPath(c)).join(', ')}. ` : 'No team scope is set up here. ') +
+      'Or leave the scope out to save to the default. To start a new one, the user connects a team store (plur stores add) or saves the first memory in a terminal (plur learn "..." --scope <s>).'
+  },
+
+  _scopeLockedContext<T extends LearnContext>(context: T | undefined): T | undefined {
+    const lock = this._scopeLock
+    if (!lock) return context
+    this.reloadConfigIfChanged()
+    const refused = scopeLockRefusal(lock, context?.scope, this.config.stores ?? [])
+    if (refused) throw refused
+    return { ...(context ?? {}), scope: lock.scope } as T
   },
 
   listFolders(): FolderEntry[] {

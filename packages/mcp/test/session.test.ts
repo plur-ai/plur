@@ -458,6 +458,7 @@ describe('Session & store tools', () => {
     it('explicit default_scope arg overrides .plur.yaml', async () => {
       writeFileSync(join(projectDir, '.plur.yaml'), 'scope: project:test-app\n')
       process.chdir(projectDir)
+      await plur.learn('A person started this scope here', { scope: 'group:override' })
 
       const result = await callTool('plur_session_start', {
         task: 'work',

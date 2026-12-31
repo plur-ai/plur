@@ -31,6 +31,16 @@ anchors:
     why: >-
       Explains what the function models (the environment of the invoking process, after upstream Codex); no rule of this
       code.
+  packages/cli/src/copilot-config.ts#buildCopilotHooks:
+    kind: guarantee
+    rule: PLUR never registers a Copilot PreToolUse hook, so a broken PLUR install cannot block a tool call there.
+    tests:
+      - packages/cli/test/init-vibe-copilot.test.ts::writes hooks, MCP server and instructions, and uninstall removes them
+  packages/cli/src/vibe-config.ts#vibeWiring:
+    kind: guarantee
+    rule: A Vibe file that cannot be read counts as not wired in plur doctor.
+    tests:
+      - packages/cli/test/init-vibe-copilot.test.ts::reports both tools as wired or not
   packages/cli/src/codex-hooks.ts#buildCodexHooks:
     kind: guarantee
     rule: No PLUR Codex hook is ever registered as async, so its context reaches the turn that triggered it.

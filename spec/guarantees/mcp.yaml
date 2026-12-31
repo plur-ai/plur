@@ -333,6 +333,20 @@ anchors:
       refused.
     promises:
       - FGT-2
+  packages/mcp/src/tools/session-start.ts#lock:
+    kind: guarantee
+    rule: A session default scope that is not set up, or that a locked folder overrides, is dropped and said; the session still starts.
+    tests:
+      - "packages/mcp/test/agent-named-scope.test.ts::cannot become the session default"
+  packages/mcp/src/tools/named-scope.ts#namedScopeProblem:
+    kind: guarantee
+    rule: >-
+      A team scope an agent names is refused with nothing saved, unless a store has it, a memory on this machine uses
+      it, or the folder or session names it; in a batch only that item is refused.
+    tests:
+      - "packages/mcp/test/agent-named-scope.test.ts::is refused by every tool that takes a destination, and nothing is saved"
+      - "packages/mcp/test/agent-named-scope.test.ts::in a batch or at session end, only that item is refused"
+      - "packages/mcp/test/agent-named-scope.test.ts::works once it is set up or already used on this machine"
   packages/mcp/src/tools/learn.ts#admission:
     kind: guarantee
     rule: >-

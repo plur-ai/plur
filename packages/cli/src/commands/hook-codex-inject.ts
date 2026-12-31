@@ -5,6 +5,7 @@ import { readStdinJson, codexSessionId, markSessionStarted, isSessionStarted } f
 import { runFailOpenHook, emitHookSpecificOutput, emitConfirmed, injectWithFallback } from '../lib/hook-runtime.js'
 import { prepareHookPlur, buildSessionNotices, formatEngramBody } from '../lib/hook-recall.js'
 import { codexPinContextId, overflowOf, pinsDue, readPinMarker, recordPinsDelivered, resultHasPins } from '../lib/pin-marker.js'
+import { hookHost } from '../lib/hook-host.js'
 import { recordInjected } from '../lib/auto-rate.js'
 
 /**
@@ -15,9 +16,9 @@ import { recordInjected } from '../lib/auto-rate.js'
  * Input: JSON on stdin { session_id, turn_id, cwd, hook_event_name, prompt, ... }.
  * Output: { hookSpecificOutput: { hookEventName, additionalContext } } or nothing.
  */
-export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
+export async function run(_args: string[], flags: GlobalFlags, payload?: Record<string, unknown>): Promise<void> {
   await runFailOpenHook('codex inject', async () => {
-    const input = readStdinJson()
+    const input = payload ?? readStdinJson()
     const sessionId = codexSessionId(input)
     const prompt = String(input.prompt ?? '').trim()
 
@@ -61,7 +62,9 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       }
 
       const { result, mode } = await injectWithFallback(plur, prompt, injectOpts)
-      recordInjected('codex', sessionId, result.injected_ids)
+      const host = hookHost()
+      // Copilot's end-of-turn hook does not carry the reply, so nothing would rate them.
+      if (host !== 'copilot') recordInjected(host, sessionId, result.injected_ids)
 
       const body = formatEngramBody(result)
       const built = await buildSessionNotices({

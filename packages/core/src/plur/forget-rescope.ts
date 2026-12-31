@@ -34,6 +34,7 @@ import {
 import type { StoreEntry } from '../schemas/config.js'
 import type { Engram } from '../schemas/engram.js'
 import { SCOPE_MATCH_THRESHOLD, decideAutoRoute, rankScopes } from '../scope-routing.js'
+import { scopeLockMoveRefusal } from '../scope-lock.js'
 import { isSharedScope } from '../scope-util.js'
 import { normalizeEndpointUrl, type RemoteStore } from '../store/remote-store.js'
 import type { UploadLocalResult } from '../types.js'
@@ -537,6 +538,8 @@ export const forgetRescopeMethods: ForgetRescopeMethods & ThisType<Plur> = {
     }
     const target = targetScope.trim()
     this.reloadConfigIfChanged()
+    const lockedOut = this._scopeLock ? scopeLockMoveRefusal(this._scopeLock, target) : null
+    if (lockedOut) throw lockedOut
     {
       const primary = await this._loadCached(this.paths.engrams)
       for (const id of ids) {

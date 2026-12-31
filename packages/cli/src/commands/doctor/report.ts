@@ -1,4 +1,6 @@
 import { existsSync, readFileSync, realpathSync } from 'fs'
+import { copilotDetected } from '../../copilot-config.js'
+import { vibeHome } from '../../lib/vibe-paths.js'
 import { join, resolve } from 'path'
 import { homedir, platform } from 'os'
 import {
@@ -175,12 +177,18 @@ function inspectHarnessWiring(configs: ConfigFileReport[]) {
   const agyHooksReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/hooks.json)')
   const agyMcpReport = configs.find((c) => c.label === 'Antigravity (~/.gemini/config/mcp_config.json)')
   const agyWired = Boolean(agyHooksReport?.exists && agyHooksReport.hasPlurHooks && agyMcpReport?.exists && agyMcpReport.hasPlurMcp)
+  const bothWired = (tool: string) => {
+    const files = configs.filter(c => c.label.startsWith(`${tool} (`))
+    return files.some(c => c.hasPlurHooks) && files.some(c => c.hasPlurMcp)
+  }
 
   return {
     staleNpxHooks, staleEventTimeouts, staleNpxMcp, brokenNodeMcp,
     cursorHooksConfigReport, cursorProjectDetected, cursorWired,
     codexDetected, codexHooksReport, codexCmdShimMcp, codexWired,
     windowsHookFallback, installWarnings, agyDetected, agyWired,
+    vibeDetected: existsSync(vibeHome()), vibeWired: bothWired('Vibe'),
+    copilotDetected: copilotDetected(), copilotWired: bothWired('Copilot CLI'),
   }
 }
 
@@ -325,6 +333,7 @@ export async function buildReport(skipHandshake: boolean, flags: GlobalFlags): P
     cursorProjectDetected: wiring.cursorProjectDetected, cursorWired: wiring.cursorWired,
     codexDetected: wiring.codexDetected, codexWired: wiring.codexWired, codexCmdShimMcp: wiring.codexCmdShimMcp,
     windowsHookFallback: wiring.windowsHookFallback, agyDetected: wiring.agyDetected, agyWired: wiring.agyWired,
+    vibeDetected: wiring.vibeDetected, vibeWired: wiring.vibeWired, copilotDetected: wiring.copilotDetected, copilotWired: wiring.copilotWired,
     pgliteGemmaReembedNeeded, staleContentHashes, pinOverflow,
     ...(pinOverflowError ? { pinOverflowError } : {}),
     pgliteOrphan, ignoredDuplicateStores, invalidConfigKeys,

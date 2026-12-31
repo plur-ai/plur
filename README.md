@@ -194,6 +194,8 @@ model choosing to call the tools, which degrades badly under context pressure.
 | OpenClaw | ✅ | ✅ ContextEngine plugin |
 | Hermes | ✅ | ✅ plugin |
 | Antigravity CLI (`agy`) | ✅ | ✅ hooks + `AGENTS.md` |
+| Mistral Vibe | ✅ | ✅ hooks + `AGENTS.md` |
+| VS Code ("Copilot" session target), GitHub Copilot CLI | ✅ | ◐ memories load when a session starts; later recall is up to the model |
 | Claude Desktop (extension) | ✅ | ❌ tools only |
 | Windsurf, Gemini CLI, other MCP clients | ✅ | ❌ tools only |
 
@@ -212,6 +214,26 @@ Writes hooks and the MCP server into agy's global config (`~/.gemini/config/`) a
 Antigravity has no session-start event and no per-prompt hook, so PLUR drives everything from `PreInvocation`: per-prompt recall is read from the conversation transcript, and the turn's memory is re-injected as an ephemeral message on every model invocation so it survives tool calls without accumulating in history.
 
 Gemini CLI users: Google is transitioning Gemini CLI to Antigravity — install `agy` and run the command above. Gemini CLI itself remains tools-only.
+
+### Mistral Vibe
+
+```bash
+plur init --vibe
+```
+
+Writes hooks to `~/.vibe/hooks.toml`, the MCP server to `~/.vibe/config.toml` and a PLUR section to `~/.vibe/AGENTS.md` (`VIBE_HOME` overrides the folder). Auto-detected when that folder exists. If `hooks.toml` already has PLUR hooks you wrote yourself, they stay and PLUR adds none.
+
+### VS Code and GitHub Copilot CLI
+
+```bash
+plur init --vscode    # the same as --copilot
+```
+
+VS Code's "Copilot" session target and the Copilot CLI read the same user files, so one command covers both: `~/.copilot/hooks/plur.json`, `~/.copilot/mcp-config.json` and `~/.copilot/copilot-instructions.md` (`COPILOT_HOME` overrides the folder). In VS Code, choose "Copilot" as the session target and start a new session.
+
+- Memories load when a session starts. Copilot ignores what a per-prompt hook returns, so later recall goes through the MCP tools.
+- VS Code's Claude and Codex session targets use those tools' own settings: run `plur init --claude` or `plur init --codex`.
+- The deprecated "Local" agent is not supported. In remote and container sessions, run `plur init` inside that environment.
 
 ### OpenClaw
 
@@ -442,6 +464,7 @@ integration follows it:
 | `plur: off` | PLUR does nothing here |
 | `plur: ask` | Ask once per session |
 | `scope: <s>` | Default scope for memories saved here |
+| `lock_scope: true` + `scope: <s>` | Every memory saved here goes to `<s>`, whatever scope an agent names (`--lock-scope`) |
 | `trusted: true` | This folder's `.plur.yaml` may set its scope and team server |
 | `plur: remote-only` + `scope: <s>` | Memories go only to the team server, in `<s>`; your personal memories are neither read nor written there (see the docs for what stays on disk) |
 
@@ -606,9 +629,12 @@ While search is a core part of PLUR (finding the right engram to inject), the se
 | [`@plur-ai/mcp`](packages/mcp) | MCP server for Claude Code, Cursor, Windsurf |
 | [`@plur-ai/claw`](packages/claw) | OpenClaw ContextEngine plugin |
 | [`@plur-ai/cli`](packages/cli) | CLI — plur learn / recall / inject / status |
+| [`@plur-ai/ai-sdk`](packages/ai-sdk) | Vercel AI SDK and Mastra: memories in the system prompt, tools (not published yet) |
+| [`@plur-ai/cline`](packages/cline) | Cline plugin — engrams in the prompt, tools (not published yet) |
 | [`@plur-ai/dsh`](packages/dsh) | DeepSeek Harness plugin — engrams in the prompt, no tool call |
 | [`@plur-ai/langchain`](packages/langchain-js) | LangChain 1.x for JavaScript: agent middleware, LangGraph store, retriever, tools |
 | [`@plur-ai/opencode`](packages/opencode) | opencode plugin — engrams in the prompt, no tool call |
+| [`@plur-ai/pi`](packages/pi) | Pi coding agent extension — engrams in the prompt, tools (not published yet) |
 | [`plur-hermes`](packages/hermes) | Hermes Agent plugin (Python, via CLI bridge) |
 | [`plur-memory`](packages/python) | Python SDK — learn/recall/inject for LangChain, llama.cpp, scripts |
 | [`plur-langchain`](packages/langchain) | LangChain 1.x: agent middleware, LangGraph store, retriever, tools, chat history |

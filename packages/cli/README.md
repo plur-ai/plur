@@ -30,7 +30,7 @@ npx @plur-ai/plur status
 ## Quick Start
 
 ```bash
-# Configure Claude Code and detected editors (Cursor, Codex, OpenCode, Antigravity)
+# Configure Claude Code and detected editors (Cursor, Codex, OpenCode, Antigravity, Mistral Vibe, VS Code and Copilot CLI)
 plur init
 
 # Store a learning

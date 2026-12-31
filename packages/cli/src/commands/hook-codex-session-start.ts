@@ -6,6 +6,7 @@ import { readStdinJson, codexSessionId, markSessionStarted } from '../lib/codex-
 import { runFailOpenHook, emitHookSpecificOutput, injectWithFallback } from '../lib/hook-runtime.js'
 import { prepareHookPlur, buildSessionNotices, formatEngramBody } from '../lib/hook-recall.js'
 import { recordInjected } from '../lib/auto-rate.js'
+import { hookHost } from '../lib/hook-host.js'
 import { recordHookRun } from '../lib/hook-runs.js'
 
 /**
@@ -26,7 +27,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     const dir = payloadDir(input)
     const policy = hookFolderPolicy(dir, flags)
     if (policy.mode !== 'off' && policy.reason !== 'malformed-map' && policy.reason !== 'resolver-error' && input.source !== 'compact') {
-      recordHookRun('codex', flags.path)
+      recordHookRun(hookHost(), flags.path)
     }
     if (policy.mode !== 'on' && policy.mode !== 'remote-only') return
     const sessionId = codexSessionId(input)
@@ -56,7 +57,8 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
       }
 
       const { result, mode } = await injectWithFallback(plur, 'general session start', injectOpts)
-      recordInjected('codex', sessionId, result.injected_ids)
+      const host = hookHost()
+      if (host !== 'copilot') recordInjected(host, sessionId, result.injected_ids)
       const body = formatEngramBody(result)
 
       const header = `[PLUR Memory — session started, ${result.count} engrams injected via ${mode}]` +
@@ -84,7 +86,7 @@ export async function run(_args: string[], flags: GlobalFlags): Promise<void> {
     } catch (err: unknown) {
       context = '[PLUR Memory — injection FAILED at session start] ' +
         `(${(err as Error)?.message ?? 'unknown error'}). Recalled memory is unavailable; run ` +
-        '`plur doctor` in a TERMINAL (the CLI command — it checks ~/.codex wiring and hook trust; ' +
+        '`plur doctor` in a TERMINAL (the CLI command — it checks the wiring of this tool; ' +
         'the plur_doctor MCP tool only checks the embedder/remote store, not this).'
     }
 

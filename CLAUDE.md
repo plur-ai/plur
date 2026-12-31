@@ -18,6 +18,9 @@ Nine packages (six npm, three Python/PyPI):
 plur-hermes          — Hermes Agent plugin (Python, via CLI bridge)
 plur-memory          — Python SDK (LangChain, llama.cpp, scripts); import name plur_ai
 @plur-ai/langchain   — LangChain 1.x for JavaScript: middleware, LangGraph store, retriever, tools (packages/langchain-js)
+@plur-ai/ai-sdk      — Vercel AI SDK middleware and tools; `/mastra` has the Mastra processor (private until its first release)
+@plur-ai/pi          — Pi coding agent extension (private until its first release)
+@plur-ai/cline       — Cline plugin (private until its first release)
 plur-langchain       — LangChain 1.x middleware, LangGraph store, retriever, tools, chat history
 ```
 

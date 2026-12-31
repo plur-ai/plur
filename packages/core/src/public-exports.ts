@@ -86,6 +86,7 @@ export { isRemoteOnlyQueued, withoutRemoteOnlyQueued } from './remote-only-rows.
 export {
   remoteOnlyRefusalMessage, remoteOnlySessionLine, remoteOnlyUnservedNotice, RemoteOnlyWriteError, type RemoteOnlyBinding, type RemoteOnlyRefusal, type RemoteOnlyStatus,
 } from './remote-only.js'
+export { ScopeLockedError, scopeLockLine, type ScopeLock } from './scope-lock.js'
 // Pinpointing and repairing a broken folders.yaml: pure text checks.
 export {
   checkFolderMapText, describeFolderMapIssues, planFolderMapRepair, unifiedDiff, type FolderMapCheck, type FolderMapIssue, type FolderMapRepairPlan,

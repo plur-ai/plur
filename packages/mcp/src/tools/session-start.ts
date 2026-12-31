@@ -3,13 +3,14 @@ import {
   describeOutboxForSession, enterpriseRecoveryHint, getCachedUpdateCheck, isSharedScope,
   minorVersionsBehind, normalizeEndpointUrl, PLUR_PACKAGE, remoteOnlySessionLine,
   remoteOnlyUnservedNotice, resolveRecallDeadlineMs, semanticSearchNotice, UPDATE_COMMAND,
-  WARM_REMOTE_RECALL_TIMEOUT_MS,
+  scopeLockLine, WARM_REMOTE_RECALL_TIMEOUT_MS,
   type OutboxSummary, type Plur, type RecallRemoteReport, type RemoteOnlyStatus,
 } from '@plur-ai/core'
 import { fitSessionStartResponse, sessionStartPage, collapseFlushWarnings } from '../session-start-budget.js'
 import { startBackgroundDiscovery, discoverySummary, discoveryWarnings, serverEndpointKeys, isDiscoveryEnabled } from '../background-discovery.js'
 import { VERSION } from '../version.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
+import { namedScopeProblem } from './named-scope.js'
 import type { FolderScopeContext, ServerSessionState } from './types.js'
 import {
   activeToolProfile, mcpCanary, readTrustedProjectConfig, _cleanExpiredSessions,
@@ -71,6 +72,8 @@ interface ResolvedSessionScope {
   projectConfig: { scope?: string; domain?: string; warning?: string }
   folderCtx: FolderScopeContext | null
   explicit_default_scope: string | null
+  /** What the session must know about its scope: a locked folder, or a default that was not accepted. */
+  scope_notice: string
   default_scope: string | null
   scope_source: 'caller' | 'folder-map' | 'project-config' | 'none'
   default_domain: string | null
@@ -97,7 +100,11 @@ async function resolveAndBindSessionScope(
   state: ServerSessionState,
 ): Promise<ResolvedSessionScope> {
   const projectConfig = readTrustedProjectConfig(plur)
-  const explicit_default_scope = args.default_scope ?? null
+  // A default nobody set up, or one a locked folder overrides, is dropped and said, never a reason to start without memory.
+  const lock = plur.folderScopeLock()
+  const default_scope_problem = args.default_scope == null || args.default_scope === lock?.scope ? null
+    : lock ? 'The default_scope you passed is not used.' : await namedScopeProblem(args.default_scope, args, plur)
+  const explicit_default_scope = default_scope_problem ? null : args.default_scope ?? null
   // Through the server the workspace resolver always decides the session scope; never fall back to the server folder's .plur.yaml.
   const folderCtx = _folderContext(args)
   const workspace = await resolveSessionWorkspace(args.folder, folderCtx)
@@ -120,7 +127,7 @@ async function resolveAndBindSessionScope(
     telemetryRec.default_scope_source = scope_source
     if (workspace) { telemetryRec.workspace_key = workspace.key; telemetryRec.workspace_scope = workspace.scope }
   }
-  return { projectConfig, folderCtx, explicit_default_scope, default_scope, scope_source, default_domain }
+  return { projectConfig, folderCtx, explicit_default_scope, default_scope, scope_source, default_domain, scope_notice: [lock ? scopeLockLine(lock) + ' Leave the scope out when you save.' : null, default_scope_problem].filter(Boolean).join(' ') }
 }
 
 interface SessionInjectOutcome {
@@ -442,7 +449,7 @@ async function handleSessionStart(args: SessionStartArgs, plur: Plur): Promise<u
   const remoteOnly = plur.remoteOnlyFolder()
   const remoteOnlyNotice = remoteOnlyStatus && !remoteOnlyStatus.served ? remoteOnlyUnservedNotice(remoteOnlyStatus) : undefined
   const base = buildBaseGuideAndVersionWarning(engrams, store_stats.engram_count, scope.projectConfig.warning, remoteOnlyNotice)
-  let guide = base.guide + buildScopeGuideSection(scope.scope_source, scope.default_scope, remoteOnly)
+  let guide = base.guide + (scope.scope_notice ? `\n\n${scope.scope_notice}` : '') + buildScopeGuideSection(scope.scope_source, scope.default_scope, remoteOnly)
   guide += await appendRemoteScopesGuide(plur, remote_scopes, scope.default_scope, remoteOnly, outboxFlush.result)
 
   // A refused key or failed company-server check is always surfaced in the guide, never reported as ok.

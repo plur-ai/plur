@@ -1,12 +1,14 @@
 import {
   assessLearnCompleteness, changeWarnings, ExtensionRefusedError, isSharedScope, learnContextContent,
   NO_SESSION, parseReaders, PinDeniedError, pinRequestOf, refusalError, RemoteOnlyWriteError,
+  ScopeLockedError,
   StrictLearnError, StructuredDataError,
   type Engram, type LearnContext, type LlmFunction, type Plur,
 } from '@plur-ai/core'
 import { llmFromEnv } from '@plur-ai/gateway/harness'
 import { recordTelemetry } from '../telemetry.js'
 import { defineTool, type RegisteredToolDefinition } from './define.js'
+import { namedScopeProblem, refuseNamedScope, scopeLockedFields } from './named-scope.js'
 import type { WriteSessionTarget } from './types.js'
 import {
   COMMITMENT_INPUT, CONTRAINDICATIONS_INPUT, EPISTEMIC_INPUT, HINTS_INPUT, MEASURED_UNDER_COMPACT_INPUT,
@@ -92,6 +94,7 @@ function temporalEcho(engram: { temporal?: { valid_from?: string; valid_until?: 
 }
 
 function buildScopeHint(plur: Plur, explicitScope: boolean, engramScope: string, wasRouted: boolean, delivery: string): { scope_hint?: string } {
+  if (plur.folderScopeLock()) return {}
   if (explicitScope || wasRouted || isSharedScope(engramScope) || delivery !== 'local') return {}
   let remote: Array<{ scope: string }> = []
   try { remote = plur.getWritableRemoteScopes() } catch { return {} }
@@ -222,6 +225,7 @@ async function formatLearnSuccess(
 
 function isNonFallbackLearnError(err: unknown): boolean {
   return err instanceof RemoteOnlyWriteError
+    || err instanceof ScopeLockedError
     || err instanceof ExtensionRefusedError
     || err instanceof StrictLearnError
     || err instanceof StructuredDataError
@@ -286,6 +290,8 @@ async function handleLearn(args: LearnArgs, plur: Plur): Promise<unknown> {
   try { target = await resolveLearnTarget(args, plur) }
   catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
 
+  await refuseNamedScope(args.scope, args, plur, target)
+
   const llm: LlmFunction | undefined = llmFromEnv()
   const projectDomain = readTrustedProjectConfig(plur).domain ?? undefined
   const context: LearnContext & { llm?: LlmFunction } = {
@@ -333,7 +339,8 @@ async function handleLearn(args: LearnArgs, plur: Plur): Promise<unknown> {
     }
   }
 
-  return learnWithFallback(statement, context, args.supersedes, plur, gateWarnings, explicitScope, hasDomain)
+  const saved = await learnWithFallback(statement, context, args.supersedes, plur, gateWarnings, explicitScope, hasDomain)
+  return { ...saved, ...scopeLockedFields(plur, args.scope) }
 }
 
 interface BatchFailure { index: number; statement?: string; error: string }
@@ -477,6 +484,7 @@ function formatBatchResultItem(r: BatchResultEntry, raw: LearnBaseInput[], plur:
     ...(r.tensions?.length ? { tensions: r.tensions } : {}),
     ...(r.review_error ? { review_error: r.review_error } : {}),
     ...(r.dedup ? { dedup: r.dedup } : {}),
+    ...scopeLockedFields(plur, requested),
     ...(routed ? { routed: { scope: routed.scope, confidence: routed.confidence, reason: routed.reason } } : {}),
     ...(routeRefused ? { route_refused: { scope: routeRefused.scope, confidence: routeRefused.confidence, reason: routeRefused.reason } } : {}),
   }
@@ -493,6 +501,10 @@ async function handleLearnBatch(args: LearnBatchArgs, plur: Plur): Promise<unkno
   catch (err) { if (err instanceof RootsDisagreeError) return err.refusal; throw err }
 
   const { items, gateWarnings, gateRefused } = prepareBatchItems(raw, args, plur, batchTarget)
+  for (const [i, e] of raw.entries()) {
+    const problem = gateRefused.has(i) ? null : await namedScopeProblem(e.scope, args, plur, batchTarget)
+    if (problem) gateRefused.set(i, problem)
+  }
   const { admitted, gateFailures } = await admitBatchWithPinQuota(items, gateRefused, plur)
   const maxLlmCalls = typeof args.max_llm_calls === 'number' ? args.max_llm_calls : undefined
   const batchOut = admitted.length === 0
@@ -556,7 +568,7 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
         hints: HINTS_INPUT,
         statement: STATEMENT_INPUT,
         type: TYPE_INPUT,
-        scope: { type: 'string', description: 'Namespace, e.g. global, project:myapp' },
+        scope: { type: 'string', description: 'Namespace, e.g. global, project:myapp, or a team scope that is set up here. Any other team scope is refused.' },
         domain: { type: 'string', description: 'Domain tag, e.g. software.deployment' },
         tags: { type: 'array', items: { type: 'string' }, description: 'Searchable keyword tags — contribute to BM25/embedding recall, so concrete keywords pay off' },
         rationale: { type: 'string', description: 'The mechanism that makes the statement true, and therefore the condition under which it would STOP being true. One sentence. "Because the user said so on <date>" is a citation, not a mechanism: that belongs in `source`. This text is indexed, so a real mechanism also carries concrete nouns a future query can match. NOTE: constraints render without rationale, so a mechanism a prohibition needs the model to weigh must stay in the statement.' },
@@ -680,7 +692,7 @@ const LEARN_TOOLS: RegisteredToolDefinition[] = [
             properties: {
               statement: STATEMENT_INPUT,
               type: TYPE_INPUT,
-              scope: { type: 'string', description: 'Namespace, e.g. global, project:myapp' },
+              scope: { type: 'string', description: 'Namespace, e.g. global, project:myapp, or a team scope that is set up here. Any other team scope is refused.' },
               domain: { type: 'string', description: 'Domain tag, e.g. software.deployment' },
               tags: { type: 'array', items: { type: 'string' }, description: 'Searchable keyword tags — contribute to BM25/embedding recall' },
               rationale: { type: 'string', description: 'Why this knowledge matters — also enters the search corpus' },

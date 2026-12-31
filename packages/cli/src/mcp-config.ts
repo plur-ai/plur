@@ -1,4 +1,6 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs'
+import { copilotHooksPath, copilotMcpPath } from './copilot-config.js'
+import { vibeConfigPath, vibeHooksPath } from './lib/vibe-paths.js'
 import { credentialFileMode, plurNpxPin } from '@plur-ai/core'
 import { CLI_VERSION } from './version.js'
 import { join, dirname } from 'path'
@@ -61,7 +63,7 @@ export interface ConfigFile {
    * - 'claude-user': ~/.claude.json — user (`mcpServers`) and local
    *   (`projects[folder].mcpServers`) MCP servers; no hooks.
    */
-  kind: 'claude-code' | 'claude-desktop' | 'cursor-hooks' | 'codex-hooks' | 'codex-toml' | 'agy-hooks' | 'claude-user'
+  kind: 'claude-code' | 'claude-desktop' | 'cursor-hooks' | 'codex-hooks' | 'codex-toml' | 'agy-hooks' | 'claude-user' | 'vibe-hooks' | 'vibe-toml'
 }
 
 /**
@@ -180,6 +182,10 @@ export function knownConfigFiles(cwd: string = process.cwd()): ConfigFile[] {
     { label: 'Codex (~/.codex/config.toml)', path: codexToml, exists: existsSync(codexToml), kind: 'codex-toml' },
     { label: 'Antigravity (~/.gemini/config/hooks.json)', path: agyHooks, exists: existsSync(agyHooks), kind: 'agy-hooks' },
     { label: 'Antigravity (~/.gemini/config/mcp_config.json)', path: agyMcp, exists: existsSync(agyMcp), kind: 'claude-desktop' },
+    { label: 'Vibe (hooks.toml)', path: vibeHooksPath(), exists: existsSync(vibeHooksPath()), kind: 'vibe-hooks' },
+    { label: 'Vibe (config.toml)', path: vibeConfigPath(), exists: existsSync(vibeConfigPath()), kind: 'vibe-toml' },
+    { label: 'Copilot CLI (hooks/plur.json)', path: copilotHooksPath(), exists: existsSync(copilotHooksPath()), kind: 'cursor-hooks' },
+    { label: 'Copilot CLI (mcp-config.json)', path: copilotMcpPath(), exists: existsSync(copilotMcpPath()), kind: 'claude-desktop' },
   ]
 }
 
@@ -325,6 +331,8 @@ export function installJsonMcpServer(
     requiredEnv?: Record<string, string>
     /** Append ` in <path>` to non-error status messages. */
     includePathInStatus?: boolean
+    /** Other fields a new entry needs in this client. */
+    fields?: Record<string, unknown>
   },
 ): string {
   const { config, ok } = readConfigForWrite(path)
@@ -335,6 +343,7 @@ export function installJsonMcpServer(
   const entryOpts = opts.env ? { env: opts.env } : undefined
   if (!hasPlurMcp(config)) {
     mergePlurMcp(config, entryOpts)
+    Object.assign((config.mcpServers as Record<string, object>).plur, opts.fields)
     writeConfig(path, config)
     return `registered${suffix}`
   }

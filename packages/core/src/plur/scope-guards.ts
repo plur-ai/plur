@@ -248,6 +248,10 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
     // `sensitivity` policy another process has since tightened. One statSync;
     // reloads only on an mtime change.
     this.reloadConfigIfChanged()
+    // A locked folder decides the scope before anything else does: the caller,
+    // the session, the operator's default and auto-routing included.
+    const locked = this._scopeLock !== undefined
+    context = this._scopeLockedContext(context)
     // remote-only folder: the folder's team scope
     // is the default, nothing is auto-routed, and anything that would stay on
     // this machine is refused rather than written — including the sensitive
@@ -305,7 +309,7 @@ export const scopeGuardsMethods: ScopeGuardsMethods & ThisType<Plur> = {
       // A session / `.plur.yaml` scope is a human's standing choice, not a
       // guess — deliberate, but not stated on this call, which is a distinction
       // a server reviewing writes may reasonably care about.
-      scopeSource = context?.scope != null ? 'explicit' : 'session'
+      scopeSource = context?.scope != null && !locked ? 'explicit' : 'session'
     }
     // A personal `user:` scope that names a configured store under a
     // different case writes to that store under ITS configured scope — the

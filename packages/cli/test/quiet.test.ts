@@ -186,6 +186,10 @@ describe('doctor --quiet (#730)', () => {
       windowsHookFallback: [],
       agyDetected: false,
       agyWired: false,
+      vibeDetected: false,
+      vibeWired: false,
+      copilotDetected: false,
+      copilotWired: false,
       pgliteGemmaReembedNeeded: false,
       pgliteOrphan: null,
       staleContentHashes: 0,
@@ -202,7 +206,7 @@ describe('doctor --quiet (#730)', () => {
     const { printText } = await import('../src/commands/doctor.js')
     printText(await report(), { quiet: true })
     const text = out.join('')
-    expect(text).not.toContain('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic')
+    expect(text).not.toContain('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode / Vibe / Copilot diagnostic')
     expect(text).toContain('✗ Hooks installed')
     expect(text).toContain('✓ plur MCP server registered')
     expect(text).toContain('✗ Hook shim: shim not found')
@@ -212,7 +216,7 @@ describe('doctor --quiet (#730)', () => {
   it('prints the banner without --quiet', async () => {
     const { printText } = await import('../src/commands/doctor.js')
     printText(await report(), { quiet: false })
-    expect(out.join('')).toContain('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode diagnostic')
+    expect(out.join('')).toContain('plur doctor — Claude Code / Claude Desktop / Cursor / Codex / Antigravity / opencode / Vibe / Copilot diagnostic')
   })
 
   it('lists store entries ignored as duplicates and points at `plur stores prune` (#1356)', async () => {

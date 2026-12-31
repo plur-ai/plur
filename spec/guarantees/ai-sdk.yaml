@@ -1,0 +1,21 @@
+anchors:
+  packages/ai-sdk/src/shared/tools.ts#toolSpecs:
+    kind: guarantee
+    rule: "In the adapters for the AI SDK, Mastra, Pi and Cline, no memory tool gives the model a scope to choose."
+    tests:
+      - "packages/ai-sdk/test/ai-sdk.test.ts::no tool the model sees has a scope argument, and one it makes up is ignored"
+      - "packages/ai-sdk/test/mastra.test.ts::a memory the model saves is read back by a fresh PLUR, and no tool has a scope argument"
+      - "packages/pi/test/pi.test.ts::no tool the model sees has a scope argument"
+      - "packages/cline/test/cline.test.ts::a memory the model saves is read back by a fresh PLUR, in the scope of the folder, and no tool has a scope argument"
+  packages/ai-sdk/src/shared/memory.ts#memoryBlock:
+    kind: guarantee
+    rule: "A memory cannot close the block that labels it as a saved note."
+    tests:
+      - "packages/ai-sdk/test/ai-sdk.test.ts::cannot close the memory block"
+  packages/ai-sdk/src/shared/app.ts#AppMemory:
+    kind: guarantee
+    rule: "In the AI SDK and Mastra adapters, nothing is recalled or saved where memory is not on, and a failing store does not stop the agent."
+    tests:
+      - "packages/ai-sdk/test/ai-sdk.test.ts::where memory is off, nothing is added or saved, the agent answers, and it is said once"
+      - "packages/ai-sdk/test/ai-sdk.test.ts::a failing store does not stop the agent: one warning, and the tool tells the model"
+      - "packages/ai-sdk/test/mastra.test.ts::a failing store does not stop the agent: one warning, and the tool tells the model"

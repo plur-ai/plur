@@ -71,6 +71,9 @@ import {
   opencodeMcpNote,
   writeOpencodeConfig,
 } from '../../opencode-config.js'
+import { buildCopilotHooks, copilotDetected, copilotHooksPath, copilotInstructionsPath, copilotMcpPath } from '../../copilot-config.js'
+import { installVibeHooks, installVibeMcp } from '../../vibe-config.js'
+import { vibeConfigPath, vibeHome, vibeHooksPath } from '../../lib/vibe-paths.js'
 import {
   CURSOR_RULE_CONTENT,
   installAgentsMd,
@@ -79,7 +82,7 @@ import {
 
 /**
  * Per-editor/harness installers for `plur init` (Claude Code, Claude Desktop,
- * Cursor, Codex, Antigravity, and OpenCode).
+ * Cursor, Codex, Antigravity, OpenCode, Mistral Vibe, and GitHub Copilot CLI).
  */
 
 export interface Settings {
@@ -494,4 +497,46 @@ export function installOpencode(cliVersion: string, autoDetected: boolean, upgra
     ? 'auto-detected; global, applies to every opencode project; pass --no-opencode to skip'
     : 'global, applies to every opencode project'
   return `Opencode: config ${status} (${configPath}) (${scope}${pinNote})${opencodeMcpNote(result)}`
+}
+
+export function shouldSetupVibe(args: string[]): boolean {
+  if (args.includes('--no-vibe')) return false
+  return args.includes('--vibe') || existsSync(vibeHome())
+}
+
+export function installVibe(cmd: string, project: boolean): string {
+  return [
+    `Vibe: hooks ${installVibeHooks(cmd)} (${vibeHooksPath()})`,
+    `  MCP server: ${installVibeMcp()} (${vibeConfigPath()})`,
+    `  AGENTS.md:  ${installAgentsMd(project, join(vibeHome(), 'AGENTS.md'))}`,
+  ].join('\n')
+}
+
+export function shouldSetupCopilot(args: string[]): boolean {
+  if (args.includes('--no-copilot') || args.includes('--no-vscode')) return false
+  return args.includes('--copilot') || args.includes('--vscode') || copilotDetected()
+}
+
+export function installCopilot(cmd: string, project: boolean): string {
+  const path = copilotHooksPath()
+  const { data, ok } = readJsonObjectForWrite(path)
+  const shape = ok ? flatHooksShapeProblem(data.hooks) : null
+  let hooks: string
+  if (!ok) hooks = `skipped — ${path} exists but is not a JSON object; fix it by hand, then re-run \`plur init --copilot\``
+  else if (shape) hooks = hooksShapeRefusal(path, shape, 'Copilot CLI', 'plur init --copilot', true)
+  else {
+    const existing = readCursorHooksConfig(path)
+    const merged = mergeCursorHooks(existing, buildCopilotHooks(cmd))
+    const [before, after] = [JSON.stringify(existing), JSON.stringify(merged)]
+    if (before !== after) writeCursorHooksConfig(path, merged)
+    hooks = hooksStatusFor(before, after, hasPlurCursorHooks(existing))
+  }
+  const mcp = installJsonMcpServer(copilotMcpPath(), { rerunCmd: 'plur init --copilot', fields: { type: 'stdio', tools: ['*'] } })
+  return [
+    `Copilot (VS Code and Copilot CLI): hooks ${hooks} (${path})`,
+    `  MCP server: ${mcp} (${copilotMcpPath()})`,
+    `  Instructions: ${installAgentsMd(project, copilotInstructionsPath())}`,
+    '  In VS Code, choose "Copilot" as the session target and start a new session; its Claude and Codex targets use `plur init --claude` / `--codex`.',
+    '  Memory is recalled when a session starts; Copilot ignores what a prompt hook returns, so later recall goes through the MCP tools.',
+  ].join('\n')
 }

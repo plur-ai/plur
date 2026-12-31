@@ -145,6 +145,10 @@ export interface DoctorReport {
   windowsHookFallback: string[]
   agyDetected: boolean
   agyWired: boolean
+  vibeDetected: boolean
+  vibeWired: boolean
+  copilotDetected: boolean
+  copilotWired: boolean
   pgliteGemmaReembedNeeded: boolean
   staleContentHashes: number
   upkeep?: StoreUpkeep & { root: string }

@@ -50,3 +50,35 @@ jobs:
       - run: pip install -e "packages/langchain[dev]"
       - name: Run pytest (langchain adapter)
         run: pytest packages/langchain -q
+
+  # One framework at a time: their dependencies need not agree with each other.
+  frameworks:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { extra: agno, module: agno }
+          - { extra: crewai, module: crewai }
+          - { extra: google-adk, module: google_adk }
+          - { extra: openai-agents, module: openai_agents }
+          - { extra: pydantic-ai, module: pydantic_ai }
+          - { extra: strands, module: strands }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: 9
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "@plur-ai/cli..." build
+      - run: pip install -e "packages/python[${{ matrix.extra }}]" pytest
+      # A skipped test file would pass, so the framework has to import first.
+      - run: python -c "import plur_ai.integrations.${{ matrix.module }}"
+      - run: pytest packages/python/tests/integrations/test_${{ matrix.module }}.py -q

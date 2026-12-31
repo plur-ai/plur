@@ -42,15 +42,19 @@ import {
   installClaudeCodeMcp,
   installClaudeHooks,
   installCodex,
+  installCopilot,
   installCursor,
   installDesktopMcp,
   installOpencode,
+  installVibe,
   migrateRepoHooks,
   shouldSetupAntigravity,
   shouldSetupClaude,
   shouldSetupCodex,
+  shouldSetupCopilot,
   shouldSetupCursor,
   shouldSetupOpencode,
+  shouldSetupVibe,
 } from './harnesses.js'
 import { promptIdentity, promptTelemetryOptIn } from './prompts.js'
 
@@ -64,6 +68,7 @@ export const FLAG_SPEC = {
   claude: { flag: '--claude', kind: 'boolean' },
   codex: { flag: '--codex', kind: 'boolean' },
   cursor: { flag: '--cursor', kind: 'boolean' },
+  copilot: { flag: '--copilot', kind: 'boolean' },
   desktop: { flag: '--desktop', kind: 'boolean' },
   domain: { flag: '--domain', kind: 'string' },
   global: { flag: '--global', kind: 'boolean' },
@@ -75,12 +80,17 @@ export const FLAG_SPEC = {
   noCursor: { flag: '--no-cursor', kind: 'boolean' },
   noDesktop: { flag: '--no-desktop', kind: 'boolean' },
   noEmbedder: { flag: '--no-embedder', kind: 'boolean' },
+  noCopilot: { flag: '--no-copilot', kind: 'boolean' },
+  noVscode: { flag: '--no-vscode', kind: 'boolean' },
+  noVibe: { flag: '--no-vibe', kind: 'boolean' },
   noOpencode: { flag: '--no-opencode', kind: 'boolean' },
   noPrompt: { flag: '--no-prompt', kind: 'boolean' },
   opencode: { flag: '--opencode', kind: 'boolean' },
   packs: { flag: '--packs', kind: 'boolean' },
   project: { flag: '--project', kind: 'boolean' },
   scope: { flag: '--scope', kind: 'string' },
+  vscode: { flag: '--vscode', kind: 'boolean' },
+  vibe: { flag: '--vibe', kind: 'boolean' },
 } as const satisfies FlagSpec
 
 type InitValues = FlagValues<typeof FLAG_SPEC>
@@ -221,6 +231,8 @@ interface InitSummary {
   agyStatus: string
   cursorStatus: string
   opencodeStatus: string
+  vibeStatus: string
+  copilotStatus: string
 }
 
 function printClaudeDetails(s: InitSummary): void {
@@ -280,6 +292,8 @@ function printInitSummary(s: InitSummary): void {
   outputInfo(s.agyStatus, flags)
   outputInfo(s.cursorStatus, flags)
   outputInfo(s.opencodeStatus, flags)
+  outputInfo(s.vibeStatus, flags)
+  outputInfo(s.copilotStatus, flags)
   if (shouldSetupCursor(args)) {
     outputInfo('  Cursor gets a reduced tool set (~11 tools + plur_admin dispatch for the rest) to stay', flags)
     outputInfo('  under Cursor\'s ~40-tool-per-workspace limit — call plur_admin with { action, args } for', flags)
@@ -399,10 +413,17 @@ export async function run(args: string[], flags: GlobalFlags): Promise<void> {
       ? 'Opencode: skipped (--no-opencode)'
       : `Opencode: skipped (no ${opencodeConfigDir()} found — pass --opencode to force, --no-opencode to silence this)`
 
+  const vibeStatus = shouldSetupVibe(args)
+    ? containLeg('Vibe', () => installVibe(stringHookCmd('agy'), project)) // Vibe on Windows runs hooks through cmd, as Antigravity does
+    : 'Vibe: skipped (no ~/.vibe found — pass --vibe to force, --no-vibe to silence this)'
+  const copilotStatus = shouldSetupCopilot(args)
+    ? containLeg('Copilot', () => installCopilot(stringHookCmd('codex'), project))
+    : 'Copilot (VS Code and Copilot CLI): skipped (neither found — pass --vscode or --copilot to force, --no-copilot to silence this)'
+
   printInitSummary({
     args, v, flags, claude, samePath, injectionPath, enforcementPath, projectConfigPath,
     shim, mcpShim, claudeString, claudeExecForm, stringHookCmd,
-    claudeRes, desktopStatus, codexStatus, agyStatus, cursorStatus, opencodeStatus,
+    claudeRes, desktopStatus, codexStatus, agyStatus, cursorStatus, opencodeStatus, vibeStatus, copilotStatus,
   })
   await runPostInitSteps(v, flags, codexStatus, claudeRes.mcpOk, claudeRes.mcpStatus)
 }
