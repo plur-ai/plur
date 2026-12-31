@@ -1,0 +1,9 @@
+anchors:
+  packages/paperclip/src/plugin.ts#shelvesOf:
+    kind: guarantee
+    rule: "In Paperclip, a run reads and changes only the memories of its own company, its own project and its own agent; Paperclip names all three, never the agent."
+    tests:
+      - "packages/paperclip/test/plugin.test.ts::never shows one company the memories of another"
+      - "packages/paperclip/test/plugin.test.ts::keeps a project memory inside its project"
+      - "packages/paperclip/test/plugin.test.ts::keeps a private memory with its agent, also after others save the same text"
+      - "packages/paperclip/test/plugin.test.ts::cannot touch another agent's private memory"

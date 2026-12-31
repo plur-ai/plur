@@ -18,6 +18,7 @@ Nine packages (six npm, three Python/PyPI):
 plur-hermes          — Hermes Agent plugin (Python, via CLI bridge)
 plur-memory          — Python SDK (LangChain, llama.cpp, scripts); import name plur_ai
 @plur-ai/langchain   — LangChain 1.x for JavaScript: middleware, LangGraph store, retriever, tools (packages/langchain-js)
+@plur-ai/paperclip   — Paperclip connector plugin: per-company, project and agent stores (packages/paperclip, private until its first release)
 plur-langchain       — LangChain 1.x middleware, LangGraph store, retriever, tools, chat history
 ```
 
