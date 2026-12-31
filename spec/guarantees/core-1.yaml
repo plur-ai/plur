@@ -1242,6 +1242,11 @@ anchors:
       - >-
         packages/core/test/folder-remote-only.test.ts::recall and inject dial the folder scope and read packs, never the
         personal local store
+  packages/core/src/plur/folders-policy.ts#foldersPolicyMethods.teamScopeProblem:
+    kind: guarantee
+    rule: In a remote-only folder the unknown-scope check never reads the personal store, scope names included.
+    tests:
+      - "packages/core/test/folder-scope-lock.test.ts::in a remote-only folder it says nothing of the personal store; the save itself is refused there"
   packages/core/src/scope-lock.ts#(module):
     kind: guarantee
     rule: >-
