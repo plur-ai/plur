@@ -65,6 +65,7 @@ async function runStats(ctx: JobContext): Promise<Record<string, unknown>> {
 export const modelRouterExample: PlurExtension = {
   apiVersion: 1,
   name: 'example-model-router',
+  // Equal to "version" in your package.json: PLUR refuses to load an extension whose code and package versions differ.
   version: '0.26.0',
   hooks: {
     beforeServe: onBeforeServe,

@@ -7,8 +7,8 @@ import {
   type PlurExtension,
 } from '@plur-ai/core'
 import { buildGraph, renderGraph, type GraphEngram } from './graph.js'
+import { VERSION } from './version.js'
 
-const VERSION = '0.26.0'
 const SAFE_HTML_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.html$/
 
 function optString(args: Record<string, unknown>, key: string): string | undefined {

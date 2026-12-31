@@ -8,8 +8,7 @@ import {
 import { isMetaEngram, metaFieldOf } from './meta-field.js'
 import { extractMetaEngrams } from './pipeline.js'
 import { validateMetaEngram } from './validation.js'
-
-const VERSION = '0.26.0'
+import { VERSION } from './version.js'
 
 function summarizeMeta(engram: Engram): Record<string, unknown> {
   const mf = metaFieldOf(engram)
