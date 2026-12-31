@@ -1,0 +1,45 @@
+{
+  "name": "@plur-ai/paperclip",
+  "version": "0.25.1",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "paperclipPlugin": {
+    "manifest": "./dist/manifest.js",
+    "worker": "./dist/worker.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@paperclipai/plugin-sdk": "^2026.1221.0",
+    "@plur-ai/core": "workspace:>=0.25.1 <1"
+  },
+  "devDependencies": {
+    "@paperclipai/shared": "2026.1221.0",
+    "@types/node": "^22.0.0"
+  },
+  "license": "Apache-2.0",
+  "description": "PLUR memory for Paperclip — agents recall and save lasting knowledge, stored on your own server",
+  "keywords": [
+    "ai",
+    "memory",
+    "paperclip",
+    "paperclip-plugin",
+    "agent",
+    "learning"
+  ],
+  "homepage": "https://plur.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/plur-ai/plur",
+    "directory": "packages/paperclip"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "author": "PLUR <info@plur.ai>"
+}

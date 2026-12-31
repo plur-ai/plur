@@ -33,6 +33,7 @@ export default defineConfig({
       'packages/dsh',
       'packages/opencode',
       'packages/langchain-js',
+      'packages/paperclip',
       'packages/ui',
       'packages/gateway',
       'packages/ext-importers',
